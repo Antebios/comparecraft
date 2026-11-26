@@ -113,6 +113,7 @@ Dragging past the top or bottom of the pane scrolls it.
 - Drag across lines to select text; the lines it covers are selected too.
 - `Shift`+click, or `Shift+Up` and `Shift+Down`, extends the selection to a range of lines.
 - **Edit > Select Section** (`Ctrl+D`) selects every line of the current difference section.
+- **Edit > Select All** (`Ctrl+A`) selects every line of the focused side, even lines hidden by a filter; **Copy** (`Ctrl+C`) then copies only that side. The difference map has no selection of its own, so `Ctrl+A` there does nothing.
 
 ## Edit the text
 
@@ -219,7 +220,7 @@ Select some lines and choose **Edit > Compare Selection to Clipboard**. A new Te
 
 ## Context menu
 
-Right-click a line to open the context menu. It contains **Align With**, **Isolate**, **Replacement**, the copy and indent commands, **Cut**, **Copy**, **Paste**, **Delete**, **Select Section**, **Compare Selection to Clipboard**, **Ignored**, **Open File**, **Open Clipboard**, **Open With**, **Save File** and **Save File As…**.
+Right-click a line to open the context menu. It contains **Align With**, **Isolate**, **Replacement**, the copy and indent commands, **Cut**, **Copy**, **Paste**, **Select All**, **Delete**, **Select Section**, **Compare Selection to Clipboard**, **Ignored**, **Open File**, **Open Clipboard**, **Open With**, **Save File** and **Save File As…**.
 
 ## Encodings and line endings
 

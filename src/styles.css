@@ -125,7 +125,8 @@ button:hover:not(:disabled) {
 button:focus {
   outline: none;
 }
-button:focus-visible {
+button:focus-visible,
+[data-pane]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
