@@ -42,7 +42,7 @@ async function runChecks(): Promise<void> {
 
   // Read-only comparisons work; saving, Git (repository configuration can run programs) and the
   // desktop app need trust.
-  for (const operation of ["save", "git", "desktop", "copy"] as const) assert.equal(api.denial(operation)?.fix, "trust", operation);
+  for (const operation of ["save", "git", "desktop", "files", "tools"] as const) assert.equal(api.denial(operation)?.fix, "trust", operation);
   assert.equal(api.denial("folder"), undefined);
 
   const helper = process.env.COMPARECRAFT_TEST_BACKEND;
@@ -62,7 +62,7 @@ async function runChecks(): Promise<void> {
     const loaded = await panel.handle("invoke", { cmd: "load_text", args: { path: a } }) as { readOnly: boolean; lines: string[] };
     assert.deepEqual(loaded.lines, ["one", "two"]);
     assert.equal(loaded.readOnly, true, "sides load read-only");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: true, restricted: true, folderCopy: false });
+    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: true, restricted: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false } });
     // Enforced in the extension, not only in the view: a direct write request is refused.
     await assert.rejects(panel.handle("invoke", { cmd: "save_text", args: { path: a, lines: ["changed"], finalNewline: true } }), /Restricted Mode/);
     assert.equal(await readFile(a, "utf8"), "one\ntwo\n");
@@ -79,7 +79,7 @@ async function runChecks(): Promise<void> {
       const folder = await until("the folder comparison", () => api.embedded.all.find(item => !before2.has(item)));
       assert.equal(folder.state.spec.kind, "folder");
       // Copy to Right/Left is hidden and refused until the workspace is trusted.
-      assert.equal((await folder.handle("capabilities", {}) as { folderCopy: boolean }).folderCopy, false);
+      assert.equal((await folder.handle("capabilities", {}) as { folderOps: { change: boolean } }).folderOps.change, false);
       await folder.handle("invoke", { cmd: "compare_folders", args: { left, right, options: {} } });
       const copy = { op: "copy", from: path.join(left, "x.txt"), to: path.join(right, "x.txt"), rel: "x.txt", dir: false, size: 1 };
       await assert.rejects(folder.handle("invoke", { cmd: "execute_actions", args: { actions: [copy] } }), /Restricted Mode/);

@@ -5,6 +5,7 @@
 import * as vscode from "vscode";
 import { activateCompareCraft } from "../activate";
 import type { Platform } from "../platform";
+import { providerFs } from "../providerFs";
 import { VscodeFiles } from "../vscodeFiles";
 
 /** Reads a file of this extension: through the file system where possible, otherwise over HTTP. */
@@ -23,6 +24,8 @@ export function activate(context: vscode.ExtensionContext): ReturnType<typeof ac
   return activateCompareCraft(context, (): Platform => ({
     kind: "web",
     files: new VscodeFiles(),
+    // Browsers can't reach a recycle bin; providers delete permanently.
+    folderStorage: () => ({ provider: providerFs(), diskTrash: false, windows: false }),
     wasmBytes: () => extensionFile(context, "media", "engine", "comparecraft-engine.wasm")
   }));
 }

@@ -1,6 +1,6 @@
 import type { SideInput } from "./contracts";
 import { toBase64, type FileAccess } from "./fileAccess";
-import { basename, extname, fileUrlToPath, isAbsolutePath, pathKey, samePath, withinFolder } from "./paths";
+import { basename, dirname, extname, fileUrlToPath, isAbsolutePath, isUriString, joinPath, pathKey, samePath, withinFolder } from "./paths";
 
 export { pathKey } from "./paths";
 
@@ -314,31 +314,124 @@ export function unsupportedCommand(command: string): Error {
   return new Error(`"${command}" is not available in the embedded comparison. Use CompareCraft: Open Desktop App for this feature.`);
 }
 
-/** One Copy to Right or Copy to Left item of a folder panel (a desktop `execute_actions` copy). */
-export interface CopyAction {
-  readonly from: string;
-  readonly to: string;
-  readonly rel: string;
-  /** The compared folder that receives the copy: 0 left, 1 right. */
-  readonly side: 0 | 1;
+/** A validated folder file operation (see `parseFolderActions`); the shared UI's desktop `Action`. */
+export type FolderAction =
+  | { readonly op: "copy" | "move"; readonly from: string; readonly to: string; readonly rel: string }
+  | { readonly op: "delete"; readonly to: string; readonly rel: string }
+  | { readonly op: "rename"; readonly from: string; readonly to: string; readonly rel: string }
+  | { readonly op: "mkdir"; readonly to: string; readonly rel: string }
+  | { readonly op: "touch"; readonly to: string; readonly rel: string; readonly time?: number; readonly from?: string; readonly recursive: boolean }
+  | { readonly op: "chmod"; readonly to: string; readonly rel: string; readonly mode: number; readonly mask: number };
+
+export interface ParsedFolderActions {
+  readonly actions: FolderAction[];
+  /** Copy and move targets outside the compared folders; the host asks before writing there. */
+  readonly outside: string[];
 }
 
+/** A file or folder name: no separators, NUL, "." or "..". */
+export const isValidName = (name: string): boolean => name.length > 0 && name !== "." && name !== ".." && !/[\\/\u0000]/.test(name);
+
+const MAX_TIME = 8.64e15;
+
 /**
- * Validates a folder panel's file operations: only copies, each from inside one compared folder to
- * inside the other, never between overlapping items. Other operations stay desktop-only.
+ * Validates a folder panel's file operations (the desktop `execute_actions` request): every item a request
+ * changes, reads from or deletes lies strictly inside one of the panel's compared folders (`roots`).
+ * Copies and moves may also target other folders, which are returned in `outside` for the host to approve.
+ * Renames stay in their folder; copies and moves never overlap their source.
  */
-export function parseCopyActions(value: unknown, roots: readonly [string, string]): CopyAction[] {
+export function parseFolderActions(value: unknown, roots: readonly string[]): ParsedFolderActions {
   if (!Array.isArray(value)) throw new Error("Invalid file operations.");
-  return value.map(item => {
+  const compared = roots.filter(Boolean);
+  const inside = (file: string) => compared.some(root => withinFolder(root, file));
+  const outside: string[] = [];
+  const actions = value.map((item): FolderAction => {
     const action = requireObject(item, "file operation");
-    if (action.op !== "copy") throw new Error(`"${String(action.op)}" isn't available in VS Code folder comparisons; only copying between the two folders is.`);
     const rel = requireString(action.rel, "relative path");
-    const from = requireAbsolute(action.from, "copy source"), to = requireAbsolute(action.to, "copy target");
-    const side = withinFolder(roots[0], from) && withinFolder(roots[1], to) ? 1 : withinFolder(roots[1], from) && withinFolder(roots[0], to) ? 0 : undefined;
-    if (side === undefined) throw new Error(`${rel || from}: copies go from one compared folder into the other.`);
-    if (samePath(from, to) || withinFolder(from, to) || withinFolder(to, from)) throw new Error(`${rel}: the source and target overlap.`);
-    return { from, to, rel, side };
+    const to = requireAbsolute(action.to, "target");
+    const own = (file: string, what: string) => {
+      if (!inside(file)) throw new Error(`${rel || file}: the ${what} isn't inside the compared folders.`);
+      return file;
+    };
+    switch (action.op) {
+      case "copy":
+      case "move": {
+        const from = own(requireAbsolute(action.from, "source"), "source");
+        if (samePath(from, to) || withinFolder(from, to) || withinFolder(to, from)) throw new Error(`${rel}: the source and target overlap.`);
+        if (!inside(to)) outside.push(to);
+        return { op: action.op, from, to, rel };
+      }
+      case "delete":
+        return { op: "delete", to: own(to, "item"), rel };
+      case "rename": {
+        const from = own(requireAbsolute(action.from, "source"), "item");
+        if (pathKey(dirname(from)) !== pathKey(dirname(to)) || !isValidName(basename(to))) throw new Error(`${rel}: a new name can't move the item to another folder.`);
+        if (basename(from) === basename(to)) throw new Error(`${rel}: the name didn't change.`);
+        return { op: "rename", from, to, rel };
+      }
+      case "mkdir":
+        if (!isValidName(basename(to))) throw new Error(`Invalid folder name: ${basename(to)}`);
+        return { op: "mkdir", to: own(to, "new folder"), rel };
+      case "touch": {
+        const recursive = action.recursive === true;
+        if (action.from !== undefined) return { op: "touch", to: own(to, "item"), rel, from: own(requireAbsolute(action.from, "source"), "source"), recursive };
+        if (typeof action.time !== "number" || !Number.isFinite(action.time) || Math.abs(action.time) > MAX_TIME) throw new Error(`${rel}: invalid time.`);
+        return { op: "touch", to: own(to, "item"), rel, time: action.time, recursive };
+      }
+      case "chmod": {
+        const bits = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0o7777;
+        if (!bits(action.mode) || !bits(action.mask)) throw new Error(`${rel}: invalid permissions.`);
+        return { op: "chmod", to: own(to, "item"), rel, mode: action.mode as number, mask: action.mask as number };
+      }
+      default:
+        throw new Error(`Unknown file operation "${String(action.op)}".`);
+    }
   });
+  return { actions, outside };
+}
+
+/** Backup naming of the desktop app (`fileio::backup_path`). */
+export type BackupKind = "nameTildeExt" | "nameExtTilde" | "nameExtBak" | "tildeNameExt" | "nameBak" | "nameBakExt" | "folder";
+export const BACKUP_KINDS: readonly BackupKind[] = ["nameExtBak", "nameTildeExt", "nameExtTilde", "tildeNameExt", "nameBak", "nameBakExt", "folder"];
+
+/**
+ * Where a backup of `file` goes, as in the desktop app: for "abc.txt", nameTildeExt "abc~.txt", nameExtTilde
+ * "abc.txt~", nameExtBak "abc.txt.bak" (the default), tildeNameExt "~abc.txt", nameBak "abc.bak", nameBakExt
+ * "abc.bak.txt", and folder: `dir`/"abc.txt". A relative `dir` is resolved against the file's folder; an absolute
+ * one is used as it is (file-system paths only).
+ */
+export function backupPath(file: string, kind: string, dir?: string | null): string {
+  const name = basename(file);
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1) : undefined;
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const parent = dirname(file);
+  const sibling = (base: string) => joinPath(parent, base);
+  switch (kind) {
+    case "nameTildeExt":
+      return sibling(ext !== undefined ? `${stem}~.${ext}` : `${name}~`);
+    case "nameExtTilde":
+      return sibling(`${name}~`);
+    case "tildeNameExt":
+      return sibling(`~${name}`);
+    case "nameBak":
+      return sibling(`${stem}.bak`);
+    case "nameBakExt":
+      return sibling(ext !== undefined ? `${stem}.bak.${ext}` : `${name}.bak`);
+    case "folder": {
+      const folder = dir?.trim();
+      if (!folder) return sibling(`${name}.bak`);
+      if (isAbsolutePath(folder)) {
+        if (isUriString(file) || isUriString(folder)) throw new Error("Backup folders for these files must be relative to the file's folder.");
+        return joinPath(folder, name);
+      }
+      const parts = folder.split(/[\\/]+/).filter(Boolean);
+      if (parts.some(part => part === "." || part === "..")) throw new Error(`The backup folder "${folder}" must not contain "." or "..".`);
+      return joinPath(joinPath(parent, parts.join("/")), name);
+    }
+    default:
+      return sibling(`${name}.bak`);
+  }
 }
 
 /** Converts Tauri dialog filters to VS Code's `{ name: extensions }` form. */

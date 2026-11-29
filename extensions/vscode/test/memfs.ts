@@ -67,14 +67,28 @@ export class MemoryFileSystem implements vscode.FileSystemProvider {
     this.emitter.fire([{ type: exists ? vscode.FileChangeType.Changed : vscode.FileChangeType.Created, uri }]);
   }
 
-  delete(uri: vscode.Uri): void {
-    this.entries.delete(uri.path);
+  delete(uri: vscode.Uri, options: { readonly recursive: boolean } = { recursive: true }): void {
+    if (!this.entries.has(uri.path)) throw vscode.FileSystemError.FileNotFound(uri);
+    const prefix = `${uri.path.replace(/\/$/, "")}/`;
+    const children = [...this.entries.keys()].filter(path => path.startsWith(prefix));
+    if (children.length && !options.recursive) throw vscode.FileSystemError.NoPermissions(`${uri.path} is not empty`);
+    for (const path of [uri.path, ...children]) this.entries.delete(path);
     this.emitter.fire([{ type: vscode.FileChangeType.Deleted, uri }]);
   }
 
-  rename(oldUri: vscode.Uri, newUri: vscode.Uri): void {
+  rename(oldUri: vscode.Uri, newUri: vscode.Uri, options: { readonly overwrite: boolean } = { overwrite: false }): void {
     const entry = this.entries.get(oldUri.path);
     if (!entry) throw vscode.FileSystemError.FileNotFound(oldUri);
+    if (this.entries.has(newUri.path)) {
+      if (!options.overwrite) throw vscode.FileSystemError.FileExists(newUri);
+      this.delete(newUri, { recursive: true });
+    }
+    const prefix = `${oldUri.path}/`;
+    for (const [path, child] of [...this.entries]) {
+      if (!path.startsWith(prefix)) continue;
+      this.entries.delete(path);
+      this.entries.set(`${newUri.path}/${path.slice(prefix.length)}`, child);
+    }
     this.entries.delete(oldUri.path);
     this.entries.set(newUri.path, entry);
   }

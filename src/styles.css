@@ -1615,6 +1615,10 @@ kbd {
 .op-opt {
   display: block;
 }
+.op-note {
+  color: var(--muted);
+  font-size: 12px;
+}
 .op-field {
   display: flex;
   flex-direction: column;

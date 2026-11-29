@@ -85,12 +85,16 @@ test("policy: what each host and trust state allows", () => {
   // Browser VS Code: comparisons only.
   for (const operation of ["desktop", "git", "folder", "revealInOS"] as const) assert.ok(denial(web, operation), operation);
   assert.equal(denial(web, "save", ["file:///x"]), undefined);
-  // Copying between compared folders: on any disk the extension host owns, once the workspace is trusted.
-  assert.equal(denial(desktop, "copy"), undefined);
-  assert.equal(denial(ssh, "copy"), undefined);
-  assert.equal(denial(restricted, "copy")?.fix, "trust");
-  assert.match(denial(desktop, "copy", [VFS])!.reason, /needs folders on disk; "vscode-vfs" resources/);
-  assert.ok(denial(web, "copy"));
+  // Changing files from folder comparisons: everywhere once the workspace is trusted, through the provider
+  // for virtual workspaces and in the browser.
+  for (const state of [desktop, ssh, web]) assert.equal(denial(state, "files", [VFS]), undefined);
+  assert.equal(denial(restricted, "files")?.fix, "trust");
+  // External tools run on the extension host's machine, on files on its disk.
+  assert.equal(denial(desktop, "tools"), undefined);
+  assert.equal(denial(ssh, "tools"), undefined);
+  assert.equal(denial(restricted, "tools")?.fix, "trust");
+  assert.match(denial(desktop, "tools", [VFS])!.reason, /need files on disk/);
+  assert.match(denial(web, "tools")!.reason, /browser/);
   assert.equal(hostLabel(ssh), "a window connected to an SSH host");
   assert.equal(hostLabel(restricted), "VS Code desktop (Restricted Mode)");
   assert.equal(hostLabel({ kind: "remote", remoteName: "unknown-remote", trusted: true }), "a window connected to a remote host (unknown-remote)");

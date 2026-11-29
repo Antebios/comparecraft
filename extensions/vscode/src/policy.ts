@@ -20,10 +20,11 @@ export interface HostState {
  * - `save`: write a comparison side or merge result.
  * - `git`: run Git (comparisons with revisions, conflict merges, staging, tool configuration).
  * - `folder`: compare folders inside VS Code.
- * - `copy`: copy files and folders between the two folders of a folder comparison.
+ * - `files`: change files from a folder comparison (copy, move, delete, rename, new folder, touch, attributes).
+ * - `tools`: run the user's external tools (Open With) on compared files.
  * - `revealInOS`: show a file in the operating system's file manager.
  */
-export type Operation = "desktop" | "save" | "git" | "folder" | "copy" | "revealInOS";
+export type Operation = "desktop" | "save" | "git" | "folder" | "files" | "tools" | "revealInOS";
 
 export interface Denial {
   readonly reason: string;
@@ -82,10 +83,13 @@ export function denial(state: HostState, operation: Operation, paths: readonly s
         return { reason: "Folder comparison needs the CompareCraft helper, which can't run in VS Code in a browser. Compare individual files instead." };
       }
       return undefined;
-    case "copy":
-      if (state.kind === "web") return { reason: "Copying between folders isn't available in VS Code in a browser." };
-      if (!state.trusted) return { reason: "Restricted Mode: copying files is turned off until you trust this workspace.", fix: "trust" };
-      if (virtual) return { reason: `Copying between folders needs folders on disk; "${virtual}" resources can be compared but not copied.` };
+    case "files":
+      if (!state.trusted) return { reason: "Restricted Mode: changing files is turned off until you trust this workspace.", fix: "trust" };
+      return undefined;
+    case "tools":
+      if (state.kind === "web") return { reason: "External tools can't run from VS Code in a browser." };
+      if (!state.trusted) return { reason: "Restricted Mode: external tools are turned off until you trust this workspace.", fix: "trust" };
+      if (virtual) return { reason: `External tools need files on disk; "${virtual}" resources aren't.` };
       return undefined;
     case "revealInOS":
       if (state.kind !== "desktop") return { reason: "The file manager of this computer can't show files of this window." };

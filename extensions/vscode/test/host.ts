@@ -301,7 +301,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await fileViews(panels, directory);
   await folderViews(panels, directory);
   await folderUi(panels, directory);
-  await folderCopy(panels, directory);
+  await folderOperations(panels, directory);
   await virtualWorkspace(api);
   // A bundled helper can't be taken away; the universal package covers the WebAssembly fallback.
   if (bundled) console.log("SKIP: WebAssembly fallback (this package bundles the helper).");
@@ -598,12 +598,14 @@ async function folderUi(panels: EmbeddedPanels, directory: string): Promise<void
   }
 }
 
-/** Copy to Right/Left: the host's checks, copies the helper then sees as the same, and the actual folder UI. */
-async function folderCopy(panels: EmbeddedPanels, directory: string): Promise<void> {
+type Confirm = (message: string, detail: string | undefined, buttons: readonly string[]) => Promise<string | undefined>;
+
+/** Folder file operations: the host's checks, results the helper then compares, approvals, backups, trash, and the actual folder UI. */
+async function folderOperations(panels: EmbeddedPanels, directory: string): Promise<void> {
   const left = path.join(directory, "copy-left"), right = path.join(directory, "copy-right");
   await mkdir(path.join(left, "tree", "sub"), { recursive: true });
   await mkdir(path.join(right, "tree"), { recursive: true });
-  // Mid-millisecond times are stored exactly by every Node version (see folderCopy.ts).
+  // Mid-millisecond times are stored exactly by every Node version (see diskFs.ts).
   const when = Date.UTC(2021, 4, 6, 7, 8, 9, 1);
   const write = async (file: string, text: string, ms = when) => {
     await writeFile(file, text);
@@ -615,6 +617,9 @@ async function folderCopy(panels: EmbeddedPanels, directory: string): Promise<vo
   await write(path.join(right, "tree", "keep.txt"), "keep\n");
   await write(path.join(left, "edited.txt"), "left\n");
   await write(path.join(right, "edited.txt"), "right\n");
+  await write(path.join(left, "move.txt"), "move\n");
+  await write(path.join(left, "backup.txt"), "new\n");
+  await write(path.join(right, "backup.txt"), "old\n");
   const panel = panels.open({ kind: "folder", paths: [left, right], titles: [], readOnly: [true, true], options: {} });
   const invoke = (cmd: string, args: Record<string, unknown>) => panel.handle("invoke", { cmd, args });
   type Tree = { rel: string; status: string; children?: Tree[] };
@@ -622,19 +627,24 @@ async function folderCopy(panels: EmbeddedPanels, directory: string): Promise<vo
     Object.fromEntries((node.children ?? []).flatMap(child => [[child.rel, child.status], ...Object.entries(statuses(child))]));
   // Zero tolerance: a copy that lost its modification time would show as different.
   const compare = async () => statuses((await invoke("compare_folders", { left, right, options: { criteria: "timesize", timeToleranceSecs: 0 } }) as { root: Tree }).root);
-  const copy = (from: string, to: string, rel: string) => ({ op: "copy", from, to, rel, dir: false, size: 0 });
+  const action = (op: string, fields: Record<string, unknown>, rel = "x") => ({ op, rel, dir: false, size: 0, ...fields });
+  const copy = (from: string, to: string, rel: string) => action("copy", { from, to }, rel);
+  const run = (actions: unknown[], useTrash = true) => invoke("execute_actions", { actions, useTrash, backup: null }) as Promise<{ ok: boolean; error?: string }[]>;
+  const host = panels.host as { confirm: Confirm };
+  const confirm = host.confirm;
+  const asked: string[] = [];
+  let answer: string | undefined;
+  host.confirm = async message => { asked.push(message); return answer; };
+  const config = vscode.workspace.getConfiguration("comparecraft");
   try {
-    assert.equal((await panel.handle("capabilities", {}) as { folderCopy: boolean }).folderCopy, true);
+    assert.deepEqual((await panel.handle("capabilities", {}) as { folderOps: unknown }).folderOps,
+      { change: true, trash: true, times: true, attributes: true, windows: process.platform === "win32" });
     const before = await compare();
     assert.deepEqual([before["new.txt"], before["tree/a.txt"], before["tree/keep.txt"]], ["left", "left", "right"]);
-    const info = await invoke("item_info", { paths: [path.join(left, "new.txt"), path.join(right, "new.txt")] }) as { exists: boolean; dir: boolean; size: number; modified: number | null }[];
-    assert.deepEqual(info.map(item => [item.exists, item.dir, item.size, item.modified]), [[true, false, 4, when], [false, false, 0, null]]);
-    await assert.rejects(invoke("item_info", { paths: [path.join(directory, "elsewhere.txt")] }), /not inside the compared folders/);
+    const info = await invoke("item_info", { paths: [path.join(left, "new.txt"), path.join(right, "new.txt"), path.join(directory, "elsewhere.txt")] }) as { exists: boolean; dir: boolean; size: number; modified: number | null }[];
+    assert.deepEqual(info.map(item => [item.exists, item.dir, item.size, item.modified]), [[true, false, 4, when], [false, false, 0, null], [false, false, 0, null]]);
 
-    const results = await invoke("execute_actions", {
-      actions: [copy(path.join(left, "new.txt"), path.join(right, "new.txt"), "new.txt"), copy(path.join(left, "tree"), path.join(right, "tree"), "tree")],
-      useTrash: true, backup: null
-    });
+    const results = await run([copy(path.join(left, "new.txt"), path.join(right, "new.txt"), "new.txt"), copy(path.join(left, "tree"), path.join(right, "tree"), "tree")]);
     assert.deepEqual(results, [{ rel: "new.txt", op: "copy", ok: true }, { rel: "tree", op: "copy", ok: true }]);
     assert.equal(await readFile(path.join(right, "tree", "sub", "b.txt"), "utf8"), "b\n");
     assert.equal(Math.floor((await stat(path.join(right, "new.txt"))).mtimeMs), when);
@@ -642,23 +652,69 @@ async function folderCopy(panels: EmbeddedPanels, directory: string): Promise<vo
     assert.deepEqual([after["new.txt"], after["tree/a.txt"], after["tree/sub/b.txt"], after["tree/keep.txt"], after["edited.txt"]], ["same", "same", "same", "right", "diff"],
       "folders merge into the other side and copies keep their times");
 
-    await assert.rejects(invoke("execute_actions", { actions: [{ ...copy(path.join(left, "new.txt"), path.join(right, "new.txt"), "new.txt"), op: "delete" }] }), /"delete" isn't available/);
-    await assert.rejects(invoke("execute_actions", { actions: [copy(path.join(left, "new.txt"), path.join(directory, "elsewhere.txt"), "new.txt")] }), /from one compared folder into the other/);
-    await assert.rejects(invoke("execute_actions", { actions: [], backup: { kind: "bak", dir: null } }), /Backups/);
+    // Move, rename, new folder, touch and attributes.
+    const touched = Date.UTC(2018, 2, 3, 4, 5, 6);
+    const others = await run([
+      action("move", { from: path.join(left, "move.txt"), to: path.join(right, "move.txt") }),
+      action("rename", { from: path.join(right, "move.txt"), to: path.join(right, "moved.txt") }),
+      action("mkdir", { to: path.join(right, "made") }),
+      action("touch", { to: path.join(right, "moved.txt"), time: touched }),
+      ...(process.platform === "win32" ? [] : [action("chmod", { to: path.join(right, "moved.txt"), mode: 0o600, mask: 0o777 })])
+    ]);
+    assert.ok(others.every(result => result.ok), JSON.stringify(others));
+    assert.equal(await readFile(path.join(right, "moved.txt"), "utf8"), "move\n");
+    await assert.rejects(stat(path.join(left, "move.txt")));
+    assert.equal((await stat(path.join(right, "made"))).isDirectory(), true);
+    assert.equal(Math.floor((await stat(path.join(right, "moved.txt"))).mtimeMs), touched);
+    if (process.platform !== "win32") assert.equal((await stat(path.join(right, "moved.txt"))).mode & 0o777, 0o600);
+    await assert.rejects(invoke("execute_actions", { actions: [action("launch", { to: path.join(right, "x") })] }), /Unknown file operation/);
+    await assert.rejects(invoke("execute_actions", { actions: [action("delete", { to: path.join(directory, "elsewhere.txt") })] }), /isn't inside the compared folders/);
+
+    // Targets outside the compared folders need the user's agreement once per folder.
+    const outside = path.join(directory, "copy-outside");
+    await assert.rejects(run([copy(path.join(left, "new.txt"), path.join(outside, "new.txt"), "new.txt")]), /cancelled/);
+    await assert.rejects(stat(path.join(outside, "new.txt")));
+    answer = "Copy";
+    assert.equal((await run([copy(path.join(left, "new.txt"), path.join(outside, "new.txt"), "new.txt")]))[0]?.ok, true);
+    assert.equal((await run([copy(path.join(left, "edited.txt"), path.join(outside, "edited.txt"), "edited.txt")]))[0]?.ok, true);
+    assert.deepEqual(asked, [`Copy an item into ${outside}?`, `Copy an item into ${outside}?`], "an approved folder isn't asked about again");
+
+    // Backups follow VS Code settings.
+    await config.update("backups.enabled", true, vscode.ConfigurationTarget.Global);
+    assert.equal((await run([copy(path.join(left, "backup.txt"), path.join(right, "backup.txt"), "backup.txt")]))[0]?.ok, true);
+    assert.equal(await readFile(path.join(right, "backup.txt"), "utf8"), "new\n");
+    assert.equal(await readFile(path.join(right, "backup.txt.bak"), "utf8"), "old\n");
+    await config.update("backups.enabled", undefined, vscode.ConfigurationTarget.Global);
+
     // Unsaved edits are never overwritten or copied from disk behind the editor's back.
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(right, "edited.txt")));
     const edit = new vscode.WorkspaceEdit();
     edit.insert(document.uri, new vscode.Position(0, 0), "unsaved ");
     assert.ok(await vscode.workspace.applyEdit(edit));
-    const refused = await invoke("execute_actions", { actions: [copy(path.join(left, "edited.txt"), path.join(right, "edited.txt"), "edited.txt")] }) as { ok: boolean; error?: string }[];
-    assert.equal(refused[0]?.ok, false);
+    const refused = await run([copy(path.join(left, "edited.txt"), path.join(right, "edited.txt"), "edited.txt"), action("delete", { to: path.join(right, "edited.txt") })]);
+    assert.deepEqual(refused.map(result => result.ok), [false, false]);
     assert.match(refused[0]?.error ?? "", /edited\.txt has unsaved changes in VS Code/);
     assert.equal(await readFile(path.join(right, "edited.txt"), "utf8"), "right\n");
     await vscode.window.showTextDocument(document);
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
     await until("the unsaved edit to be reverted", () => !document.isDirty);
-    console.log("PASS: folder panels copy files and folders to the other side with their times, merge folders, and refuse other operations, other folders, backups and unsaved files.");
+
+    // Delete: VS Code's trash in a local window. It can't take everything (for example a tmpfs /tmp), and then
+    // VS Code asks before deleting permanently.
+    asked.length = 0;
+    answer = "Delete Permanently";
+    const deleted = await run([action("delete", { to: path.join(right, "made") })]);
+    assert.equal(deleted[0]?.ok, true, JSON.stringify(deleted));
+    await assert.rejects(stat(path.join(right, "made")));
+    assert.ok(asked.every(message => message === "made can't be moved to a recycle bin here. Delete it permanently?"), asked.join("; "));
+    asked.length = 0;
+    assert.equal((await run([action("delete", { to: path.join(right, "moved.txt") })], false))[0]?.ok, true);
+    await assert.rejects(stat(path.join(right, "moved.txt")));
+    assert.deepEqual(asked, [], "deleting without the recycle bin was the user's choice in the Delete dialog");
+    console.log("PASS: folder panels copy (keeping times), merge, move, rename, create, touch, change attributes and delete; outside targets need agreement; backups follow settings; unsaved files are refused.");
   } finally {
+    host.confirm = confirm;
+    await config.update("backups.enabled", undefined, vscode.ConfigurationTarget.Global);
     panel.panel.dispose();
   }
 
@@ -679,11 +735,11 @@ async function folderCopy(panels: EmbeddedPanels, directory: string): Promise<vo
     await until("a panel wide enough to click a side", async () => (await probe.request("snapshot", row)).width >= 300);
     const toolbar = (await probe.request("snapshot", row)).toolbar;
     assert.ok(toolbar.some(title => title.startsWith("Copy to Right")), toolbar.join(", "));
-    assert.ok(!toolbar.some(title => /Delete|Synchronize/.test(title)), toolbar.join(", "));
+    assert.ok(toolbar.some(title => title.startsWith("Delete")), toolbar.join(", "));
     const opened = await probe.request("menu", row);
     const menu = opened.menu;
     assert.ok(menu.includes("Copy to Right"), `${menu.join(", ")} (${opened.layout})`);
-    assert.ok(!menu.some(label => /^(Move to|Delete|Rename|Copy to Folder)/.test(label)), menu.join(", "));
+    for (const label of ["Move to Right", "Copy to Folder…", "Delete…", "Rename…", "Touch…", "Attributes…"]) assert.ok(menu.includes(label), `${label} in ${menu.join(", ")}`);
     await probe.request("choose", { label: "Copy to Right" });
     await until("the Copy to Side dialog", async () => (await probe.request()).modal.includes("Copy to Side"));
     await probe.request("start");

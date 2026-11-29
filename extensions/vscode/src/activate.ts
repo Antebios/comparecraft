@@ -48,7 +48,8 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
   if (platform.dispose) context.subscriptions.push({ dispose: () => { void platform.dispose?.(); } });
 
   const state = (): HostState => ({
-    kind: platform.kind === "web" ? "web" : vscode.env.remoteName ? "remote" : "desktop",
+    // A Node extension host behind a browser UI (code-server, openvscode-server) runs on a server.
+    kind: platform.kind === "web" ? "web" : vscode.env.remoteName || vscode.env.uiKind === vscode.UIKind.Web ? "remote" : "desktop",
     remoteName: vscode.env.remoteName,
     trusted: vscode.workspace.isTrusted
   });
@@ -338,7 +339,23 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
     log,
     denial: denialFor,
     folderCopies: platform.folderCopies,
-    folderWriter: platform.folderWriter,
+    folderStorage: platform.folderStorage({
+      localWindow: state().kind === "desktop",
+      async vscodeTrash(file) {
+        try {
+          await vscode.workspace.fs.delete(vscode.Uri.file(file), { recursive: true, useTrash: true });
+          return true;
+        } catch (error) {
+          log(`Trash: ${file}: ${errorText(error)}`);
+          return false;
+        }
+      }
+    }),
+    confirm: (message, detail, buttons) => Promise.resolve(vscode.window.showWarningMessage(message, { modal: true, detail }, ...buttons)),
+    backups() {
+      const config = vscode.workspace.getConfiguration("comparecraft.backups");
+      return config.get<boolean>("enabled", false) ? { kind: config.get<string>("kind", "nameExtBak"), folder: config.get<string>("folder", "") } : undefined;
+    },
     async openInDesktop(kind, paths, reason) {
       require("desktop", paths);
       const app = desktop();

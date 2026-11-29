@@ -7,6 +7,7 @@
 import { mkdir, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { UnavailableError } from "./errors";
+import { CancelledError, type CopyProgress } from "./folderActions";
 import type { FileAccess } from "./fileAccess";
 import { basename, joinPath } from "./paths";
 import { isProcessAlive } from "./snapshots";
@@ -18,17 +19,7 @@ export interface SnapshotLimits {
 
 export const DEFAULT_LIMITS: SnapshotLimits = { maxFiles: 20_000, maxBytes: 512 << 20 };
 
-export interface CopyProgress {
-  report(files: number, bytes: number): void;
-  cancelled(): boolean;
-}
-
-export class CancelledError extends Error {
-  constructor() {
-    super("The folder copy was cancelled.");
-    this.name = "CancelledError";
-  }
-}
+export { CancelledError, type CopyProgress } from "./folderActions";
 
 const CONCURRENT_READS = 8;
 const INVALID_NAME = process.platform === "win32" ? /[<>:"/\\|?*\u0000-\u001f]|[. ]$/ : /[/\u0000]/;
@@ -111,7 +102,7 @@ export class VirtualFolderSnapshots {
       const [folder, local] = queue.shift()!;
       const files: [string, string][] = [];
       for (const [name, type] of await this.files.list(folder)) {
-        if (progress.cancelled()) throw new CancelledError();
+        if (progress.cancelled()) throw new CancelledError("The folder copy");
         if (!name || name === "." || name === ".." || INVALID_NAME.test(name)) {
           throw new UnavailableError(`"${name}" in ${basename(folder) || folder} can't be stored as a file name on this computer, so this folder can't be compared here.`);
         }
@@ -124,7 +115,7 @@ export class VirtualFolderSnapshots {
         }
       }
       for (let start = 0; start < files.length; start += CONCURRENT_READS) {
-        if (progress.cancelled()) throw new CancelledError();
+        if (progress.cancelled()) throw new CancelledError("The folder copy");
         // Let every write of the batch finish before failing, so no copy is still open during cleanup.
         const results = await Promise.allSettled(files.slice(start, start + CONCURRENT_READS).map(([item, copy]) => this.copyFile(item, copy, counts)));
         const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");

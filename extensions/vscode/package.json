@@ -33,7 +33,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode CompareCraft compares read-only in VS Code. Saving, Git commands and the desktop app need workspace trust.",
+      "description": "In Restricted Mode CompareCraft compares read-only in VS Code. Saving, file operations in folder comparisons, Git commands and the desktop app need workspace trust.",
       "restrictedConfigurations": [
         "comparecraft.desktopPath",
         "comparecraft.backendPath"
@@ -41,7 +41,7 @@
     },
     "virtualWorkspaces": {
       "supported": "limited",
-      "description": "Files of virtual workspaces are compared in VS Code and saved where the provider allows it; folders are compared from bounded read-only copies. Git commands and the desktop app need files on disk."
+      "description": "Files of virtual workspaces are compared in VS Code and saved where the provider allows it; folders are compared from bounded copies, and folder file operations go through the provider. Git commands and the desktop app need files on disk."
     }
   },
   "scripts": {
@@ -489,6 +489,42 @@
           "type": "string",
           "default": "",
           "description": "Absolute path to the headless comparecraft-backend executable used by embedded mode, not its directory. Empty uses the helper bundled with this extension, then the one installed next to the desktop app, and otherwise the built-in WebAssembly engine. An invalid path fails without falling back. In a remote window this is a setting of the remote host.",
+          "scope": "machine"
+        },
+        "comparecraft.backups.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Before Copy or Move in a folder comparison replaces a file, keep a backup of the file it replaces, as the desktop app's backup option does.",
+          "scope": "window"
+        },
+        "comparecraft.backups.kind": {
+          "type": "string",
+          "enum": [
+            "nameExtBak",
+            "nameTildeExt",
+            "nameExtTilde",
+            "tildeNameExt",
+            "nameBak",
+            "nameBakExt",
+            "folder"
+          ],
+          "enumDescriptions": [
+            "abc.txt.bak",
+            "abc~.txt",
+            "abc.txt~",
+            "~abc.txt",
+            "abc.bak",
+            "abc.bak.txt",
+            "abc.txt in the folder set in Comparecraft › Backups: Folder"
+          ],
+          "default": "nameExtBak",
+          "description": "How backups of replaced files are named (for a replaced file abc.txt).",
+          "scope": "window"
+        },
+        "comparecraft.backups.folder": {
+          "type": "string",
+          "default": "",
+          "description": "Folder for backups named \"folder\". A relative folder is created next to each replaced file; an absolute folder (files on disk only) collects every backup. In a remote window this is a setting of the remote host.",
           "scope": "machine"
         }
       }

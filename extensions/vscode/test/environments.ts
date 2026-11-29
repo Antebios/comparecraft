@@ -46,7 +46,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const created = memory.uri("/repo/new.txt").toString();
     await invoke("save_text", { path: created, lines: ["new"], finalNewline: true });
     assert.equal(memory.text("/repo/new.txt"), "new\n");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderCopy: false });
+    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false } });
     assert.deepEqual(await panel.handle("dropPaths", { uris: [b.toString()] }), [b.toString()]);
     assert.equal(api.denial("git", [a.toString()])?.reason.includes("working tree on disk"), true);
     await assert.rejects(invoke("load_text", { path: memory.uri("/repo/missing.txt").toString() }), /not found/);
@@ -105,11 +105,56 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     memory.put("/right/changed.txt", "left\n");
     const items = await folder.handle("invoke", { cmd: "compare_items", args: { left: left.toString(), right: right.toString(), rels: ["changed.txt"], options: { criteria: "rules" } } }) as ({ status: string } | null)[];
     assert.equal(items[0]?.status, "same", "item refreshes copy the current provider contents");
-    // Copies would go to the provider, not to these read-only copies; they aren't offered for virtual folders.
-    assert.equal((await folder.handle("capabilities", {}) as { folderCopy: boolean }).folderCopy, false);
-    const copy = { op: "copy", from: memory.uri("/left/only-left.txt").toString(), to: memory.uri("/right/only-left.txt").toString(), rel: "only-left.txt", dir: false, size: 2 };
-    await assert.rejects(folder.handle("invoke", { cmd: "execute_actions", args: { actions: [copy] } }), /needs folders on disk/);
-    await assert.rejects(Promise.resolve(vscode.workspace.fs.stat(memory.uri("/right/only-left.txt"))));
+    // File operations go through the provider: no trash (VS Code asks first), no times or permissions.
+    assert.deepEqual((await folder.handle("capabilities", {}) as { folderOps: unknown }).folderOps, { change: true, trash: false, times: false, attributes: false, windows: false });
+    memory.put("/left/tree/a.txt", "a\n");
+    memory.put("/right/tree/keep.txt", "keep\n");
+    memory.put("/left/move.txt", "move\n");
+    const folderInvoke = (cmd: string, args: Record<string, unknown>) => folder.handle("invoke", { cmd, args });
+    const action = (op: string, fields: Record<string, unknown>) => ({ op, rel: "x", dir: false, size: 0, ...fields });
+    const at = (file: string) => memory.uri(file).toString();
+    const results = await folderInvoke("execute_actions", { actions: [
+      action("copy", { from: at("/left/only-left.txt"), to: at("/right/only-left.txt") }),
+      action("copy", { from: at("/left/tree"), to: at("/right/tree") }),
+      action("move", { from: at("/left/move.txt"), to: at("/right/moved.txt") }),
+      action("rename", { from: at("/right/only-left.txt"), to: at("/right/renamed.txt") }),
+      action("mkdir", { to: at("/right/new-folder") }),
+      action("touch", { to: at("/right/renamed.txt"), time: 0 })
+    ], useTrash: true }) as { ok: boolean; error?: string }[];
+    assert.deepEqual(results.map(result => result.ok), [true, true, true, true, true, false], JSON.stringify(results));
+    assert.match(results[5]!.error ?? "", /modification times isn't available/);
+    assert.equal(memory.text("/right/renamed.txt"), "x\n");
+    assert.equal(memory.text("/right/tree/a.txt"), "a\n");
+    assert.equal(memory.text("/right/tree/keep.txt"), "keep\n", "copied folders merge");
+    assert.equal(memory.text("/right/moved.txt"), "move\n");
+    await assert.rejects(Promise.resolve(vscode.workspace.fs.stat(memory.uri("/left/move.txt"))));
+    assert.equal((await vscode.workspace.fs.stat(memory.uri("/right/new-folder"))).type, vscode.FileType.Directory);
+    const host = api.embedded.host as { confirm: (message: string, detail: string | undefined, buttons: readonly string[]) => Promise<string | undefined> };
+    const confirm = host.confirm;
+    const asked: string[] = [];
+    try {
+      host.confirm = async message => { asked.push(message); return undefined; };
+      const kept = await folderInvoke("execute_actions", { actions: [action("delete", { to: at("/right/renamed.txt") })], useTrash: true }) as { ok: boolean; error?: string }[];
+      assert.match(kept[0]?.error ?? "", /wasn't deleted: it can't be moved to a recycle bin/);
+      assert.equal(memory.text("/right/renamed.txt"), "x\n", "nothing is deleted without an answer");
+      host.confirm = async message => { asked.push(message); return "Delete Permanently"; };
+      const deleted = await folderInvoke("execute_actions", { actions: [action("delete", { to: at("/right/renamed.txt") })], useTrash: true }) as { ok: boolean }[];
+      assert.equal(deleted[0]?.ok, true);
+      assert.deepEqual(asked, ["renamed.txt can't be moved to a recycle bin here. Delete it permanently?", "renamed.txt can't be moved to a recycle bin here. Delete it permanently?"]);
+      await assert.rejects(Promise.resolve(vscode.workspace.fs.stat(memory.uri("/right/renamed.txt"))));
+    } finally {
+      host.confirm = confirm;
+    }
+    type Item = { rel: string; status: string; children?: Item[] };
+    // Overlapping comparisons (a refresh while one runs) take turns with the panel's copies.
+    const rescans = await Promise.all([1, 2].map(() =>
+      folder.handle("invoke", { cmd: "compare_folders", args: { left: left.toString(), right: right.toString(), options: { criteria: "rules" } } }) as Promise<{ root: Item }>));
+    const flat = (item: Item): [string, string][] => (item.children ?? []).flatMap(child => [[child.rel, child.status] as [string, string], ...flat(child)]);
+    for (const rescan of rescans) {
+      const after = Object.fromEntries(flat(rescan.root));
+      assert.deepEqual([after["tree/a.txt"], after["tree/keep.txt"], after["moved.txt"], after["only-left.txt"]], ["same", "right", "right", "left"],
+        "the rescan copies the provider's current folders");
+    }
     const child = await folder.handle("openTab", { kind: "text", paths: [memory.uri("/left/changed.txt").toString(), memory.uri("/right/changed.txt").toString()], titles: [], readOnly: [], options: {}, origin: true }) as { originToken: string };
     assert.ok(child.originToken);
     const copies = path.join(api.embedded.context.globalStorageUri.fsPath, "folder-copies");
@@ -117,7 +162,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     folder.panel.dispose();
     await until("folder copies to be released", async () => (await readdir(copies)).every(entry => !entry.startsWith(`${process.pid}-`)) || undefined);
     for (const panel of api.embedded.all.filter(item => !folderBefore.has(item))) panel.panel.dispose();
-    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, and compare folders from released copies.");
+    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, compare folders from released copies, and copy, move, rename, create and (after asking) delete through the provider.");
   } finally {
     for (const registration of registrations) registration.dispose();
   }

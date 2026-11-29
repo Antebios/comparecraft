@@ -36,9 +36,25 @@ export interface HostCapabilities {
   readonly revealInOS: boolean;
   /** VS Code Restricted Mode: comparisons are read-only. */
   readonly restricted: boolean;
-  /** Copy to Right/Left in folder views that are otherwise comparison-only (`folderComparisonOnly`). */
-  readonly folderCopy: boolean;
+  /** File operations in folder views that are otherwise comparison-only (`folderComparisonOnly`). */
+  readonly folderOps: FolderOps;
 }
+
+/** What folder views of an embedding host may change. */
+export interface FolderOps {
+  /** Copy, move, delete, rename and new folder. */
+  readonly change: boolean;
+  /** Deleted items can go to a recycle bin ("Use recycle bin if possible"). */
+  readonly trash: boolean;
+  /** Copies keep modification times, and Touch is available. */
+  readonly times: boolean;
+  readonly attributes: boolean;
+  /** Attributes are Windows' (the read-only attribute only). */
+  readonly windows: boolean;
+}
+
+/** Everything allowed: the desktop app. */
+const ALL_FOLDER_OPS: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: navigator.userAgent.includes("Windows") };
 
 export interface Host {
   readonly name: "tauri" | "vscode";
@@ -83,7 +99,7 @@ export const isEmbedded = () => current?.name === "vscode";
 export const canOpenDesktop = () => current?.capabilities?.().desktop ?? true;
 export const revealsInOS = () => current?.capabilities?.().revealInOS ?? true;
 export const folderComparisonOnly = () => current?.folderComparisonOnly === true;
-export const canCopyFolderItems = () => current?.capabilities?.().folderCopy ?? true;
+export const folderOps = (): FolderOps => current?.capabilities?.().folderOps ?? ALL_FOLDER_OPS;
 export const openDesktopFolder = (): Promise<void> => {
   const action = host().openDesktopFolder;
   if (!action) return Promise.reject(new Error("Desktop folder launch is unavailable."));

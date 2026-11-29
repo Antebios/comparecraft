@@ -5,7 +5,10 @@ const harness = (page: Page) => page.evaluate(() => (window as unknown as { harn
 test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
-type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; folderCopy?: boolean };
+type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean };
+type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; folderOps?: Partial<FolderOps> };
+/** A local or remote disk. */
+const DISK: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: false };
 async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities } = {}) {
   await page.addInitScript((config) => {
     const w = window as unknown as {
@@ -134,7 +137,7 @@ test("embedded drops take VS Code URIs, refuse files on a folder view and explai
 });
 
 test("embedded folder hides deferred commands, nested external apps, shortcuts and snapshot settings", async ({ page }) => {
-  // A host that doesn't allow copying (an older extension, or Restricted Mode).
+  // A host that doesn't allow file operations (an older extension, or Restricted Mode).
   await openFolder(page);
   await expect(page.getByText("Folder comparison reads saved files on disk.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Copy|Delete|Synchronize/ })).toHaveCount(0);
@@ -142,7 +145,9 @@ test("embedded folder hides deferred commands, nested external apps, shortcuts a
   await expect(page.locator(".ctx-menu").getByText(/Copy to|Move to|Delete|Rename|Attributes|Touch|New Folder|Report|Synchronize/)).toHaveCount(0);
   await page.locator(".ctx-menu").getByText("Open With", { exact: true }).hover();
   await expect(page.getByText("Text Compare", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Dangerous external|Associated Application|File Manager|Folder Sync/)).toHaveCount(0);
+  await expect(page.getByText(/Dangerous external|Associated Application|Folder Sync/)).toHaveCount(0);
+  // Revealing is VS Code's (Explorer view or the system file manager), never an external program of the webview.
+  await expect(page.getByText("Show in File Manager", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await page.locator(".frow").click();
@@ -154,24 +159,28 @@ test("embedded folder hides deferred commands, nested external apps, shortcuts a
   await expect(page.getByText(/snapshot file/)).toHaveCount(0);
 });
 
-test("Copy to Right/Left works like the desktop app where the host allows it; other file operations stay hidden", async ({ page }) => {
-  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderCopy: true } });
+test("file operations work like the desktop app where the host allows them", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: DISK } });
   await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(2);
-  await expect(page.getByRole("button", { name: /Delete|Sync/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Delete/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /Sync/ })).toHaveCount(0);
   // Right-click the left side: the row popup copies its items to the right.
   const row = page.locator(".frow").first();
   const box = (await row.boundingBox())!;
   await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
   const menu = page.locator(".ctx-menu");
-  await expect(menu.getByText("Copy to Right", { exact: true })).toBeVisible();
-  await expect(menu.getByText(/Move to|Delete|Rename|Attributes|Touch|New Folder|Copy to Folder|Synchronize/)).toHaveCount(0);
+  for (const label of ["Copy to Right", "Move to Right", "Copy to Folder…", "Move to Folder…", "Delete…", "Rename…", "Attributes…", "Touch…", "New Folder…"])
+    await expect(menu.getByText(label, { exact: true })).toBeVisible();
+  await expect(menu.getByText(/Synchronize/)).toHaveCount(0);
   await menu.getByText("Copy to Right", { exact: true }).click();
   await expect(page.locator(".modal")).toContainText("Copy to Side");
+  await expect(page.locator(".modal")).not.toContainText("Modification times aren't kept");
   await page.getByRole("button", { name: "Start", exact: true }).click();
   // The right file is newer, so replacing it needs confirmation.
   await expect(page.locator(".modal")).toContainText("Confirm File Replace");
   await page.getByRole("button", { name: "Yes", exact: true }).click();
-  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({
+  const executed = async () => (await harness(page)).calls.filter((c) => c.params?.cmd === "execute_actions").map((c) => c.params?.args);
+  await expect.poll(async () => (await executed())[0]).toMatchObject({
     actions: [{ op: "copy", from: "/left/pair.txt", to: "/right/pair.txt", rel: "pair.txt" }], backup: null,
   });
   await expect.poll(async () => (await harness(page)).calls.filter((c) => c.params?.cmd === "compare_folders").length).toBe(2);
@@ -181,6 +190,53 @@ test("Copy to Right/Left works like the desktop app where the host allows it; ot
   await expect(page.locator(".modal")).toContainText("Copy to Side");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect((await harness(page)).forwarded).not.toContain("Ctrl+r");
+  expect(await executed()).toHaveLength(1);
+  // Delete goes to the recycle bin by default, as on the desktop.
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".modal")).toContainText("Delete selected files.");
+  await expect(page.getByRole("checkbox", { name: "Use recycle bin if possible" })).toBeChecked();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.poll(async () => (await executed())[1]).toMatchObject({ actions: [{ op: "delete", to: "/left/pair.txt" }], useTrash: true });
+  // Attributes are those of the extension host's machine (a Windows host shows the read-only attribute).
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  await menu.getByText("Attributes…", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Permissions (octal)");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
+    data: { type: "event", event: "host-capabilities", payload: { desktop: false, revealInOS: false, restricted: false, folderOps: { change: true, trash: true, times: true, attributes: true, windows: true } } },
+  })));
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  await menu.getByText("Attributes…", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Read-only");
+  await expect(page.locator(".modal")).not.toContainText("Permissions (octal)");
+});
+
+test("folders without a recycle bin or modification times say so and offer only what the host can do", async ({ page }) => {
+  // A virtual workspace or VS Code for the Web: VS Code's file system API only.
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { change: true } } });
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  const menu = page.locator(".ctx-menu");
+  await expect(menu.getByText("Copy to Right", { exact: true })).toBeVisible();
+  await expect(menu.getByText("Rename…", { exact: true })).toBeVisible();
+  await expect(menu.getByText(/Attributes|Touch/)).toHaveCount(0);
+  await menu.getByText("Copy to Right", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Modification times aren't kept here");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await row.click({ position: { x: 10, y: box.height / 2 } });
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".modal")).toContainText("Delete selected files permanently.");
+  await expect(page.locator(".modal")).toContainText("deleted items can't be restored");
+  const trash = page.getByRole("checkbox", { name: "Use recycle bin if possible" });
+  await expect(trash).not.toBeChecked();
+  await expect(trash).toBeDisabled();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args)
+    .toMatchObject({ actions: [{ op: "delete", to: "/left/pair.txt" }], useTrash: false });
+  await page.keyboard.press("F2");
+  await expect(page.locator(".modal")).toContainText("Rename");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect((await harness(page)).calls.filter((c) => c.params?.cmd === "execute_actions")).toHaveLength(1);
 });
 
@@ -204,7 +260,7 @@ test("folder reload state preserves identity/options/lock and desktop launch is 
 });
 
 test("Restricted Mode is noted and the desktop app and copying are only offered once the host allows them", async ({ page }) => {
-  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: true, folderCopy: false } });
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: true } });
   await expect(page.getByRole("note").filter({ hasText: "Restricted Mode" })).toContainText("Trust the workspace to save changes");
   await expect(page.getByRole("button", { name: "Open in Desktop App" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(0);
@@ -214,7 +270,7 @@ test("Restricted Mode is noted and the desktop app and copying are only offered 
   await page.keyboard.press("Escape");
   // Trusting the workspace updates open panels.
   await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
-    data: { type: "event", event: "host-capabilities", payload: { desktop: true, revealInOS: true, restricted: false, folderCopy: true } },
+    data: { type: "event", event: "host-capabilities", payload: { desktop: true, revealInOS: true, restricted: false, folderOps: { change: true, trash: true, times: true, attributes: true, windows: false } } },
   })));
   await expect(page.getByText("Restricted Mode")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(2);
