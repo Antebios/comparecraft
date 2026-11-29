@@ -251,7 +251,10 @@ extension unpacked from the VSIX: the bundled helper must run on the remote
 host, text, folder and Git comparisons must work on remote files, a folder panel
 must copy a file on the remote host, Explorer drops
 must become remote paths, the desktop app and the local file manager must be
-refused, and the helper must end with the remote extension host. The remote
+refused, and the helper must end with the remote extension host. VS Code 1.148
+sometimes doesn't end that host after the tests; the runner then terminates it
+after 30 seconds (`COMPARECRAFT_REMOTE_HOST_EXIT_MS`), and the helper must still
+end with it. The remote
 host doesn't inherit the runner's environment, so expectations and results go
 through files in the remote workspace. Containers, keys and the profile are
 removed afterwards; `--keep` keeps them (with VS Code's logs) after a failure.

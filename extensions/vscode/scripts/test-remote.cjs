@@ -184,11 +184,28 @@ async function main() {
     // The remote extension host ends with the tests; the helper it started must end with it.
     const [remoteContainer] = containers();
     if (!remoteContainer) throw new Error("The remote container is gone.");
-    const helpers = () => spawnSync("docker", ["exec", remoteContainer, "pgrep", "-f", "comparecraft-backend"], { encoding: "utf8" }).stdout.trim();
-    const quiet = Date.now() + 60_000;
-    while (helpers() && Date.now() < quiet) await sleep(1000);
+    const exec = (...args) => spawnSync("docker", ["exec", remoteContainer, ...args], { encoding: "utf8" }).stdout.trim();
+    const helpers = () => exec("pgrep", "-f", "comparecraft-backend");
+    const settle = async ms => {
+      const until = Date.now() + ms;
+      while (helpers() && Date.now() < until) await sleep(1000);
+    };
+    await settle(Number(process.env.COMPARECRAFT_REMOTE_HOST_EXIT_MS ?? 30_000));
+    let ended = "the remote extension host stopped the bundled helper when the tests ended";
+    if (helpers()) {
+      // VS Code 1.148 sometimes hangs on exit after tests (see run-host-tests.cjs); the remote extension
+      // host then waits for the window to reconnect. End it as the server eventually does: the helper
+      // must not outlive it.
+      const hosts = [...new Set(helpers().split(/\s+/).map(pid => exec("ps", "-o", "ppid=", "-p", pid)).filter(Boolean))];
+      const others = hosts.filter(pid => !/extensionHost/.test(exec("ps", "-o", "args=", "-p", pid)));
+      if (others.length) throw new Error(`comparecraft-backend outlived its extension host (parent ${others.join(", ")}): ${helpers()}`);
+      step(`VS Code didn't end the remote extension host; terminating it (${hosts.join(", ")})`);
+      exec("kill", ...hosts);
+      await settle(30_000);
+      ended = "the bundled helper ended with the terminated remote extension host";
+    }
     if (helpers()) throw new Error(`comparecraft-backend is still running on the remote host: ${helpers()}`);
-    step("PASS: the remote extension host stopped the bundled helper when the tests ended");
+    step(`PASS: ${ended}`);
     console.log("REMOTE: PASS");
     passed = true;
   } finally {
