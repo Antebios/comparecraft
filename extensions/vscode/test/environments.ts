@@ -2,7 +2,7 @@
 // real VS Code (desktop) extension host.
 import * as vscode from "vscode";
 import assert from "node:assert/strict";
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TestApi } from "../src/activate";
 import type { EmbeddedPanel } from "../src/embedded";
@@ -222,8 +222,29 @@ export async function withoutHelper(api: TestApi, directory: string, desktopPath
     const diff = await panel.handle("invoke", { cmd: "diff_texts", args: { left: ["alpha", "beta"], right: ["alpha", "gamma"], rules: {} } }) as { identical: boolean };
     assert.equal(diff.identical, false);
     panel.panel.dispose();
-    assert.match(await api.embedded.folderUnsupported([directory, directory]) ?? "", /isn't installed here/);
-    console.log("PASS: without a helper, Check Embedded Backend reports the WebAssembly engine, text comparisons work, and folder comparison explains the missing helper.");
+    // Folders are listed and compared by the WebAssembly engine; file operations still use the disk.
+    const left = path.join(directory, "wasm-left"), right = path.join(directory, "wasm-right");
+    await mkdir(path.join(left, "sub"), { recursive: true });
+    await mkdir(right, { recursive: true });
+    await writeFile(path.join(left, "same.txt"), "same\n");
+    await writeFile(path.join(right, "same.txt"), "same\n");
+    await writeFile(path.join(left, "sub", "only.txt"), "x\n");
+    const folderBefore = new Set(api.embedded.all);
+    await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", vscode.Uri.file(left), [vscode.Uri.file(left), vscode.Uri.file(right)]);
+    const folder = await opened(api, folderBefore);
+    type Tree = { rel: string; status: string; children?: Tree[] };
+    const statuses = (tree: Tree): string[] => (tree.children ?? []).flatMap(child => [`${child.rel} ${child.status}`, ...statuses(child)]);
+    const compare = async () => statuses((await folder.handle("invoke", { cmd: "compare_folders", args: { left, right, options: { criteria: "crc" } } }) as { root: Tree }).root).sort();
+    assert.deepEqual(await compare(), ["same.txt same", "sub left", "sub/only.txt left"]);
+    const copied = await folder.handle("invoke", { cmd: "execute_actions", args: {
+      actions: [{ op: "copy", from: path.join(left, "sub"), to: path.join(right, "sub"), rel: "sub", dir: true, size: 2 }], useTrash: false
+    } }) as { ok: boolean }[];
+    assert.equal(copied[0]?.ok, true);
+    assert.equal(await readFile(path.join(right, "sub", "only.txt"), "utf8"), "x\n");
+    assert.deepEqual(await compare(), ["same.txt same", "sub same", "sub/only.txt same"]);
+    assert.deepEqual((await folder.handle("folderSupport", {}) as { unsupported: string[] }).unsupported, ["respectGitignore", "detectMoves"]);
+    folder.panel.dispose();
+    console.log("PASS: without a helper, Check Embedded Backend reports the WebAssembly engine, and text and folder comparisons and folder copies work.");
   } finally {
     await config.update("backendPath", helper, vscode.ConfigurationTarget.Global);
   }

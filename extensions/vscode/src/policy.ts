@@ -19,7 +19,7 @@ export interface HostState {
  * - `desktop`: launch the installed desktop app (also Git tools waiting for it).
  * - `save`: write a comparison side or merge result.
  * - `git`: run Git (comparisons with revisions, conflict merges, staging, tool configuration).
- * - `folder`: compare folders inside VS Code.
+ * - `folder`: compare folders inside VS Code (with the helper, or else the WebAssembly engine on listed folders).
  * - `files`: change files from a folder comparison (copy, move, delete, rename, new folder, touch, attributes).
  * - `tools`: run the user's external tools (Open With) on compared files.
  * - `revealInOS`: show a file in the operating system's file manager.
@@ -80,9 +80,6 @@ export function denial(state: HostState, operation: Operation, paths: readonly s
       if (virtual) return { reason: `Git commands need a working tree on disk; "${virtual}" resources aren't files on disk.` };
       return undefined;
     case "folder":
-      if (state.kind === "web") {
-        return { reason: "Folder comparison needs the CompareCraft helper, which can't run in VS Code in a browser. Compare individual files instead." };
-      }
       return undefined;
     case "files":
       if (!state.trusted) return { reason: "Restricted Mode: changing files is turned off until you trust this workspace.", fix: "trust" };

@@ -12,6 +12,7 @@ import {
   CancelledError, changeMode, copyItem, deleteItem, makeFolder, moveItem, renameItem, saveBackup, touchItem, type CopyProgress, type OpsContext, type OpsFs
 } from "./folderActions";
 import { FOLDER_SESSIONS_KEY, parseFolderSession, type FolderSession } from "./folderSessions";
+import { listTree, pairVerdicts, placePlan, refreshTree, TREE_UNSUPPORTED_OPTIONS, type FolderTree } from "./folderTrees";
 import { diskVerdict } from "./folderReceipts";
 import { basename, dirname, isAbsolutePath, isUriString, joinPath, pathKey, samePath, withinFolder } from "./paths";
 import type { Denial, Operation } from "./policy";
@@ -244,16 +245,37 @@ export class EmbeddedPanels implements vscode.Disposable {
     }
   }
 
-  /** Why folders can't be compared here (no helper, an old helper, browser VS Code), or undefined. */
+  /** Why folders can't be compared here, or undefined. */
   async folderUnsupported(paths: readonly string[] = []): Promise<string | undefined> {
-    const denied = this.host.denial("folder", paths);
-    if (denied) return denied.reason;
-    if (paths.some(file => file && !this.files.isLocal(file)) && !this.host.folderCopies) return "Folder comparison needs folders on disk.";
+    return this.host.denial("folder", paths)?.reason;
+  }
+
+  /**
+   * Which engine compares these folders: the helper, reading them on disk or from copies, or else the
+   * WebAssembly engine on folders listed through VS Code (browser VS Code, no or an old helper).
+   */
+  async folderEngine(paths: readonly string[]): Promise<"helper" | "trees"> {
     const helper = await this.engine.helper();
-    if (!helper) {
-      return "Folder comparison in VS Code needs the CompareCraft helper (comparecraft-backend), which isn't installed here. Install the CompareCraft desktop app, or set comparecraft.backendPath.";
+    const virtual = paths.some(file => file && !this.files.isLocal(file));
+    return helper?.supports(...FOLDER_METHODS) && (!virtual || this.host.folderCopies) ? "helper" : "trees";
+  }
+
+  /** Folder options for the tree methods: those the engine knows, without the ones trees can't honor. */
+  async treeOptions(options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const known = (await this.engine.wasm()).info.folderOptions;
+    const { options: kept } = supportedFolderOptions(options, known);
+    for (const key of TREE_UNSUPPORTED_OPTIONS) delete kept[key];
+    return kept;
+  }
+
+  /** One listed side: a folder, or the tree a snapshot file records. */
+  async listSide(path: string, progress: CopyProgress, now: number, crc = false): Promise<FolderTree> {
+    if (isSnapshotPath(path) && (await this.files.stat(path))?.type === "file") {
+      const tree = JSON.parse(new TextDecoder().decode(await this.files.readFile(path))) as FolderTree;
+      if (tree.format !== "comparecraft-snapshot" || !Array.isArray(tree.entries)) throw new Error(`${path} isn't a CompareCraft snapshot.`);
+      return tree;
     }
-    return helper.supports(...FOLDER_METHODS) ? undefined : "Update CompareCraft: the installed backend lacks embedded folder comparison support.";
+    return listTree(this.files, path, progress, now, { crc });
   }
 
   async supportsFolder(): Promise<boolean> {
@@ -288,6 +310,19 @@ export class EmbeddedPanels implements vscode.Disposable {
   async snapshot(folder: string, crc: boolean, emptyDirs: boolean, options: Record<string, unknown> | null): Promise<{ text: string; count: number }> {
     const reason = await this.folderUnsupported([folder]);
     if (reason) throw new UnavailableError(reason);
+    if (await this.folderEngine([folder]) === "trees") {
+      const now = Date.now();
+      const tree = await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification, title: "CompareCraft: reading the folder for its snapshot", cancellable: true
+      }, (progress, token) => listTree(this.files, folder, {
+        report: (count, bytes) => progress.report({ message: `${count} files (${Math.round(bytes / 1024)} KB)` }),
+        cancelled: () => token.isCancellationRequested
+      }, now, { crc }));
+      const made = (await this.engine.wasm()).call<{ snapshot: Record<string, unknown>; count: number }>("folder.snapshotTree", {
+        tree, crc, emptyDirs, options: options && (await this.treeOptions(options)), now
+      });
+      return { text: `${JSON.stringify({ ...made.snapshot, root: folder }, null, 2)}\n`, count: made.count };
+    }
     const helper = (await this.engine.helper())!;
     if (!helper.supports("folder.snapshot")) throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't save folder snapshots.`);
     const copies = this.host.folderCopies;
@@ -336,8 +371,9 @@ export class EmbeddedPanels implements vscode.Disposable {
     return kept;
   }
 
-  /** Folder Session Settings options the installed helper doesn't accept; the webview shows them disabled. */
-  async unsupportedFolderOptions(): Promise<string[]> {
+  /** Folder Session Settings options that can't be used for these folders; the webview shows them disabled. */
+  async unsupportedFolderOptions(paths: readonly string[] = []): Promise<string[]> {
+    if (await this.folderEngine(paths) === "trees") return [...TREE_UNSUPPORTED_OPTIONS];
     const backend = await this.engine.helper();
     return backend ? unsupportedFolderOptions(backend.info.capabilities.folderOptions) : [];
   }
@@ -669,7 +705,7 @@ export class EmbeddedPanel {
       case "dropPaths":
         return droppedPaths(p.uris);
       case "folderSupport":
-        return { unsupported: await this.owner.unsupportedFolderOptions() };
+        return { unsupported: await this.owner.unsupportedFolderOptions(this.spec.paths) };
       case "desktopFolder":
         if (!isFolderKind(this.spec.kind)) throw new Error("This action requires a folder panel.");
         await this.owner.host.openInDesktop(this.spec.kind, this.spec.paths);
@@ -765,6 +801,7 @@ export class EmbeddedPanel {
         this.owner.releaseOrigins(this);
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
         this.folderRoots = [left, right];
+        if (await this.owner.folderEngine([left, right]) === "trees") return this.compareTrees(left, right, requireObject(args.options, "folder options"));
         const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
         return this.withLocalFolders([left, right], "copy", async local =>
           mapFolderErrors(await this.backendRequest("folder.compare", { left: local[0], right: local[1], options }), local, [left, right]));
@@ -775,6 +812,14 @@ export class EmbeddedPanel {
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
         const mode = requireString(args.mode, "sync mode");
         if (!(SYNC_MODES as readonly string[]).includes(mode)) throw new Error(`Invalid sync mode: ${mode}`);
+        if (await this.owner.folderEngine([left, right]) === "trees") {
+          this.folderRoots = [left, right];
+          const result = await this.compareTrees(left, right, { ...requireObject(args.options, "folder options"), flatten: false });
+          const plan = placePlan((await this.owner.engine.wasm()).call<PlannedAction[]>("folder.planSyncTree", { root: result.root, mode }), left, right);
+          // A snapshot side isn't changed, as in the helper's plans.
+          const snapshots = [left, right].filter(isSnapshotPath);
+          return plan.filter(action => ![action.to, action.from ?? ""].some(file => snapshots.some(snap => samePath(snap, file) || withinFolder(snap, file))));
+        }
         const helper = await this.owner.engine.helper();
         if (helper && !helper.supports("folder.planSync")) {
           throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't plan folder syncs.`);
@@ -801,6 +846,10 @@ export class EmbeddedPanel {
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
         const optional = (value: unknown, name: string) => value === undefined || value === null || value === "" ? "" : requireAbsolute(value, name);
         const base = optional(args.base, "base folder"), output = optional(args.output, "output folder");
+        if (await this.owner.folderEngine([left, right, base, output]) === "trees") {
+          this.folderRoots = [left, right, base, output].filter(Boolean);
+          return this.mergeTrees(left, right, base, output, requireObject(args.options, "folder options"));
+        }
         const helper = await this.owner.engine.helper();
         if (helper && !helper.supports("folder.merge")) {
           throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't merge folders.`);
@@ -818,6 +867,7 @@ export class EmbeddedPanel {
       case "compare_items": {
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
         const rels = requireLines(args.rels, "relative items");
+        if (await this.owner.folderEngine([left, right]) === "trees") return this.compareTreeItems(left, right, rels, requireObject(args.options, "folder options"));
         const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
         return this.withLocalFolders([left, right], rels, async local =>
           mapFolderErrors(await this.backendRequest("folder.compareItems", { left: local[0], right: local[1], rels, options }), local, [left, right]));
@@ -1120,6 +1170,71 @@ export class EmbeddedPanel {
       default:
         throw new Error("Invalid report request.");
     }
+  }
+
+  /** The folders of the latest tree comparison, listed, for item refreshes. */
+  private listed: { left: string; right: string; trees: [FolderTree, FolderTree] } | undefined;
+
+  /**
+   * Lists folders (or reads snapshot files) and compares the contents of the given pairs of them, for the
+   * WebAssembly engine's tree methods.
+   */
+  private async listFolders(folders: readonly string[], options: Record<string, unknown>, pairs: readonly (readonly [number, number])[], title: string) {
+    const files = this.owner.files;
+    const wasm = await this.owner.engine.wasm();
+    const now = Date.now();
+    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `CompareCraft: ${title}`, cancellable: true }, async (progress, token) => {
+      const report: CopyProgress = {
+        report: (count, bytes) => progress.report({ message: `${count} files${bytes ? ` (${Math.round(bytes / 1024)} KB)` : ""}` }),
+        cancelled: () => token.isCancellationRequested
+      };
+      const trees: FolderTree[] = [];
+      for (const folder of folders) trees.push(await this.owner.listSide(folder, report, now));
+      const verdicts: Record<string, number>[] = [];
+      for (const [a, b] of pairs) {
+        verdicts.push(await pairVerdicts(files, trees[a]!, trees[b]!, typeof options.criteria === "string" ? options.criteria : "timesize",
+          { ignoreCase: options.ignoreCaseNames === true, flatten: options.flatten === true },
+          (x, y) => wasm.call<number>("quick.compareData", { mode: "rules" }, x, y), report));
+      }
+      return { trees, verdicts, now };
+    });
+  }
+
+  private async compareTrees(left: string, right: string, options: Record<string, unknown>): Promise<{ root: unknown }> {
+    const treeOptions = await this.owner.treeOptions(options);
+    const { trees, verdicts, now } = await this.listFolders([left, right], treeOptions, [[0, 1]], "reading folders for comparison");
+    this.listed = { left, right, trees: [trees[0]!, trees[1]!] };
+    return (await this.owner.engine.wasm()).call("folder.compareTrees", { left: trees[0], right: trees[1], options: treeOptions, now, verdicts: verdicts[0] });
+  }
+
+  private async compareTreeItems(left: string, right: string, rels: string[], options: Record<string, unknown>): Promise<unknown> {
+    const treeOptions = await this.owner.treeOptions(options);
+    if (!this.listed || !samePath(this.listed.left, left) || !samePath(this.listed.right, right)) await this.compareTrees(left, right, options);
+    const files = this.owner.files;
+    const wasm = await this.owner.engine.wasm();
+    const quiet: CopyProgress = { report: () => undefined, cancelled: () => false };
+    const [l, r] = this.listed!.trees;
+    const trees: [FolderTree, FolderTree] = [await refreshTree(files, l, rels, quiet), await refreshTree(files, r, rels, quiet)];
+    this.listed = { left, right, trees };
+    const verdicts = await pairVerdicts(files, trees[0], trees[1], typeof treeOptions.criteria === "string" ? treeOptions.criteria : "timesize",
+      { ignoreCase: treeOptions.ignoreCaseNames === true, flatten: treeOptions.flatten === true, rels },
+      (x, y) => wasm.call<number>("quick.compareData", { mode: "rules" }, x, y), quiet);
+    return wasm.call("folder.compareTreeItems", { left: trees[0], right: trees[1], rels, options: treeOptions, now: Date.now(), verdicts });
+  }
+
+  private async mergeTrees(left: string, right: string, base: string, output: string, options: Record<string, unknown>): Promise<unknown> {
+    const treeOptions = await this.owner.treeOptions(options);
+    // An output that is also an input is that input's listing; a missing one has no files yet.
+    const input = output ? [left, right].findIndex(folder => samePath(folder, output)) : -1;
+    const listOutput = input < 0 && Boolean(output) && (await this.owner.files.stat(output))?.type === "folder";
+    const folders = [left, right, ...(base ? [base] : []), ...(listOutput ? [output] : [])];
+    const pairs: [number, number][] = base ? [[0, 1], [0, 2], [1, 2]] : [[0, 1]];
+    const { trees, verdicts, now } = await this.listFolders(folders, treeOptions, pairs, "reading folders for the merge");
+    const outputTree = input >= 0 ? trees[input] : listOutput ? trees[folders.length - 1] : undefined;
+    return (await this.owner.engine.wasm()).call("folder.mergeTrees", {
+      left: trees[0], right: trees[1], ...(base ? { base: trees[2] } : {}), ...(outputTree ? { output: outputTree } : {}),
+      options: treeOptions, now, verdicts: { leftRight: verdicts[0], leftBase: verdicts[1] ?? {}, rightBase: verdicts[2] ?? {} }
+    });
   }
 
   /** Shows a cancellable notification once an operation takes longer than a moment. */

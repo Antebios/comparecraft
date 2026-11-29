@@ -63,7 +63,8 @@ test("file URLs convert like Node's fileURLToPath", () => {
 });
 
 test("policy: what each host and trust state allows", () => {
-  for (const state of [desktop, restricted, ssh, web]) assert.equal(Boolean(denial(state, "folder")), state === web);
+  // Folders are compared everywhere: by the helper, or by the WebAssembly engine on listed folders.
+  for (const state of [desktop, restricted, ssh, web]) assert.equal(denial(state, "folder"), undefined);
   // Reports are read-only (saving one is a file change); browser VS Code has no helper to make them.
   for (const state of [desktop, restricted, ssh, web]) assert.equal(Boolean(denial(state, "reports")), state === web);
   assert.equal(denial(desktop, "desktop"), undefined);
@@ -85,7 +86,7 @@ test("policy: what each host and trust state allows", () => {
   assert.ok(denial(desktop, "revealInOS", [VFS]));
   assert.equal(denial(desktop, "save", [VFS]), undefined);
   // Browser VS Code: comparisons only.
-  for (const operation of ["desktop", "git", "folder", "revealInOS"] as const) assert.ok(denial(web, operation), operation);
+  for (const operation of ["desktop", "git", "revealInOS", "reports"] as const) assert.ok(denial(web, operation), operation);
   assert.equal(denial(web, "save", ["file:///x"]), undefined);
   // Changing files from folder comparisons: everywhere once the workspace is trusted, through the provider
   // for virtual workspaces and in the browser.
@@ -106,7 +107,7 @@ test("policy context keys show the menus that work in each host", () => {
   assert.deepEqual(contextKeys(desktop, ["file"]), { desktop: true, git: true, folders: true, schemes: ["file"], localSchemes: ["file"] });
   assert.deepEqual(contextKeys(restricted, ["file"]), { desktop: false, git: false, folders: true, schemes: ["file"], localSchemes: ["file"] });
   assert.deepEqual(contextKeys(ssh, ["file"]), { desktop: false, git: true, folders: true, schemes: ["file", "vscode-remote"], localSchemes: ["file", "vscode-remote"] });
-  assert.deepEqual(contextKeys(web, ["vscode-vfs"]), { desktop: false, git: false, folders: false, schemes: ["file", "vscode-vfs"], localSchemes: [] });
+  assert.deepEqual(contextKeys(web, ["vscode-vfs"]), { desktop: false, git: false, folders: true, schemes: ["file", "vscode-vfs"], localSchemes: [] });
   assert.deepEqual(contextKeys(desktop, ["vscode-vfs", "untitled"]).schemes, ["file", "vscode-vfs"]);
 });
 

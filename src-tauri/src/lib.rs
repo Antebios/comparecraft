@@ -16,9 +16,9 @@ pub mod table;
 pub mod backend;
 #[cfg(feature = "native")]
 pub mod cli;
-#[cfg(feature = "native")]
+#[cfg(feature = "folders")]
 pub mod folder;
-#[cfg(feature = "native")]
+#[cfg(feature = "folders")]
 pub mod folder_merge;
 #[cfg(feature = "native")]
 pub mod report;
@@ -30,7 +30,7 @@ pub mod sessions;
 pub mod settings;
 #[cfg(feature = "native")]
 pub mod shell;
-#[cfg(feature = "native")]
+#[cfg(feature = "folders")]
 pub mod snapshot;
 
 // The Tauri desktop app (feature `desktop`).

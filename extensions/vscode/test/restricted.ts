@@ -73,22 +73,18 @@ async function runChecks(): Promise<void> {
     await mkdir(left);
     await mkdir(right);
     await writeFile(path.join(left, "x.txt"), "x");
-    if (check.engine === "helper") {
-      const before2 = new Set(api.embedded.all);
-      await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", vscode.Uri.file(left), [vscode.Uri.file(left), vscode.Uri.file(right)]);
-      const folder = await until("the folder comparison", () => api.embedded.all.find(item => !before2.has(item)));
-      assert.equal(folder.state.spec.kind, "folder");
-      // Copy to Right/Left is hidden and refused until the workspace is trusted.
-      assert.equal((await folder.handle("capabilities", {}) as { folderOps: { change: boolean } }).folderOps.change, false);
-      await folder.handle("invoke", { cmd: "compare_folders", args: { left, right, options: {} } });
-      const copy = { op: "copy", from: path.join(left, "x.txt"), to: path.join(right, "x.txt"), rel: "x.txt", dir: false, size: 1 };
-      await assert.rejects(folder.handle("invoke", { cmd: "execute_actions", args: { actions: [copy] } }), /Restricted Mode/);
-      await assert.rejects(readFile(path.join(right, "x.txt")), /ENOENT/);
-      folder.panel.dispose();
-    } else {
-      assert.match(await api.embedded.folderUnsupported([left, right]) ?? "", /isn't installed here/);
-    }
-    console.log(`PASS: Restricted Mode compares read-only with the ${check.engine} engine, ${check.engine === "helper" ? "shows folders without copying" : "explains folders need the helper"}, and refuses saving, copying, Git and the desktop app.`);
+    // Folders compare with either engine (the helper, or WebAssembly on listed folders); copying needs trust.
+    const before2 = new Set(api.embedded.all);
+    await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", vscode.Uri.file(left), [vscode.Uri.file(left), vscode.Uri.file(right)]);
+    const folder = await until("the folder comparison", () => api.embedded.all.find(item => !before2.has(item)));
+    assert.equal(folder.state.spec.kind, "folder");
+    assert.equal((await folder.handle("capabilities", {}) as { folderOps: { change: boolean } }).folderOps.change, false);
+    await folder.handle("invoke", { cmd: "compare_folders", args: { left, right, options: {} } });
+    const copy = { op: "copy", from: path.join(left, "x.txt"), to: path.join(right, "x.txt"), rel: "x.txt", dir: false, size: 1 };
+    await assert.rejects(folder.handle("invoke", { cmd: "execute_actions", args: { actions: [copy] } }), /Restricted Mode/);
+    await assert.rejects(readFile(path.join(right, "x.txt")), /ENOENT/);
+    folder.panel.dispose();
+    console.log(`PASS: Restricted Mode compares read-only with the ${check.engine} engine, shows folders without copying, and refuses saving, copying, Git and the desktop app.`);
   } finally {
     if (helper) await config.update("backendPath", undefined, vscode.ConfigurationTarget.Global);
   }

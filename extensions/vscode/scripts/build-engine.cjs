@@ -9,7 +9,7 @@ const repository = path.resolve(__dirname, "..", "..", "..");
 const manifest = path.join(repository, "src-tauri", "Cargo.toml");
 const output = path.join(__dirname, "..", "media", "engine", "comparecraft-engine.wasm");
 
-const result = spawnSync("cargo", ["build", "--manifest-path", manifest, "--lib", "--release", "--no-default-features", "--target", TARGET], {
+const result = spawnSync("cargo", ["build", "--manifest-path", manifest, "--lib", "--release", "--no-default-features", "--features", "folders", "--target", TARGET], {
   stdio: "inherit",
   shell: false,
 });

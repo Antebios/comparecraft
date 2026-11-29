@@ -430,7 +430,9 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
       const wasm = await engine.wasm();
       const diff = wasm.call<{ identical: boolean }>("text.diff", sample);
       if (diff.identical !== false) throw new Error("The CompareCraft WebAssembly engine returned an unexpected comparison result.");
-      const folders = platform.kind === "web" ? "Folder comparison isn't available in VS Code in a browser." : "Folder comparison needs the CompareCraft helper, which isn't installed here.";
+      const folders = wasm.info.methods.includes("folder.compareTrees")
+        ? "It compares folders too, listing up to 20,000 files per folder."
+        : "Folder comparison needs the CompareCraft helper, which isn't installed here.";
       const summary = `CompareCraft is comparing with its WebAssembly engine ${wasm.info.version} in ${environment}. ${folders}`;
       log(`${summary} Methods: ${wasm.info.methods.join(", ")}; module ${wasm.size} bytes; sample diff took ${Date.now() - started} ms.`);
       void vscode.window.showInformationMessage(summary);

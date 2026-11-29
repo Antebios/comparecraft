@@ -26,7 +26,8 @@ export async function run(): Promise<void> {
   check(api?.embedded, "test-mode activation exposes the panels");
   const commands = await vscode.commands.getCommands(true);
   for (const id of ["compareSelectedEmbedded", "gitCompareHead", "openDesktop", "checkBackend"]) check(commands.includes(`comparecraft.${id}`), `command ${id} is registered`);
-  for (const operation of ["desktop", "git", "folder", "revealInOS"] as const) check(api.denial(operation), `${operation} is unavailable in the browser`);
+  for (const operation of ["desktop", "git", "revealInOS", "reports"] as const) check(api.denial(operation), `${operation} is unavailable in the browser`);
+  check(!api.denial("folder"), "folders are compared in the browser");
   check(!api.denial("save"), "saving is allowed");
 
   const result = await vscode.commands.executeCommand<{ engine: string; environment: string } | undefined>("comparecraft.checkBackend");
@@ -67,7 +68,63 @@ export async function run(): Promise<void> {
     await until(`the ${kind} view to compare`, () => view.received.includes(method));
     view.panel.dispose();
   }
-  check(/browser/.test(await api.embedded.folderUnsupported([folder.toString(), folder.toString()]) ?? ""), "folder comparison explains it needs desktop VS Code");
   check(/browser/.test(api.denial("tools")?.reason ?? ""), "external tools explain they need desktop VS Code");
-  console.log("PASS: browser VS Code activates the web extension, compares, merges and saves text, and opens hex/table/picture views with the WebAssembly engine; desktop, Git and folder features are unavailable.");
+
+  // Folders: listed through VS Code and compared by the WebAssembly engine; changed through the provider.
+  const left = file("left"), right = file("right");
+  before = new Set(api.embedded.all);
+  await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", left, [left, right]);
+  const folderPanel = await opened(before);
+  check(folderPanel.state.spec.kind === "folder", `folders open a folder panel (${folderPanel.state.spec.kind})`);
+  const folderInvoke = (cmd: string, args: Record<string, unknown>) => folderPanel.handle("invoke", { cmd, args });
+  type Tree = { rel: string; status: string; children?: Tree[] };
+  const statuses = (tree: Tree): Record<string, string> =>
+    Object.fromEntries((tree.children ?? []).flatMap(child => [[child.rel, child.status], ...Object.entries(statuses(child))]));
+  const compare = async (criteria: string) =>
+    statuses((await folderInvoke("compare_folders", { left: left.toString(), right: right.toString(), options: { criteria } }) as { root: Tree }).root);
+  const rules = await compare("rules");
+  check(rules["same.txt"] === "same" && rules["changed.txt"] === "diff" && rules["only-left.txt"] === "left" && rules["sub/only-right.txt"] === "right",
+    `folder statuses ${JSON.stringify(rules)}`);
+  check(rules["sub/spaces.txt"] === "similar", `rules-based contents are compared (${rules["sub/spaces.txt"]})`);
+  check((await compare("binary"))["sub/spaces.txt"] === "diff", "binary contents are compared");
+  const support = await folderPanel.handle("folderSupport", {}) as { unsupported: string[] };
+  check(support.unsupported.includes("respectGitignore"), `.gitignore handling is shown unavailable (${support.unsupported.join(", ")})`);
+  const ops = (await folderPanel.handle("capabilities", {}) as { folderOps: Record<string, boolean> }).folderOps;
+  check(ops.change && ops.sync && ops.merge && !ops.trash && !ops.times, `browser folder operations ${JSON.stringify(ops)}`);
+  const at = (base: vscode.Uri, rel: string) => vscode.Uri.joinPath(base, rel).toString();
+  const copied = await folderInvoke("execute_actions", { actions: [
+    { op: "copy", from: at(left, "only-left.txt"), to: at(right, "only-left.txt"), rel: "only-left.txt", dir: false, size: 2 }
+  ], useTrash: true }) as { ok: boolean; error?: string }[];
+  check(copied[0]?.ok, `copied in the browser ${JSON.stringify(copied)}`);
+  check(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(right, "only-left.txt"))) === "x\n", "the copy is in the right folder");
+  const items = await folderInvoke("compare_items", { left: left.toString(), right: right.toString(), rels: ["only-left.txt"], options: { criteria: "rules" } }) as ({ status: string } | null)[];
+  check(items[0]?.status === "same", `refreshed item ${JSON.stringify(items)}`);
+  const plan = await folderInvoke("plan_sync", { left: left.toString(), right: right.toString(), mode: "update-left", options: { criteria: "rules" } }) as { op: string; to: string }[];
+  check(plan.some(action => action.op === "copy" && action.to === at(left, "sub/only-right.txt")), `sync plan ${JSON.stringify(plan)}`);
+  // Browsers have no recycle bin: deleting asks first.
+  const host = api.embedded.host as { confirm: (message: string, detail: string | undefined, buttons: readonly string[]) => Promise<string | undefined> };
+  const confirm = host.confirm;
+  host.confirm = async () => "Delete Permanently";
+  try {
+    const deleted = await folderInvoke("execute_actions", { actions: [{ op: "delete", to: at(right, "only-left.txt"), rel: "only-left.txt", dir: false, size: 2 }], useTrash: true }) as { ok: boolean }[];
+    check(deleted[0]?.ok, "deleted after asking");
+  } finally {
+    host.confirm = confirm;
+  }
+  folderPanel.panel.dispose();
+  // Folder Merge and snapshots work on listed folders too.
+  before = new Set(api.embedded.all);
+  await vscode.commands.executeCommand("comparecraft.mergeFolders", left, [left, right]);
+  const mergePanel = await opened(before);
+  check(mergePanel.state.spec.kind === "fmerge", `Merge Folders opens a folder merge (${mergePanel.state.spec.kind})`);
+  const folderMerge = await mergePanel.handle("invoke", { cmd: "compare_folder_merge", args: {
+    left: left.toString(), right: right.toString(), base: "", output: left.toString(), options: { criteria: "binary" }
+  } }) as { items: { rel: string; status: string }[] };
+  const mergeStatus = Object.fromEntries(folderMerge.items.map(item => [item.rel, item.status]));
+  check(mergeStatus["same.txt"] === "same" && mergeStatus["changed.txt"] === "conflict" && mergeStatus["sub/only-right.txt"] === "right", `merge statuses ${JSON.stringify(mergeStatus)}`);
+  mergePanel.panel.dispose();
+  const snapshot = await api.embedded.snapshot(left.toString(), true, true, null);
+  const parsed = JSON.parse(snapshot.text) as { root: string; entries: { rel: string; crc?: number }[] };
+  check(parsed.root === left.toString() && parsed.entries.some(entry => entry.rel === "same.txt" && typeof entry.crc === "number"), `snapshot ${snapshot.text.slice(0, 300)}`);
+  console.log("PASS: browser VS Code activates the web extension, compares, merges and saves text, opens hex/table/picture views, and compares, copies, syncs, merges, snapshots and deletes folders with the WebAssembly engine; desktop and Git features are unavailable.");
 }

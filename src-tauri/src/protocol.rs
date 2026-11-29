@@ -6,6 +6,8 @@
 //! engine's `*Data` methods. The contract is documented in `docs/vscode-extension/backend-protocol.md`.
 
 use crate::{diff, fileio, hex, merge, pix, quick, table};
+#[cfg(feature = "folders")]
+use crate::{folder, folder_merge, snapshot};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -31,6 +33,18 @@ pub const MEMORY_METHODS: [&str; 10] = [
     "pix.imageData",
     "quick.compareData",
 ];
+
+/// Folder methods of the in-memory engine, on folder trees the client lists (`folders` builds).
+#[cfg(feature = "folders")]
+pub const TREE_METHODS: [&str; 5] = ["folder.compareTrees", "folder.compareTreeItems", "folder.planSyncTree", "folder.mergeTrees", "folder.snapshotTree"];
+
+/// Every method of the in-memory engine.
+pub fn memory_methods() -> Vec<&'static str> {
+    let mut methods = MEMORY_METHODS.to_vec();
+    #[cfg(feature = "folders")]
+    methods.extend(TREE_METHODS);
+    methods
+}
 
 pub mod code {
     pub const PARSE_ERROR: i64 = -32700;
@@ -193,11 +207,20 @@ struct PixDataParams {
 /// methods that take them (`text.decode`, `kind.detect`, `*Data`); other methods ignore them.
 pub fn call_memory(method: &str, value: Value, a: &[u8], b: &[u8]) -> Result<Value, RpcError> {
     match method {
-        "engine.info" => Ok(json!({
-            "version": crate::APP_VERSION,
-            "methods": MEMORY_METHODS,
-            "limits": { "maxLinesPerSide": MAX_LINES_PER_SIDE, "maxDataBytes": MAX_DATA_BYTES }
-        })),
+        "engine.info" => {
+            #[allow(unused_mut)]
+            let mut info = json!({
+                "version": crate::APP_VERSION,
+                "methods": memory_methods(),
+                "limits": { "maxLinesPerSide": MAX_LINES_PER_SIDE, "maxDataBytes": MAX_DATA_BYTES }
+            });
+            // The folder options the tree methods accept, like the helper's `initialize`.
+            #[cfg(feature = "folders")]
+            {
+                info["folderOptions"] = json!(OPTION_FIELDS);
+            }
+            Ok(info)
+        }
         "text.diff" => text_diff(value),
         "text.merge" => text_merge(value),
         "text.decode" => {
@@ -247,8 +270,229 @@ pub fn call_memory(method: &str, value: Value, a: &[u8], b: &[u8]) -> Result<Val
             limit_bytes("right input", b.len(), MAX_DATA_BYTES)?;
             to_value(quick::quick_compare_data(a, b, mode))
         }
+        #[cfg(feature = "folders")]
+        "folder.compareTrees" | "folder.compareTreeItems" | "folder.planSyncTree" | "folder.mergeTrees" | "folder.snapshotTree" => tree_method(method, value),
         _ => Err(RpcError::new(code::METHOD_NOT_FOUND, format!("unknown method: {method}"))),
     }
+}
+
+/// Paths of `folder.planSyncTree` actions start with these, standing for the two compared folders.
+#[cfg(feature = "folders")]
+pub const TREE_ROOTS: [&str; 2] = ["/@left", "/@right"];
+
+#[cfg(feature = "folders")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TreeParams {
+    left: snapshot::SnapshotFile,
+    right: snapshot::SnapshotFile,
+    #[serde(default)]
+    rels: Option<Vec<String>>,
+    #[serde(default)]
+    options: Option<Value>,
+    /// The client's clock in milliseconds: date filters measure from it.
+    now: i64,
+    /// `quick` verdicts of item pairs whose contents the client compared, by left item path.
+    #[serde(default)]
+    verdicts: std::collections::HashMap<String, i32>,
+}
+
+#[cfg(feature = "folders")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MergeTreeParams {
+    left: snapshot::SnapshotFile,
+    right: snapshot::SnapshotFile,
+    #[serde(default)]
+    base: Option<snapshot::SnapshotFile>,
+    #[serde(default)]
+    output: Option<snapshot::SnapshotFile>,
+    #[serde(default)]
+    options: Option<Value>,
+    now: i64,
+    #[serde(default)]
+    verdicts: folder_merge::MergeVerdicts,
+}
+
+#[cfg(feature = "folders")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PlanTreeParams {
+    root: folder::Node,
+    mode: String,
+}
+
+#[cfg(feature = "folders")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SnapshotTreeParams {
+    tree: snapshot::SnapshotFile,
+    #[serde(default)]
+    crc: bool,
+    #[serde(default = "default_true")]
+    empty_dirs: bool,
+    #[serde(default)]
+    options: Option<Value>,
+    now: i64,
+}
+
+#[cfg(feature = "folders")]
+const fn default_true() -> bool {
+    true
+}
+
+/// Folder trees the client listed (WebAssembly: VS Code for the Web, or no helper), compared with the engine.
+#[cfg(feature = "folders")]
+fn tree_method(method: &str, value: Value) -> Result<Value, RpcError> {
+    let io = |e: std::io::Error| RpcError::new(code::IO, e.to_string());
+    match method {
+        "folder.planSyncTree" => {
+            let p: PlanTreeParams = params(value)?;
+            if !["update-right", "update-left", "update-both", "mirror-right", "mirror-left"].contains(&p.mode.as_str()) {
+                return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid sync mode: {}", p.mode)));
+            }
+            to_value(folder::plan_sync(&p.root, TREE_ROOTS[0], TREE_ROOTS[1], &p.mode))
+        }
+        "folder.snapshotTree" => {
+            let p: SnapshotTreeParams = params(value)?;
+            let options = p.options.filter(|o| !o.is_null()).map(|o| folder_options(Some(o))).transpose()?;
+            let file = folder::with_client_state(Some(p.now), None, || snapshot::build_tree(p.tree, p.crc, p.empty_dirs, options.as_ref(), p.now)).map_err(io)?;
+            let count = file.entries.len();
+            Ok(json!({ "snapshot": to_value(file)?, "count": count }))
+        }
+        "folder.mergeTrees" => {
+            let p: MergeTreeParams = params(value)?;
+            let options = folder_options(p.options)?;
+            let result = folder::with_client_state(Some(p.now), None, || folder_merge::compare_merge_trees(p.left, p.right, p.base, p.output, &options, p.verdicts));
+            to_value(result.map_err(io)?)
+        }
+        _ => {
+            let p: TreeParams = params(value)?;
+            let options = folder_options(p.options)?;
+            if let Some(rels) = &p.rels {
+                if let Some(rel) = rels.iter().find(|rel| !safe_relative_path(rel, false)) {
+                    return Err(RpcError::new(code::INVALID_PARAMS, format!("item path must be a safe relative path: {rel:?}")));
+                }
+            }
+            folder::with_client_state(Some(p.now), Some(p.verdicts), || match method {
+                "folder.compareTrees" => to_value(folder::compare_trees(p.left, p.right, &options).map_err(io)?),
+                _ => to_value(folder::compare_tree_items(p.left, p.right, p.rels.as_deref().unwrap_or_default(), &options)),
+            })
+        }
+    }
+}
+
+#[cfg(feature = "folders")]
+pub fn safe_relative_path(path: &str, allow_empty: bool) -> bool {
+    if path.is_empty() {
+        return allow_empty;
+    }
+    if path.starts_with('/')
+        || path.contains('\\')
+        || path.contains(':')
+        || path.chars().any(char::is_control)
+    {
+        return false;
+    }
+    path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+#[cfg(feature = "folders")]
+fn reject_unknown_fields(value: &Value, path: &str, allowed: &[&str]) -> Result<(), RpcError> {
+    let Value::Object(object) = value else {
+        return Err(RpcError::new(code::INVALID_PARAMS, format!("{path} must be an object")));
+    };
+    if let Some(unknown) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(RpcError::new(code::INVALID_PARAMS, format!("unknown {path} field: {unknown}")));
+    }
+    Ok(())
+}
+
+/// Folder `options` fields this backend accepts; advertised in `initialize` so clients can leave out newer fields
+/// when talking to an older backend.
+#[cfg(feature = "folders")]
+pub const OPTION_FIELDS: &[&str] = &[
+    "criteria",
+    "timeToleranceSecs",
+    "include",
+    "exclude",
+    "includeFolders",
+    "otherFilters",
+    "excludeHidden",
+    "flatten",
+    "ignoreDst",
+    "ignoreTz",
+    "ignoreCaseNames",
+    "followSymlinks",
+    "dotNamesFirst",
+    "align",
+    "respectGitignore",
+    "detectMoves",
+];
+
+#[cfg(feature = "folders")]
+pub fn folder_options(value: Option<Value>) -> Result<folder::FolderOptions, RpcError> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(folder::FolderOptions::default());
+    };
+    const FILTER_FIELDS: &[&str] = &[
+        "kind",
+        "enabled",
+        "newer",
+        "days",
+        "date",
+        "larger",
+        "size",
+        "notContaining",
+        "text",
+        "caseSensitive",
+        "wholeWords",
+        "regex",
+    ];
+    const ALIGN_FIELDS: &[&str] = &["parent", "left", "right"];
+
+    reject_unknown_fields(&value, "options", OPTION_FIELDS)?;
+    if let Some(filters) = value.get("otherFilters") {
+        let filters = filters.as_array().ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "options.otherFilters must be an array"))?;
+        for filter in filters {
+            reject_unknown_fields(filter, "options.otherFilters[]", FILTER_FIELDS)?;
+        }
+    }
+    if let Some(alignments) = value.get("align") {
+        let alignments = alignments.as_array().ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "options.align must be an array"))?;
+        for alignment in alignments {
+            reject_unknown_fields(alignment, "options.align[]", ALIGN_FIELDS)?;
+            let parent = alignment.get("parent").and_then(Value::as_str).unwrap_or("");
+            let left = alignment.get("left").and_then(Value::as_str).unwrap_or("");
+            let right = alignment.get("right").and_then(Value::as_str).unwrap_or("");
+            if !safe_relative_path(parent, true) || !safe_relative_path(left, false) || left.contains('/')
+                || !safe_relative_path(right, false) || right.contains('/')
+            {
+                return Err(RpcError::new(code::INVALID_PARAMS, "alignment paths must use safe relative parent paths and single-segment names"));
+            }
+        }
+    }
+
+    let options: folder::FolderOptions = serde_json::from_value(value)
+        .map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid folder options: {e}")))?;
+    if !matches!(options.criteria.as_str(), "timesize" | "size" | "binary" | "crc" | "rules") {
+        return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid folder comparison criteria: {}", options.criteria)));
+    }
+    if options.time_tolerance_secs < 0 || options.time_tolerance_secs > i64::MAX / 1000 {
+        return Err(RpcError::new(code::INVALID_PARAMS, "timeToleranceSecs must be between 0 and i64::MAX / 1000"));
+    }
+    for filter in &options.other_filters {
+        if !matches!(filter.kind.as_str(), "date" | "size" | "content") {
+            return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid folder filter kind: {}", filter.kind)));
+        }
+        if filter.kind == "content" && filter.regex {
+            let pattern = if filter.whole_words { format!(r"\b(?:{})\b", filter.text) } else { filter.text.clone() };
+            let mut builder = regex::bytes::RegexBuilder::new(&pattern);
+            builder.case_insensitive(!filter.case_sensitive);
+            builder.build().map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid content filter regex: {e}")))?;
+        }
+    }
+    Ok(options)
 }
 
 #[cfg(test)]
@@ -316,6 +560,6 @@ mod tests {
         assert_eq!(call("hex.alignData", json!({ "align": "bogus" }), &[], &[]).unwrap_err().code, code::INVALID_PARAMS);
         assert_eq!(call("text.decode", json!({ "name": "a", "extra": 1 }), &[], &[]).unwrap_err().code, code::INVALID_PARAMS);
         let info = call("engine.info", Value::Null, &[], &[]).unwrap();
-        assert_eq!(info["methods"].as_array().unwrap().len(), MEMORY_METHODS.len());
+        assert_eq!(info["methods"].as_array().unwrap().len(), memory_methods().len());
     }
 }

@@ -16,6 +16,8 @@ export interface WasmInfo {
   version: string;
   methods: string[];
   limits: { maxLinesPerSide: number; maxDataBytes: number };
+  /** Folder options of the tree methods (`folder.*Tree*`). */
+  folderOptions?: string[];
 }
 
 const EMPTY = new Uint8Array(0);

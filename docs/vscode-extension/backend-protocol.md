@@ -295,7 +295,7 @@ invalid params so typos are visible.
 The extension also carries the engine compiled to WebAssembly
 (`extensions/vscode/media/engine/comparecraft-engine.wasm`, built by
 `npm run build:engine`: `cargo build --lib --release --no-default-features
---target wasm32-unknown-unknown`). It serves VS Code for the Web, files of
+--features folders --target wasm32-unknown-unknown`). It serves VS Code for the Web, files of
 virtual workspaces, hosts without a helper, and methods an older helper lacks.
 It has no imports (no WASI), so any JavaScript host can instantiate it; it does
 no file I/O: the extension reads files through VS Code and passes their bytes.
@@ -315,7 +315,7 @@ Methods (`protocol::call_memory`; results match the corresponding helper method)
 
 | Method | Params | Inputs | Result as |
 |---|---|---|---|
-| `engine.info` | none | none | `{ version, methods, limits: { maxLinesPerSide, maxDataBytes } }` |
+| `engine.info` | none | none | `{ version, methods, limits: { maxLinesPerSide, maxDataBytes }, folderOptions }` (`folderOptions` as in `initialize`) |
 | `text.diff`, `text.merge` | as in protocol 1 | none | protocol 1 |
 | `text.decode` | `{ name }` | file | `text.load`, with `name` as the path, no modification time and `readOnly: false` |
 | `kind.detect` | `{ name }` | file | the `kind` of `path.info` |
@@ -324,10 +324,29 @@ Methods (`protocol::call_memory`; results match the corresponding helper method)
 | `pix.compareData` | `{ leftName, rightName, options?, leftData?, rightData? }` | left, right | `pix.compare` |
 | `pix.imageData` | `{ name }` | file | `pix.image` |
 | `quick.compareData` | `{ mode }` (`rules`, `size`, `crc`, `binary`) | left, right | `file.quickCompare` |
+| `folder.compareTrees` | `{ left, right, options?, now, verdicts? }` | none | `folder.compare` |
+| `folder.compareTreeItems` | `{ left, right, rels, options?, now, verdicts? }` | none | `folder.compareItems` |
+| `folder.planSyncTree` | `{ root, mode }` | none | `folder.planSync`, with paths starting `/@left` and `/@right` |
+| `folder.mergeTrees` | `{ left, right, base?, output?, options?, now, verdicts? }` | none | `folder.merge` |
+| `folder.snapshotTree` | `{ tree, crc?, emptyDirs?, options?, now }` | none | `folder.snapshot` |
 
 Inputs are limited to `maxDataBytes` (64 MiB) each, and table and picture files to
-their protocol 1 limits. There is no folder method: folder comparison needs the
-helper. `extensions/vscode/src/engine.ts` maps protocol 1 requests onto these
+their protocol 1 limits.
+
+The folder methods compare folders the client lists: `left`, `right`, `base`,
+`output` and `tree` are objects in the snapshot file format (`{ format:
+"comparecraft-snapshot", version: 1, root, created, entries: [{ rel, dir, size,
+modified, crc? }] }`), and `root` of `folder.planSyncTree` is the root `Node` of a
+`folder.compareTrees` result (flattening off). The engine applies the masks and
+filters of `options` itself; `now` (milliseconds) is the time date filters and
+snapshots use, since WebAssembly has no clock. Contents are compared by the
+client: `verdicts` maps the left item's relative path to the
+`file.quickCompare` code for its pair (byte equality for `crc` and `binary`
+criteria, the rules verdict for `rules`); pairs without a verdict are compared
+by size and time. `folder.mergeTrees` takes `{ leftRight, leftBase, rightBase }`
+verdict maps, one per compared pair. `respectGitignore` is ignored (no
+.gitignore reader), and `detectMoves` finds nothing without CRCs. The client
+replaces the `/@left` and `/@right` prefixes of sync plans with its folders. `extensions/vscode/src/engine.ts` maps protocol 1 requests onto these
 methods and reads the inputs through VS Code's file system API. Calls are
 synchronous, and a trap discards the instance (the next call loads a new one).
 `extensions/vscode/test/parity.test.ts` runs the engine fixtures through both

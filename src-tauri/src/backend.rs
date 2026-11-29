@@ -5,7 +5,7 @@
 //! Every method is read-only: the helper never writes, deletes or executes anything, except the empty
 //! temporary file `report.make` reads for a missing side (`report::empty_file`).
 
-use crate::protocol::{self, params, to_value};
+use crate::protocol::{self, folder_options, params, safe_relative_path, to_value, OPTION_FIELDS};
 use crate::{fileio, folder, folder_merge, hex, pix, quick, report, snapshot, table};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -277,115 +277,6 @@ fn require_readable_directory(path: &str) -> Result<(), RpcError> {
         return Err(io_error(path, &e));
     }
     Ok(())
-}
-
-fn safe_relative_path(path: &str, allow_empty: bool) -> bool {
-    if path.is_empty() {
-        return allow_empty;
-    }
-    if path.starts_with('/')
-        || path.contains('\\')
-        || path.contains(':')
-        || path.chars().any(char::is_control)
-    {
-        return false;
-    }
-    path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
-}
-
-fn reject_unknown_fields(value: &Value, path: &str, allowed: &[&str]) -> Result<(), RpcError> {
-    let Value::Object(object) = value else {
-        return Err(RpcError::new(code::INVALID_PARAMS, format!("{path} must be an object")));
-    };
-    if let Some(unknown) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
-        return Err(RpcError::new(code::INVALID_PARAMS, format!("unknown {path} field: {unknown}")));
-    }
-    Ok(())
-}
-
-/// Folder `options` fields this backend accepts; advertised in `initialize` so clients can leave out newer fields
-/// when talking to an older backend.
-const OPTION_FIELDS: &[&str] = &[
-    "criteria",
-    "timeToleranceSecs",
-    "include",
-    "exclude",
-    "includeFolders",
-    "otherFilters",
-    "excludeHidden",
-    "flatten",
-    "ignoreDst",
-    "ignoreTz",
-    "ignoreCaseNames",
-    "followSymlinks",
-    "dotNamesFirst",
-    "align",
-    "respectGitignore",
-    "detectMoves",
-];
-
-fn folder_options(value: Option<Value>) -> Result<folder::FolderOptions, RpcError> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(folder::FolderOptions::default());
-    };
-    const FILTER_FIELDS: &[&str] = &[
-        "kind",
-        "enabled",
-        "newer",
-        "days",
-        "date",
-        "larger",
-        "size",
-        "notContaining",
-        "text",
-        "caseSensitive",
-        "wholeWords",
-        "regex",
-    ];
-    const ALIGN_FIELDS: &[&str] = &["parent", "left", "right"];
-
-    reject_unknown_fields(&value, "options", OPTION_FIELDS)?;
-    if let Some(filters) = value.get("otherFilters") {
-        let filters = filters.as_array().ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "options.otherFilters must be an array"))?;
-        for filter in filters {
-            reject_unknown_fields(filter, "options.otherFilters[]", FILTER_FIELDS)?;
-        }
-    }
-    if let Some(alignments) = value.get("align") {
-        let alignments = alignments.as_array().ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "options.align must be an array"))?;
-        for alignment in alignments {
-            reject_unknown_fields(alignment, "options.align[]", ALIGN_FIELDS)?;
-            let parent = alignment.get("parent").and_then(Value::as_str).unwrap_or("");
-            let left = alignment.get("left").and_then(Value::as_str).unwrap_or("");
-            let right = alignment.get("right").and_then(Value::as_str).unwrap_or("");
-            if !safe_relative_path(parent, true) || !safe_relative_path(left, false) || left.contains('/')
-                || !safe_relative_path(right, false) || right.contains('/')
-            {
-                return Err(RpcError::new(code::INVALID_PARAMS, "alignment paths must use safe relative parent paths and single-segment names"));
-            }
-        }
-    }
-
-    let options: folder::FolderOptions = serde_json::from_value(value)
-        .map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid folder options: {e}")))?;
-    if !matches!(options.criteria.as_str(), "timesize" | "size" | "binary" | "crc" | "rules") {
-        return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid folder comparison criteria: {}", options.criteria)));
-    }
-    if options.time_tolerance_secs < 0 || options.time_tolerance_secs > i64::MAX / 1000 {
-        return Err(RpcError::new(code::INVALID_PARAMS, "timeToleranceSecs must be between 0 and i64::MAX / 1000"));
-    }
-    for filter in &options.other_filters {
-        if !matches!(filter.kind.as_str(), "date" | "size" | "content") {
-            return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid folder filter kind: {}", filter.kind)));
-        }
-        if filter.kind == "content" && filter.regex {
-            let pattern = if filter.whole_words { format!(r"\b(?:{})\b", filter.text) } else { filter.text.clone() };
-            let mut builder = regex::bytes::RegexBuilder::new(&pattern);
-            builder.case_insensitive(!filter.case_sensitive);
-            builder.build().map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid content filter regex: {e}")))?;
-        }
-    }
-    Ok(options)
 }
 
 fn quick_mode(mode: &str) -> Result<quick::QcMode, RpcError> {

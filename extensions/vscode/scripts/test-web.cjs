@@ -1,6 +1,6 @@
 // Runs test/web/suite.ts in VS Code for the Web (headless Chromium) with the browser entry point.
 const { runTests } = require("@vscode/test-web");
-const { mkdtemp, rm, writeFile } = require("node:fs/promises");
+const { mkdir, mkdtemp, rm, writeFile } = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -19,8 +19,20 @@ async function main() {
       "two.csv": "id,name\n1,b\n",
       "one.png": Buffer.from(PIXEL, "base64"),
       "two.png": Buffer.from(PIXEL, "base64"),
+      // Folders compared by the WebAssembly engine.
+      "left/same.txt": "same\n",
+      "left/changed.txt": "left\n",
+      "left/only-left.txt": "x\n",
+      "left/sub/spaces.txt": "a  b\n",
+      "right/same.txt": "same\n",
+      "right/changed.txt": "right side\n",
+      "right/sub/spaces.txt": "a b\n",
+      "right/sub/only-right.txt": "y\n",
     };
-    for (const [name, content] of Object.entries(files)) await writeFile(path.join(folder, name), content);
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
+      await writeFile(path.join(folder, name), content);
+    }
     await runTests({
       browserType: "chromium",
       headless: true,

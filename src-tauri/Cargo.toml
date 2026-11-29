@@ -56,7 +56,10 @@ desktop = [
     "dep:tauri-plugin-clipboard-manager",
     "dep:font-kit",
 ]
+# The folder comparison engine (also built for WebAssembly, on in-memory folder trees).
+folders = ["dep:unicode-normalization"]
 native = [
+    "folders",
     "dep:comparecraft-menu",
     "dep:dirs",
     "dep:trash",
