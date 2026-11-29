@@ -75,7 +75,7 @@ test("manifest runs beside the workspace, has a browser entry, and supports untr
   assert.equal(manifest.main, "./out/src/extension.js");
   assert.equal(manifest.browser, "./out/web/extension.js");
   assert.equal(manifest.capabilities.untrustedWorkspaces.supported, "limited");
-  assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, ["comparecraft.desktopPath", "comparecraft.backendPath"]);
+  assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, ["comparecraft.desktopPath", "comparecraft.backendPath", "comparecraft.externalTools"]);
   assert.equal(manifest.capabilities.virtualWorkspaces.supported, "limited");
   // Context keys that show the menus for the current host and trust state are set at startup.
   assert.ok(manifest.activationEvents.includes("onStartupFinished"));
@@ -115,4 +115,6 @@ test("all context menu commands exist and executable settings cannot be workspac
   assert.equal(settings["comparecraft.defaultMode"].default, "embedded");
   assert.equal(settings["comparecraft.desktopPath"].scope, "machine");
   assert.equal(settings["comparecraft.backendPath"].scope, "machine");
+  // Commands to run come from user or remote settings only.
+  assert.equal(settings["comparecraft.externalTools"].scope, "machine");
 });

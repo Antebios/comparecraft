@@ -86,7 +86,10 @@ async function checks(folder: string, log: (line: string) => Promise<void>): Pro
   assert.equal(loaded.readOnly, false);
   await invoke(text, "save_text", { path: a, lines: ["one", "saved"], finalNewline: true });
   assert.equal(await readFile(a, "utf8"), "one\nsaved\n");
-  assert.deepEqual(await text.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, reports: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false } });
+  assert.deepEqual(await text.handle("capabilities", {}), {
+    desktop: false, revealInOS: false, restricted: false, reports: true, tools: [], openInOS: false,
+    folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false }
+  });
   // Explorer drops arrive as vscode-remote URIs and become paths on the remote host.
   assert.deepEqual(await text.handle("dropPaths", { uris: [`vscode-remote://${expected.authority}${b}`] }), [b]);
   text.panel.dispose();

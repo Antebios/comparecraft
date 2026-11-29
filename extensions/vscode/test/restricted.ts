@@ -42,12 +42,14 @@ async function runChecks(): Promise<void> {
 
   // Read-only comparisons work; saving, Git (repository configuration can run programs) and the
   // desktop app need trust.
-  for (const operation of ["save", "git", "desktop", "files", "tools"] as const) assert.equal(api.denial(operation)?.fix, "trust", operation);
+  for (const operation of ["save", "git", "desktop", "files", "tools", "openInOS"] as const) assert.equal(api.denial(operation)?.fix, "trust", operation);
   assert.equal(api.denial("folder"), undefined);
 
   const helper = process.env.COMPARECRAFT_TEST_BACKEND;
   const config = vscode.workspace.getConfiguration("comparecraft");
   if (helper) await config.update("backendPath", helper, vscode.ConfigurationTarget.Global);
+  // Configured external tools aren't offered or run until the workspace is trusted.
+  await config.update("externalTools", [{ name: "Record", command: "node %1" }], vscode.ConfigurationTarget.Global);
   try {
     const check = await vscode.commands.executeCommand<{ engine: string; environment: string } | undefined>("comparecraft.checkBackend");
     assert.ok(check, "Check Embedded Backend works in Restricted Mode");
@@ -62,9 +64,13 @@ async function runChecks(): Promise<void> {
     const loaded = await panel.handle("invoke", { cmd: "load_text", args: { path: a } }) as { readOnly: boolean; lines: string[] };
     assert.deepEqual(loaded.lines, ["one", "two"]);
     assert.equal(loaded.readOnly, true, "sides load read-only");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: true, restricted: true, reports: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false } });
+    assert.deepEqual(await panel.handle("capabilities", {}), {
+      desktop: false, revealInOS: true, restricted: true, reports: true, tools: [], openInOS: false,
+      folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false }
+    });
     // Enforced in the extension, not only in the view: a direct write request is refused.
     await assert.rejects(panel.handle("invoke", { cmd: "save_text", args: { path: a, lines: ["changed"], finalNewline: true } }), /Restricted Mode/);
+    await assert.rejects(panel.handle("runTool", { index: 0, name: "Record", left: a, right: b, files: [a, b] }), /Restricted Mode/);
     assert.equal(await readFile(a, "utf8"), "one\ntwo\n");
     panel.panel.dispose();
 
@@ -84,8 +90,9 @@ async function runChecks(): Promise<void> {
     await assert.rejects(folder.handle("invoke", { cmd: "execute_actions", args: { actions: [copy] } }), /Restricted Mode/);
     await assert.rejects(readFile(path.join(right, "x.txt")), /ENOENT/);
     folder.panel.dispose();
-    console.log(`PASS: Restricted Mode compares read-only with the ${check.engine} engine, shows folders without copying, and refuses saving, copying, Git and the desktop app.`);
+    console.log(`PASS: Restricted Mode compares read-only with the ${check.engine} engine, shows folders without copying, and refuses saving, copying, external tools, Git and the desktop app.`);
   } finally {
     if (helper) await config.update("backendPath", undefined, vscode.ConfigurationTarget.Global);
+    await config.update("externalTools", undefined, vscode.ConfigurationTarget.Global);
   }
 }

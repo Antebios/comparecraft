@@ -4,8 +4,8 @@ import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  ConflictError, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, reportPage,
-  specFromInputs, splitLines, textFileFromBuffer, titleOf, unsupportedCommand
+  ConflictError, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, readExternalTools,
+  reportPage, specFromInputs, splitLines, textFileFromBuffer, titleOf, toolCommand, unsupportedCommand
 } from "../src/embeddedCore";
 import { desktopViewArguments } from "../src/process";
 import { NodeFiles } from "../src/nodeFiles";
@@ -69,6 +69,18 @@ test("reports in VS Code tabs run no scripts and show plain text as text", () =>
   assert.match(text, csp);
   assert.match(text, /<title>&#60;T&#62;<\/title>/);
   assert.match(text, /<pre[^>]*>a &#60; b &#38; &#34;c&#34;\n<\/pre>/);
+});
+
+test("external tools take the desktop's Open With placeholders and quoting", () => {
+  const files = ["/l/a b.txt", "/l/c.txt"];
+  assert.deepEqual(toolCommand(`"/opt/My Tool/tool" --diff %1 %2 '--title=%1 vs %2'`, "/l/a b.txt", "/r/a b.txt", files),
+    ["/opt/My Tool/tool", "--diff", "/l/a b.txt", "/r/a b.txt", "--title=/l/a b.txt vs /r/a b.txt"]);
+  // %F alone is one argument per file; inside a word it joins them.
+  assert.deepEqual(toolCommand("open %F --all=%F", "", "", files), ["open", ...files, "--all=/l/a b.txt /l/c.txt"]);
+  assert.deepEqual(toolCommand("   ", "/a", "/b", []), []);
+  assert.deepEqual(readExternalTools([{ name: "Meld", command: "meld %1 %2" }, { name: " ", command: "x" }, { name: "No command", command: "" }, "meld", null]),
+    [{ name: "Meld", command: "meld %1 %2" }]);
+  assert.deepEqual(readExternalTools({ name: "Meld", command: "meld" }), []);
 });
 
 test("sync plans made on copies of virtual folders name the original folders", () => {

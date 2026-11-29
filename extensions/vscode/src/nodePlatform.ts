@@ -15,7 +15,7 @@ import { executableSetting, registerGitCommands } from "./gitCommands";
 import { NodeHelper } from "./helper";
 import { NodeFiles } from "./nodeFiles";
 import type { DesktopApp, Platform } from "./platform";
-import { launchDesktop } from "./process";
+import { launchDesktop, startTool } from "./process";
 import { assertSavedResources } from "./resources";
 import { SnapshotStore } from "./snapshots";
 import { VirtualFolderSnapshots } from "./virtualFolders";
@@ -101,6 +101,7 @@ export function createNodePlatform(context: vscode.ExtensionContext, log: (line:
       await writeFile(file, data);
       return file;
     },
+    spawnTool: (program, args) => startTool(program, args, os.homedir()),
     registerGit: registerGitCommands
   };
 }

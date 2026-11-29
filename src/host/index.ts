@@ -40,6 +40,19 @@ export interface HostCapabilities {
   readonly reports: boolean;
   /** File operations in folder views that are otherwise comparison-only (`folderComparisonOnly`). */
   readonly folderOps: FolderOps;
+  /** Names of the user's external tools (Open With) the host runs; the desktop app uses its own settings. */
+  readonly tools: readonly string[];
+  /** Open with Default Application uses this computer's applications; otherwise the embedding editor opens files. */
+  readonly openInOS: boolean;
+}
+
+/** Runs an embedding host's external tool `index` (named `name`): `%1`/`%2` are `left`/`right`, `%F` is `files`. */
+export interface ToolRequest {
+  readonly index: number;
+  readonly name: string;
+  readonly left: string;
+  readonly right: string;
+  readonly files: readonly string[];
 }
 
 /** What folder views of an embedding host may change. */
@@ -90,6 +103,8 @@ export interface Host {
   emit?(event: string, payload: unknown): void;
   /** Folder options the comparison engine doesn't accept (an older desktop install behind VS Code). */
   unsupportedFolderOptions?(): Promise<string[]>;
+  /** Runs one of `capabilities().tools`; resolves with the command line it started. */
+  runTool?(request: ToolRequest): Promise<string>;
 }
 
 let current: Host | undefined;
@@ -107,6 +122,13 @@ export const isEmbedded = () => current?.name === "vscode";
 export const canOpenDesktop = () => current?.capabilities?.().desktop ?? true;
 export const revealsInOS = () => current?.capabilities?.().revealInOS ?? true;
 export const reportsAvailable = () => current?.capabilities?.().reports ?? true;
+export const opensInOS = () => current?.capabilities?.().openInOS ?? true;
+/** The external tools of an embedding host, or undefined on the desktop (its Open With settings). */
+export const hostTools = (): readonly string[] | undefined => current?.capabilities?.().tools;
+export const runHostTool = (request: ToolRequest): Promise<string> => {
+  const run = host().runTool;
+  return run ? run(request) : Promise.reject(new Error("External tools are unavailable."));
+};
 export const folderComparisonOnly = () => current?.folderComparisonOnly === true;
 export const folderOps = (): FolderOps => current?.capabilities?.().folderOps ?? ALL_FOLDER_OPS;
 export const openDesktopFolder = (): Promise<void> => {

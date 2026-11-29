@@ -33,10 +33,11 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode CompareCraft compares read-only in VS Code. Saving, file operations in folder comparisons, Git commands and the desktop app need workspace trust.",
+      "description": "In Restricted Mode CompareCraft compares read-only in VS Code. Saving, file operations in folder comparisons, external tools, Git commands and the desktop app need workspace trust.",
       "restrictedConfigurations": [
         "comparecraft.desktopPath",
-        "comparecraft.backendPath"
+        "comparecraft.backendPath",
+        "comparecraft.externalTools"
       ]
     },
     "virtualWorkspaces": {
@@ -547,6 +548,30 @@
           "default": "",
           "description": "Absolute path to the headless comparecraft-backend executable used by embedded mode, not its directory. Empty uses the helper bundled with this extension, then the one installed next to the desktop app, and otherwise the built-in WebAssembly engine. An invalid path fails without falling back. In a remote window this is a setting of the remote host.",
           "scope": "machine"
+        },
+        "comparecraft.externalTools": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "markdownDescription": "Programs offered under **Open With** in comparisons, run on the computer the extension runs on (the remote host in remote windows). `command` is the program and its arguments: `%1` and `%2` stand for the left and right file, `%F` for every selected file; quote arguments with spaces in double or single quotes. Programs start without a shell. Read from user and remote settings only, never from workspace settings, and not used in Restricted Mode or VS Code for the Web.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "command"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name shown under Open With."
+              },
+              "command": {
+                "type": "string",
+                "description": "Program and arguments, for example: code --diff %1 %2"
+              }
+            }
+          }
         },
         "comparecraft.backups.enabled": {
           "type": "boolean",

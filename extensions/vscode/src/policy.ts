@@ -23,9 +23,10 @@ export interface HostState {
  * - `files`: change files from a folder comparison (copy, move, delete, rename, new folder, touch, attributes).
  * - `tools`: run the user's external tools (Open With) on compared files.
  * - `revealInOS`: show a file in the operating system's file manager.
+ * - `openInOS`: open a file in this computer's default application (otherwise VS Code opens it).
  * - `reports`: make comparison reports (saving one is `files`).
  */
-export type Operation = "desktop" | "save" | "git" | "folder" | "files" | "tools" | "revealInOS" | "reports";
+export type Operation = "desktop" | "save" | "git" | "folder" | "files" | "tools" | "revealInOS" | "openInOS" | "reports";
 
 export interface Denial {
   readonly reason: string;
@@ -94,6 +95,12 @@ export function denial(state: HostState, operation: Operation, paths: readonly s
       return undefined;
     case "revealInOS":
       if (state.kind !== "desktop") return { reason: "The file manager of this computer can't show files of this window." };
+      if (virtual) return { reason: `"${virtual}" resources aren't files on this computer's disk.` };
+      return undefined;
+    case "openInOS":
+      if (state.kind !== "desktop") return { reason: "This computer's applications can't open files of this window." };
+      // A default application can run a file (programs, scripts, shortcuts).
+      if (!state.trusted) return { reason: "Restricted Mode: files open in VS Code until you trust this workspace.", fix: "trust" };
       if (virtual) return { reason: `"${virtual}" resources aren't files on this computer's disk.` };
       return undefined;
   }

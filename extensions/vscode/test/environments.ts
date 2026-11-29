@@ -47,7 +47,10 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const created = memory.uri("/repo/new.txt").toString();
     await invoke("save_text", { path: created, lines: ["new"], finalNewline: true });
     assert.equal(memory.text("/repo/new.txt"), "new\n");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, reports: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false } });
+    assert.deepEqual(await panel.handle("capabilities", {}), {
+      desktop: false, revealInOS: false, restricted: false, reports: true, tools: [], openInOS: false,
+      folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false }
+    });
     assert.deepEqual(await panel.handle("dropPaths", { uris: [b.toString()] }), [b.toString()]);
     // Reports of virtual files come from local copies but name the originals.
     const report = await invoke("make_report", { request: { type: "pair", kind: "text", left: a.toString(), right: b.toString() },

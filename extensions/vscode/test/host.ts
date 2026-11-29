@@ -307,6 +307,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await folderMerge(panels, directory);
   await reports(api, directory);
   await snapshots(api, directory);
+  await externalTools(api, directory, node);
   await virtualWorkspace(api);
   // A bundled helper can't be taken away; the universal package covers the WebAssembly fallback.
   if (bundled) console.log("SKIP: WebAssembly fallback (this package bundles the helper).");
@@ -691,6 +692,59 @@ async function reports(api: TestApi, directory: string): Promise<void> {
   } finally {
     host.showReport = showReport;
     panel.panel.dispose();
+  }
+}
+
+/** Open With: the user's external tools run on the panel's files; the default application only opens them. */
+async function externalTools(api: TestApi, directory: string, node: string): Promise<void> {
+  const panels = api.embedded;
+  const config = vscode.workspace.getConfiguration("comparecraft");
+  const [left, right] = ["tools left", "tools right"].map(name => path.join(directory, name)) as [string, string];
+  await mkdir(left);
+  await mkdir(right);
+  const [a, b] = [path.join(left, "tool a.txt"), path.join(right, "tool b.txt")];
+  const [out, script] = [path.join(directory, "tool-args.json"), path.join(directory, "record.cjs")];
+  await writeFile(a, "a\n");
+  await writeFile(b, "b\n");
+  await writeFile(script, "require('fs').writeFileSync(process.argv[2] + '.tmp', JSON.stringify(process.argv.slice(3))); require('fs').renameSync(process.argv[2] + '.tmp', process.argv[2])");
+  const recorded = async () => {
+    const args = await until("the tool's arguments", () => readFile(out, "utf8").then(text => JSON.parse(text) as string[], () => undefined));
+    await rm(out);
+    return args;
+  };
+  await config.update("externalTools", [{ name: "Record", command: `"${node}" "${script}" "${out}" %1 %2 %F` }], vscode.ConfigurationTarget.Global);
+  const panel = panels.open({ paths: [a, b], titles: [], readOnly: [true, true], options: {} });
+  const folder = panels.open({ kind: "folder", paths: [left, right], titles: [], readOnly: [true, true], options: {} });
+  const host = panels.host as { openInOS: (file: string) => Promise<boolean> };
+  const openInOS = host.openInOS;
+  const opened: string[] = [];
+  host.openInOS = async file => { opened.push(file); return true; };
+  try {
+    const capabilities = await panel.handle("capabilities", {}) as { tools: string[]; openInOS: boolean };
+    assert.deepEqual([capabilities.tools, capabilities.openInOS], [["Record"], true]);
+    const run = (target: EmbeddedPanel, request: Record<string, unknown>) => target.handle("runTool", { index: 0, name: "Record", left: a, right: b, files: [a, b], ...request });
+    // The program starts without a shell: the file names reach it unchanged.
+    assert.match(String(await run(panel, {})), /record\.cjs/);
+    assert.deepEqual(await recorded(), [a, b, a, b]);
+    await run(folder, { right: "", files: [a] });
+    assert.deepEqual(await recorded(), [a, "", a]);
+    // Only files of the panel, and only the tool the menu showed.
+    await assert.rejects(run(panel, { files: [script] }), /isn't part of this comparison/);
+    await assert.rejects(run(folder, { left: script }), /isn't part of this comparison/);
+    await assert.rejects(run(panel, { name: "Other" }), /changed in the settings/);
+    // Open with Default Application, locally and trusted: this computer's application, for the panel's files only.
+    await panel.handle("openPath", { path: a });
+    assert.deepEqual(opened, [a]);
+    await assert.rejects(panel.handle("openPath", { path: script }), /isn't part of this comparison/);
+    await config.update("externalTools", undefined, vscode.ConfigurationTarget.Global);
+    assert.deepEqual((await panel.handle("capabilities", {}) as { tools: string[] }).tools, []);
+    await assert.rejects(run(panel, {}), /changed in the settings/);
+    console.log("PASS: external tools run without a shell on the panel's files only, and Open with Default Application opens them locally.");
+  } finally {
+    host.openInOS = openInOS;
+    await config.update("externalTools", undefined, vscode.ConfigurationTarget.Global);
+    panel.panel.dispose();
+    folder.panel.dispose();
   }
 }
 

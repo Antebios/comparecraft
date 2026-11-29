@@ -69,6 +69,8 @@ export interface Platform {
   wasmBytes(): Promise<Uint8Array>;
   /** Writes `name` into a new temporary folder of the extension host's computer; returns its path. */
   writeTempFile?(name: string, data: Uint8Array): Promise<string>;
+  /** Starts an external tool on the extension host's computer, without a shell and without waiting for it. */
+  spawnTool?(program: string, args: readonly string[]): Promise<void>;
   /** Registers the Git commands; browser VS Code has none. */
   registerGit?(services: GitServices): GitIntegration;
   dispose?(): void | Promise<void>;

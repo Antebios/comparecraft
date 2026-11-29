@@ -152,6 +152,7 @@ Set these under **User** settings, not workspace settings:
 | `comparecraft.defaultMode` | `embedded` | Open comparisons in a VS Code tab (`embedded`) or the desktop app (`desktop`). Commands explicitly named “in Desktop App” always use the desktop app. |
 | `comparecraft.desktopPath` | Empty | Executable path for a portable or custom desktop installation. Usually set with **Locate Desktop Executable…**. |
 | `comparecraft.backendPath` | Empty | Advanced: a `comparecraft-backend` helper to use instead of the one included with the extension (or the desktop app's). Without any helper, CompareCraft compares with its WebAssembly engine. |
+| `comparecraft.externalTools` | Empty | Programs listed under **Open With** in text and folder comparisons, as `{ "name": "Meld", "command": "meld %1 %2" }` entries. `%1` and `%2` stand for the left and right file and `%F` for every selected file; quote arguments that contain spaces. Programs start without a shell on the computer the extension runs on (the remote host in a remote window), and not in Restricted Mode or VS Code for the Web. |
 
 The extension's comparison preferences are separate from the desktop app's
 settings.

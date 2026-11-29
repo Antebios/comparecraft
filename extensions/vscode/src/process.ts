@@ -2,6 +2,25 @@ import { spawn } from "node:child_process";
 
 export { comparisonArguments, DESKTOP_VIEWS, desktopViewArguments } from "./desktopArgs";
 
+/**
+ * Starts an external tool (Open With) without a shell, like the desktop app. It runs on after the extension host
+ * exits; only failures to start are reported.
+ */
+export function startTool(program: string, args: readonly string[], cwd: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, [...args], { shell: false, detached: true, stdio: "ignore", cwd });
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+    child.once("error", error => {
+      // Node refuses batch files without a shell (CVE-2024-27980).
+      const batch = process.platform === "win32" && /\.(cmd|bat)$/i.test(program) ? " Batch files (.cmd, .bat) need a shell, which external tools don't use; name a program (.exe) instead." : "";
+      reject(new Error(`Could not start ${program}: ${error.message}.${batch}`));
+    });
+  });
+}
+
 /** Starts the desktop app and resolves with its process ID once spawned. */
 export function launchDesktop(
   executable: string,

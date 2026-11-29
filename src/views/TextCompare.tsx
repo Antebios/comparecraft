@@ -7,7 +7,7 @@ import { fixedLayout, layoutRange, PROBE, rowLayout, useWrapMetrics, wrapper } f
 import { mapOffset, ordered, type TextPos, type TextSel } from "../textSelection";
 import { dropTarget, sideDrop } from "../fileDrop";
 import { showContextMenu } from "../components/ContextMenu";
-import { externalCommands, shellWords } from "../components/external";
+import { externalCommands, openWithTools, type OpenWithTool } from "../components/external";
 import FindBar from "../components/FindBar";
 import { promptText } from "../components/Prompt";
 import { displayKeys, registerCommands, type Command, type MenuRef } from "../commands";
@@ -1150,12 +1150,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   }
 
   /** User-defined Open With applications (%1 / %2 = left / right file, %F = both). */
-  function runOpenWith(command: string) {
+  function runOpenWith(tool: OpenWithTool) {
     const [p1, p2] = [tab().paths[0] ?? "", tab().paths[1] ?? ""];
-    const files = [p1, p2].filter(Boolean);
-    const words = shellWords(command).flatMap((w) => (w === "%F" ? files : [w.replaceAll("%1", p1).replaceAll("%2", p2).replaceAll("%F", files.join(" "))]));
-    if (!words.length) return;
-    api.spawnCommand(words[0], words.slice(1)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
+    tool.run(p1, p2, [p1, p2].filter(Boolean)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
   }
 
   const sidePath = () => tab().paths[selSide()] || undefined;
@@ -1205,8 +1202,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
       id: "open-with", menu: "File", group: "open", label: "Open With",
       submenu: () => [
         "open-default", "reveal", "-", "ow-edit", "ow-patch",
-        ...(settings.openWith.length ? ["-" as const] : []),
-        ...settings.openWith.map((a, i): Command => ({ id: `ow-user-${i}`, menu: "File", label: a.name, run: () => runOpenWith(a.command) })),
+        ...(openWithTools().length ? ["-" as const] : []),
+        ...openWithTools().map((t, i): Command => ({ id: `ow-user-${i}`, menu: "File", label: t.name, run: () => runOpenWith(t) })),
       ],
       run: () => {},
     },

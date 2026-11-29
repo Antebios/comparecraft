@@ -7,7 +7,7 @@ import * as vscode from "vscode";
 import { ComparisonController, type ComparisonHost } from "./controller";
 import type { ContentInput, LaunchMode, PathInput, SideInput } from "./contracts";
 import { EmbeddedPanels, specFromInputs } from "./embedded";
-import { isFolderKind, isSnapshotPath, pairViewKind, parseSpec, type EmbeddedSpec } from "./embeddedCore";
+import { isFolderKind, isSnapshotPath, pairViewKind, parseSpec, readExternalTools, type EmbeddedSpec } from "./embeddedCore";
 import { ReportPanels } from "./reportPanels";
 import { ComparisonEngine } from "./engine";
 import { errorText, InstallationError, UnavailableError } from "./errors";
@@ -359,6 +359,12 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
       }
     }),
     confirm: (message, detail, buttons) => Promise.resolve(vscode.window.showWarningMessage(message, { modal: true, detail }, ...buttons)),
+    externalTools() {
+      // Like the executable settings: never a workspace value, even one injected programmatically.
+      return readExternalTools(vscode.workspace.getConfiguration("comparecraft").inspect<unknown>("externalTools")?.globalValue);
+    },
+    spawnTool: platform.spawnTool,
+    openInOS: file => Promise.resolve(vscode.env.openExternal(vscode.Uri.file(file))),
     backups() {
       const config = vscode.workspace.getConfiguration("comparecraft.backups");
       return config.get<boolean>("enabled", false) ? { kind: config.get<string>("kind", "nameExtBak"), folder: config.get<string>("folder", "") } : undefined;
@@ -404,7 +410,10 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
       embedded.broadcastCapabilities();
       vscode.window.setStatusBarMessage("CompareCraft: the workspace is trusted. Refresh open comparisons (F5) to edit them.", 8000);
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => void updateContext())
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void updateContext()),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("comparecraft.externalTools")) embedded.broadcastCapabilities();
+    })
   );
 
   async function checkBackend(): Promise<EngineCheck> {

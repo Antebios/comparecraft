@@ -55,8 +55,9 @@ export async function run(): Promise<void> {
   check(!loaded.readOnly, "the mounted folder is writable");
   await invoke("save_text", { path: a.toString(), lines: ["one", "saved"], finalNewline: true });
   check(new TextDecoder().decode(await vscode.workspace.fs.readFile(a)) === "one\nsaved\n", "saved through the file system provider");
-  const capabilities = await panel.handle("capabilities", {}) as { desktop: boolean; revealInOS: boolean };
+  const capabilities = await panel.handle("capabilities", {}) as { desktop: boolean; revealInOS: boolean; tools: string[]; openInOS: boolean };
   check(!capabilities.desktop && !capabilities.revealInOS, "no desktop app or file manager");
+  check(capabilities.tools.length === 0 && !capabilities.openInOS, "no external tools or default applications");
   panel.panel.dispose();
 
   const views = { hex: ["one.bin", "two.bin", "hex_align"], table: ["one.csv", "two.csv", "compare_tables"], picture: ["one.png", "two.png", "pix_compare"] } as const;

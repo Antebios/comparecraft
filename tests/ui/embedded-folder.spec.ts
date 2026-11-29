@@ -6,7 +6,7 @@ test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
 type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean; merge: boolean; snapshots: boolean };
-type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; reports?: boolean; folderOps?: Partial<FolderOps> };
+type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; reports?: boolean; folderOps?: Partial<FolderOps>; tools?: string[]; openInOS?: boolean };
 /** A local or remote disk. */
 const DISK: Omit<FolderOps, "sync" | "merge" | "snapshots"> = { change: true, trash: true, times: true, attributes: true, windows: false };
 async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities; merge?: boolean } = {}) {
@@ -165,7 +165,10 @@ test("embedded folder hides deferred commands, nested external apps and shortcut
   await expect(page.locator(".ctx-menu").getByText(/Copy to|Move to|Delete|Rename|Attributes|Touch|New Folder|Report|Synchronize/)).toHaveCount(0);
   await page.locator(".ctx-menu").getByText("Open With", { exact: true }).hover();
   await expect(page.getByText("Text Compare", { exact: true })).toBeVisible();
+  // External tools are the host's (VS Code settings), never the webview's settings. Where this computer's
+  // applications can't open files, VS Code's editor does.
   await expect(page.getByText(/Dangerous external|Associated Application|Folder Sync/)).toHaveCount(0);
+  await expect(page.getByText("VS Code Editor", { exact: true })).toBeVisible();
   // Revealing is VS Code's (Explorer view or the system file manager), never an external program of the webview.
   await expect(page.getByText("Show in File Manager", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -179,6 +182,28 @@ test("embedded folder hides deferred commands, nested external apps and shortcut
   await page.getByText("Session Settings…", { exact: true }).click();
   // Snapshot files stand in for folders here too.
   await expect(page.getByText("A snapshot file (.ccsnap) can be used in place of a folder.")).toBeVisible();
+});
+
+test("Open With runs the host's external tools and default application with the selected files", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: true, revealInOS: true, restricted: false, tools: ["Meld", "Kaleidoscope"], openInOS: true } });
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  const openWith = async () => {
+    await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+    await page.locator(".ctx-menu").getByText("Open With", { exact: true }).hover();
+  };
+  await openWith();
+  await expect(page.getByText("Kaleidoscope", { exact: true })).toBeVisible();
+  await expect(page.getByText("Dangerous external", { exact: true })).toHaveCount(0);
+  await page.getByText("Meld", { exact: true }).click();
+  // As on the desktop: %1/%2 are the pair, %F the items on the side clicked.
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "runTool")?.params).toEqual({
+    index: 0, name: "Meld", left: "/left/pair.txt", right: "/right/pair.txt", files: ["/left/pair.txt"],
+  });
+  await openWith();
+  await page.getByText("Associated Application", { exact: true }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "openPath")?.params).toEqual({ path: "/left/pair.txt" });
+  expect((await harness(page)).calls.some((c) => c.params?.cmd === "spawn_command")).toBe(false);
 });
 
 test("file operations work like the desktop app where the host allows them", async ({ page }) => {

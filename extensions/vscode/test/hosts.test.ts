@@ -98,6 +98,10 @@ test("policy: what each host and trust state allows", () => {
   assert.equal(denial(restricted, "tools")?.fix, "trust");
   assert.match(denial(desktop, "tools", [VFS])!.reason, /need files on disk/);
   assert.match(denial(web, "tools")!.reason, /browser/);
+  // The default application: trusted local windows only (it can run a file); VS Code opens files elsewhere.
+  assert.equal(denial(desktop, "openInOS"), undefined);
+  assert.equal(denial(restricted, "openInOS")?.fix, "trust");
+  for (const [state, paths] of [[ssh, []], [web, []], [desktop, [VFS]]] as const) assert.ok(denial(state, "openInOS", paths));
   assert.equal(hostLabel(ssh), "a window connected to an SSH host");
   assert.equal(hostLabel(restricted), "VS Code desktop (Restricted Mode)");
   assert.equal(hostLabel({ kind: "remote", remoteName: "unknown-remote", trusted: true }), "a window connected to a remote host (unknown-remote)");

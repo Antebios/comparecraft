@@ -2,8 +2,8 @@ import * as vscode from "vscode";
 import {
   backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, isSnapshotPath, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
   requireAbsolute, requireLines, requireObject, requireString, deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, SYNC_MODES, textFileFromBuffer,
-  titleOf, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
-  type EmbeddedSessionRecord, type EmbeddedSpec, type FolderAction, type PlannedAction, type TextFileResult
+  titleOf, toolCommand, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
+  type EmbeddedSessionRecord, type EmbeddedSpec, type ExternalTool, type FolderAction, type PlannedAction, type TextFileResult
 } from "./embeddedCore";
 import type { ComparisonEngine } from "./engine";
 import { BackendError, errorText, UnavailableError } from "./errors";
@@ -78,6 +78,10 @@ export interface WebviewCapabilities {
   /** Comparison reports (the helper makes them). */
   readonly reports: boolean;
   readonly folderOps: FolderOpsCapabilities;
+  /** Names of the external tools (Open With) this panel may run, in `comparecraft.externalTools` order. */
+  readonly tools: readonly string[];
+  /** Open with Default Application uses this computer's applications; otherwise VS Code opens the file. */
+  readonly openInOS: boolean;
 }
 
 /** A report to show to the user (the report dialog's View in Browser). */
@@ -114,6 +118,12 @@ export interface EmbeddedHost {
   /** Copies of virtual folders for the helper; undefined where no helper can run (browser VS Code). */
   readonly folderCopies?: FolderCopies;
   readonly folderStorage: FolderStorage;
+  /** The user's external tools (`comparecraft.externalTools`: user or remote settings, never workspace settings). */
+  externalTools(): readonly ExternalTool[];
+  /** Starts a program without a shell and without waiting for it; undefined where none can run (browser VS Code). */
+  readonly spawnTool?: (program: string, args: readonly string[]) => Promise<void>;
+  /** Opens a file of this computer in its default application; false when nothing opened it. */
+  openInOS(file: string): Promise<boolean>;
 }
 
 const assertAllowed = (denial: Denial | undefined): void => {
@@ -291,6 +301,8 @@ export class EmbeddedPanels implements vscode.Disposable {
       restricted: Boolean(this.host.denial("save")),
       reports: !this.host.denial("reports", paths),
       folderOps: this.folderOps(spec),
+      tools: this.host.spawnTool && !this.host.denial("tools", paths) ? this.host.externalTools().map(tool => tool.name) : [],
+      openInOS: !this.host.denial("openInOS", paths),
     };
   }
 
@@ -692,8 +704,17 @@ export class EmbeddedPanel {
         if (!/^(https?|mailto):/i.test(url)) throw new Error(`Refusing to open ${url}`);
         return vscode.env.openExternal(vscode.Uri.parse(url));
       }
-      case "openPath":
-        return vscode.commands.executeCommand("vscode.open", toUri(requireAbsolute(p.path)));
+      case "openPath": {
+        const file = requireAbsolute(p.path);
+        // Like the desktop app in a trusted local window: the default application. Elsewhere VS Code opens it.
+        if (!this.owner.host.denial("openInOS", [file])) {
+          if (!this.shows(file)) throw this.notShown(file);
+          if (await this.owner.host.openInOS(file)) return null;
+        }
+        return vscode.commands.executeCommand("vscode.open", toUri(file));
+      }
+      case "runTool":
+        return this.runTool(p);
       case "reveal": {
         // Files of a remote host, a virtual workspace or browser VS Code are shown in VS Code's Explorer.
         const file = requireAbsolute(p.path);
@@ -988,6 +1009,39 @@ export class EmbeddedPanel {
       }
       return local;
     });
+  }
+
+  /** Whether `file` is one this panel compares: inside a compared folder (not a snapshot), or one of its files. */
+  private shows(file: string): boolean {
+    if (!isAbsolutePath(file)) return false;
+    if (!isFolderKind(this.spec.kind)) return this.spec.paths.some(item => item !== "" && samePath(item, file));
+    return (this.folderRoots ?? this.spec.paths).some(root => root !== "" && !isSnapshotPath(root) && (samePath(root, file) || withinFolder(root, file)));
+  }
+
+  private notShown(file: string): Error {
+    const snapshot = isFolderKind(this.spec.kind) ? (this.folderRoots ?? this.spec.paths).find(root => isSnapshotPath(root) && withinFolder(root, file)) : undefined;
+    return new Error(snapshot ? `${basename(snapshot)} is a folder snapshot: it has no files to open.` : `${file} isn't part of this comparison.`);
+  }
+
+  /** Open With: runs external tool `index` (named `name`) on files of this panel; returns the command line. */
+  private async runTool(p: Record<string, unknown>): Promise<string> {
+    const host = this.owner.host;
+    const text = (value: unknown) => (typeof value === "string" ? value : "");
+    const [left, right] = [text(p.left), text(p.right)];
+    const files = Array.isArray(p.files) ? p.files.map(text).filter(Boolean) : [];
+    const paths = [left, right, ...files].filter(Boolean);
+    assertAllowed(host.denial("tools", [...this.spec.paths, ...paths]));
+    if (!host.spawnTool) throw new UnavailableError("External tools can't run here.");
+    const tool = typeof p.index === "number" ? host.externalTools()[p.index] : undefined;
+    if (!tool || tool.name !== p.name) throw new Error("The external tools changed in the settings. Open the menu again.");
+    const foreign = paths.find(file => !this.shows(file));
+    if (foreign) throw this.notShown(foreign);
+    const [program, ...args] = toolCommand(tool.command, left, right, files);
+    if (!program) throw new Error(`The external tool "${tool.name}" has no command.`);
+    const line = [program, ...args].join(" ");
+    host.log(`Open With ${tool.name}: ${line}`);
+    await host.spawnTool(program, args);
+    return line;
   }
 
   private comparedFolders(command: string): string[] {

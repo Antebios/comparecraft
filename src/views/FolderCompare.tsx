@@ -1,4 +1,4 @@
-import { canOpenDesktop, folderComparisonOnly, folderOps, listen, message, openDesktopFolder, open as openDialog, reportsAvailable, type FolderOps } from "../host";
+import { canOpenDesktop, folderComparisonOnly, folderOps, listen, message, openDesktopFolder, open as openDialog, opensInOS, reportsAvailable, type FolderOps } from "../host";
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import {
@@ -25,7 +25,7 @@ import { folderLooks, lookOf, type FolderLook } from "../folderLook";
 import { dropTarget, sideDrop } from "../fileDrop";
 import type { ComparisonListener } from "../comparisonStatus";
 import { showContextMenu } from "../components/ContextMenu";
-import { externalCommands, shellWords, sideOf } from "../components/external";
+import { externalCommands, openWithTools, sideOf, type OpenWithTool } from "../components/external";
 import { promptText } from "../components/Prompt";
 import { displayKeys, isEnabled, isVisible, IS_MAC, registerCommands, type Command, type MenuRef } from "../commands";
 import { backupSpec, comparisonPresetWarnings, rememberFilter, saveComparisonPresetSettings, setSetting, settings } from "../settings";
@@ -209,10 +209,9 @@ const ROW_MENU: MenuRef[] = [
 const BACKGROUND_MENU: MenuRef[] = ["cto-cancel", "-", "refresh", "full-refresh", "-", "new-folder", "-", "select-all", "expand", "collapse", "-", "legend"];
 
 /**
- * Embedded folder views: commands removed entirely so context menus and custom/remapped shortcuts cannot
- * expose them, and file operations shown only while the host allows them (`folderOps`).
+ * Embedded folder views show file operations and reports only while the host allows them (`folderOps`,
+ * `reportsAvailable`); hidden commands can't run from context menus or shortcuts either.
  */
-const COMPARISON_ONLY_UNSUPPORTED = new Set(["open-default"]);
 const REPORT_COMMANDS = new Set(["session-report", "report"]);
 const NEEDS: Record<string, (ops: FolderOps) => boolean> = Object.fromEntries([
   ...["copy-side", "copy-right", "copy-left", "move-side", "move-right", "move-left", "copy-folder", "move-folder", "delete", "delete-perm", "rename", "new-folder"]
@@ -1496,16 +1495,13 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   }
 
   /** User-defined Open With applications (Tools › Options › Open With). */
-  function runOpenWith(command: string) {
+  function runOpenWith(tool: OpenWithTool) {
     const items = effSel();
     const files = sidesOn().flatMap((s) => sideItems(s).map((n) => sidePath(n, s)));
     const n = items.length === 1 ? items[0] : undefined;
     const p1 = n?.left ? sidePath(n, "left") : files[0] ?? "";
     const p2 = n?.right ? sidePath(n, "right") : files[1] ?? "";
-    const words = shellWords(command).flatMap((w) => (w === "%F" ? files : [w.replaceAll("%1", p1).replaceAll("%2", p2).replaceAll("%F", files.join(" "))]));
-    if (!words.length) return;
-    log(`Open With: ${words.join(" ")}`);
-    api.spawnCommand(words[0], words.slice(1)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
+    tool.run(p1, p2, files).then((line) => line && log(`Open With: ${line}`), (e) => setMessage(`Open With failed: ${errText(e)}`));
   }
 
   /* ---------- Commands ---------- */
@@ -1523,8 +1519,15 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     id, menu: "Actions", hidden: true, label, visible: () => (dirs ? nFolders() > 0 && !nFiles() : nFiles() > 0 && !nFolders()), enabled: () => !!pairPaths(), run: () => openWith(kind),
   });
   const singleFolder = () => (single()?.dir ? single() : undefined);
-  const ext = externalCommands(() => (single() && singleSide() ? sidePath(single()!, singleSide()!) : undefined), setMessage).map(
-    (c): Command => ({ ...c, menu: "Actions", hidden: true, label: c.id === "open-default" ? "Associated Application" : c.label }),
+  const ext = externalCommands(() => (single() && singleSide() ? sidePath(single()!, singleSide()!) : undefined), setMessage).map((c): Command =>
+    c.id === "open-default"
+      ? {
+        ...c, menu: "Actions", hidden: true, label: "Associated Application",
+        // VS Code's editor (where this computer's applications can't open items) opens files, not folders.
+        caption: () => (opensInOS() ? "Associated Application" : "VS Code Editor"),
+        enabled: () => !!c.enabled?.() && (opensInOS() || !single()?.dir),
+      }
+      : { ...c, menu: "Actions", hidden: true },
   );
   const syncCmd = (id: string, label: string, keys?: string): Command => ({ id, menu: "Actions", hidden: true, label, keys, enabled: () => idle() && basesDiffer(), run: () => openSync(id) });
 
@@ -1608,10 +1611,10 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     {
       id: "open-with", menu: "Actions", group: "open", label: "Open With",
       submenu: () => [
-        ...(comparisonOnly ? ["reveal", "-"] : ["open-default", "reveal", "-"]),
+        "open-default", "reveal", "-",
         "ow-folder", "ow-sync", "ow-text", "ow-hex", "ow-table", "ow-picture",
-        ...(!comparisonOnly && settings.openWith.length ? ["-" as const] : []),
-        ...(comparisonOnly ? [] : settings.openWith.map((a, i): Command => ({ id: `ow-user-${i}`, menu: "Actions", label: a.name, enabled: () => effSel().length > 0, run: () => runOpenWith(a.command) }))),
+        ...(openWithTools().length ? ["-" as const] : []),
+        ...openWithTools().map((t, i): Command => ({ id: `ow-user-${i}`, menu: "Actions", label: t.name, enabled: () => effSel().length > 0, run: () => runOpenWith(t) })),
       ],
       run: () => {},
     },
@@ -1751,7 +1754,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   ];
   const cmds = !comparisonOnly
     ? availableCommands
-    : availableCommands.filter((c) => !COMPARISON_ONLY_UNSUPPORTED.has(c.id)).map((c): Command => {
+    : availableCommands.map((c): Command => {
         const needs = NEEDS[c.id];
         const allowed = needs ? () => needs(folderOps()) : REPORT_COMMANDS.has(c.id) ? reportsAvailable : undefined;
         return allowed ? { ...c, visible: () => allowed() && isVisible(c) } : c;

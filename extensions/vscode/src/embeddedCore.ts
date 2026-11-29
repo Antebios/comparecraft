@@ -615,3 +615,29 @@ export function reportPage(report: { readonly content: string; readonly html: bo
   const end = head.index + head[0].length;
   return `${report.content.slice(0, end)}${csp}${report.content.slice(end)}`;
 }
+
+/** An external tool (`comparecraft.externalTools`). */
+export interface ExternalTool {
+  readonly name: string;
+  readonly command: string;
+}
+
+/** The valid tools of a `comparecraft.externalTools` value. */
+export function readExternalTools(value: unknown): ExternalTool[] {
+  return Array.isArray(value) ? value.filter((tool): tool is ExternalTool =>
+    isObject(tool) && typeof tool.name === "string" && tool.name.trim() !== "" && typeof tool.command === "string" && tool.command.trim() !== "") : [];
+}
+
+/** Splits a command line into words; double or single quotes group words (as the desktop app's Open With). */
+export function shellWords(command: string): string[] {
+  const out: string[] = [];
+  const word = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = word.exec(command))) out.push(match[1] ?? match[2] ?? match[3]!);
+  return out;
+}
+
+/** The program and arguments of a tool for these files: `%1`/`%2` are the left/right file, `%F` all files. */
+export function toolCommand(command: string, left: string, right: string, files: readonly string[]): string[] {
+  return shellWords(command).flatMap(word => (word === "%F" ? [...files] : [word.replaceAll("%1", left).replaceAll("%2", right).replaceAll("%F", files.join(" "))]));
+}
