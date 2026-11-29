@@ -47,6 +47,12 @@ from disk; it does not save child editor buffers or preserve stale gutter result
 Saved names are case-insensitive. Locked sessions and replacement confirmations
 follow the same save rules described here.
 
+VS Code shares these libraries between its local and remote windows, whose paths
+differ, so each session remembers the machine it was saved on. Lists show this
+machine's sessions first and label sessions of other machines, such as
+"SSH: build-box" or "WSL: Ubuntu". Names are unique per machine: saving a
+session never replaces another machine's session of the same name.
+
 ![VS Code Open Saved Folder Session Quick Pick showing Release review and its compared folder paths](images/vscode-saved-folder-session.png)
 
 *Find named folder sessions in the Command Palette's **CompareCraft: Open Saved Folder Session...** command.*

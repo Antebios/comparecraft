@@ -45,12 +45,12 @@ implemented on `feature/vscode-workspaces`:
   shared `protocol.rs`), checked against the helper by parity tests on the
   engine fixtures. It serves text, Hex, Table and Picture comparisons where no
   helper is installed, for virtual-workspace files and for methods an older
-  helper lacks; folder comparison always needs the helper. An invalid
-  configured `backendPath` or `desktopPath` still fails visibly instead of
-  falling back.
+  helper lacks. An invalid configured `backendPath` or `desktopPath` still
+  fails visibly instead of falling back.
 - **One policy:** `extensions/vscode/src/policy.ts` decides what each
-  environment allows (desktop app, Git, saving, folders, copying between compared
-  folders, revealing files in the OS). Commands, menus (context keys) and webview
+  environment allows (desktop app, Git, saving, folders, changing files from
+  folder comparisons, external tools, reports, revealing and opening files in
+  the OS). Commands, menus (context keys) and webview
   requests all consult it; hiding UI is never the only guard, and each refusal
   explains why.
 - **Restricted Mode:** comparisons are read-only. Saving, all Git commands (a
@@ -69,7 +69,68 @@ implemented on `feature/vscode-workspaces`:
   (20,000 files, 512 MB) in desktop VS Code, released when the panel closes and
   swept after a crash. Git and the desktop app need files on disk.
 - **VS Code for the Web:** a browser entry point with the WebAssembly engine;
-  folder comparison, Git and the desktop app are refused.
+  Git, external tools and the desktop app are refused.
+
+Owner decisions of 2026-11-29 for desktop parity in every environment (the
+desktop app's folder operations, sync, merge, reports, snapshots and external
+tools in VS Code), implemented on the same branch:
+
+- **The helper stays read-only** (T007): new helper methods return data (sync
+  plans, merge classifications, report content, snapshot JSON); the extension
+  writes every file through `vscode.workspace.fs` or the disk on the extension
+  host. The one exception: a file-list report with a missing side has the helper
+  create an empty temporary file standing in for that side.
+- **Delete uses the recycle bin of the computer the files are on:** VS Code's
+  trash in local windows; on Windows extension hosts (Remote-SSH) the Recycle Bin
+  through PowerShell and `IFileOperation`; in WSL the Windows Recycle Bin for
+  `/mnt/<drive>` items (resolved with `wslpath -w`; symbolic links go to the
+  distribution's trash instead, since `wslpath` resolves them) and the XDG home
+  trash for the rest; on Linux hosts the XDG home trash for items on its file
+  system, never top-level `.Trash-$uid` folders that would appear in repositories
+  and mounts. Without one (macOS hosts, virtual providers without trash, the
+  browser, blocked PowerShell), CompareCraft asks before deleting permanently,
+  where the desktop app would silently delete. Clearing "Use recycle bin if
+  possible" deletes permanently without a second question, as on the desktop.
+- **Targets:** file operations stay inside the compared folders. Folders outside
+  them (Copy/Move to Folder, merge output, backup folders) are used only when
+  chosen in that panel's VS Code folder dialog or confirmed in a modal that names
+  the folder; reports and snapshots are written only to files chosen in that
+  panel's Save dialog. Webview requests stay untrusted.
+- **Unsaved changes:** an operation on an item with unsaved VS Code changes is
+  refused for that item.
+- **Folders without the helper** (browser, platforms without a bundled helper,
+  an older helper) are listed through VS Code (20,000 files, depth 64) and
+  compared by the WebAssembly engine's tree methods; contents (CRC, Binary,
+  Rules-based) are compared per pair. `.gitignore` handling and moved-file
+  detection need the helper. Folder Sync plans, Folder Merge and snapshots use the
+  same trees; reports use `report.makeData` with file contents read through VS Code
+  (folder reports there have no file links, CRCs or attributes). Report times use
+  the host's clock and time zone through two WebAssembly imports.
+- **Virtual workspaces** keep the helper on bounded local copies where the
+  helper runs; file operations change the originals through the provider. Copies
+  there don't keep modification times (no API), and Touch and Attributes are
+  unavailable.
+- **External tools** come only from `comparecraft.externalTools` (machine scope,
+  restricted in untrusted workspaces, read from user or remote settings with
+  `inspect().globalValue`). The webview names a tool by index and name; the host
+  checks that every path belongs to the panel and starts the program without a
+  shell on the extension host's computer. Refused in Restricted Mode, for virtual
+  files and in the browser. **Open with Default Application** uses the OS default
+  application (`env.openExternal`) only in trusted local windows for the panel's
+  files, since it can run a file; elsewhere VS Code's editor opens the file.
+- **Reports** are viewed in the local browser (a temporary HTML file) in local
+  windows and in a script-free report tab elsewhere; VS Code has no printing, so
+  the report dialog hides the Printer output.
+- **Saved sessions** record their machine (remote kind, host name, and the WSL
+  distribution or dev container workspace folder where host names don't tell
+  remotes apart; remote extension hosts can't see the window's remote authority).
+  Lists put this machine's sessions first and label the others; names are unique
+  per machine. Sessions saved earlier belong to every machine.
+- **Distribution:** releases publish the tested packages to the Visual Studio
+  Marketplace and, when its token is configured, Open VSX.
+- **Not planned:** settings export and import, profiles, the Home view and
+  workspace manager, shell integration, new windows, the Text Edit view (VS Code's
+  editor is used) and the desktop app in remote windows.
 
 ## Content and editing safety
 

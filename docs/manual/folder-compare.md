@@ -28,30 +28,32 @@ The counter includes one-sided files; folders themselves are not counted. It mea
 
 Use **CompareCraft: Compare Folder With...** or select two folders and
 choose **Compare Selected in VS Code**. Embedded folder panels reuse the tree,
-filters, presets, refresh and file drill-down, and copy files and folders to the
-other side with **Copy to Right** and **Copy to Left**. They do not provide folder
-move/delete/rename/touch, synchronization, folder merge, snapshots or reports.
-Use **Open Folder Comparison in Desktop App** for those.
+filters, presets, refresh and file drill-down, and offer the file operations,
+[Folder Sync](folder-sync.md), [Folder Merge](folder-merge.md), snapshots and
+[reports](reports.md) described on these pages, in every environment VS Code
+runs in (see the [extension page](vscode-extension.md#where-comparecraft-works)).
+Deleted items go to the recycle bin or trash where there is one; otherwise
+CompareCraft asks before deleting permanently.
 
 Folder gutter results reflect saved disk contents, not unsaved editor buffers.
 Child text comparisons remain editable; saving or reloading can re-evaluate the
 originating disk pair. Presets and named folder sessions are stored separately
 from desktop settings. Use **CompareCraft: Open Saved Folder Session...** to
 reopen a named extension session. In Remote - SSH, WSL and Dev Containers windows,
-folders are compared and copied on the remote computer. See the [extension guide](https://github.com/Antebios/comparecraft/blob/main/extensions/vscode/README.md) for
+folders are compared and changed on the remote computer. See the [extension guide](https://github.com/Antebios/comparecraft/blob/main/extensions/vscode/README.md) for
 helper requirements and limitations.
 
 Embedded comparisons show an indeterminate progress indicator. The desktop
 progress strip also provides the scanning and completed/total file counts
 described above. Folder colors, [moved and renamed files](#moved-and-renamed-files)
 and [.gitignore files](filters.md#gitignore-files) work as in the desktop app.
-With a desktop app from 0.5.0 or earlier installed, the extension's
-**Respect .gitignore files** and **Detect moved and renamed files** options are
-disabled until you update CompareCraft.
+With a desktop app from 0.5.0 or earlier installed, and in VS Code for the Web,
+the extension's **Respect .gitignore files** and **Detect moved and renamed
+files** options are disabled.
 
 ![Folder comparison in VS Code showing folders colored by their contents on each side, a moved file and a notice that comparisons read saved files on disk](images/vscode-folder-compare.png)
 
-*The VS Code panel compares folders and copies items between them; other folder operations use the desktop app.*
+*The VS Code panel offers the desktop app's folder operations.*
 
 !!! tip "Snapshots"
     You can enter a snapshot file (`.ccsnap`) instead of a folder on either side. This compares a folder with the state it had when the snapshot was saved. See [Save Snapshot](options.md#save-snapshot).
@@ -278,7 +280,7 @@ To undo the pairing, select the aligned row and choose **Unalign**. All pairings
 
 The **Copy to Side** and **Move to Side** dialogs show what is selected and let you choose the direction: **Left to right →** or **← Right to left**. Click **Start** to run the operation. In the Copy dialog, **Don't show again** skips the dialog the next time. Moving does not move folders that contain hidden items.
 
-In a VS Code folder panel you can copy items to the other side the same way; moving items and copying them to another folder need the desktop app. VS Code doesn't copy an item that has unsaved changes in an editor until you save or revert them.
+A VS Code folder panel copies and moves items the same way. It doesn't change an item that has unsaved changes in an editor until you save or revert them, and a folder outside the compared ones is used only after you choose it in VS Code's folder dialog or confirm it.
 
 The **Copy to Folder** and **Move to Folder** dialogs ask:
 

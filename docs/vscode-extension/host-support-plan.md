@@ -11,6 +11,15 @@ extension work is tracked in [plan.md](plan.md) and [handoff.md](handoff.md).
 This plan and its handoff are the portable source of truth; no prior chat or
 session database is needed to continue.
 
+**Update 2026-11-29:** a follow-up on the same branch brought the desktop app's
+folder workflows to every host (file operations with trash per host, Folder
+Sync and Merge, reports, snapshots, external tools), folders and reports in the
+browser through the WebAssembly engine, and sessions per machine. Its decisions
+are in [decisions.md](decisions.md#host-support), its status and evidence (H024
+onward) in [handoff-host-support.md](handoff-host-support.md), and the delivered
+phases in the [folder roadmap](folder-comparison-roadmap.md#phases-b-and-e-delivered).
+The tables below describe the original targets.
+
 The owner requested support for untrusted workspaces, Remote SSH, Remote WSL,
 Remote Dev Containers, virtual workspaces, and browser-only VS Code, with these
 decisions:
@@ -162,7 +171,8 @@ every refused operation explains why (with a trust action in Restricted Mode).
 
 Changes from the original targets: Restricted Mode has no Git comparisons or
 merge preview (owner decision: no Git at all), virtual and browser hosts have
-no Git, and the browser can't compare folders (the helper can't run there).
+no Git, and the browser couldn't compare folders (the helper can't run there;
+since 2026-11-29 the WebAssembly engine compares folders listed through VS Code).
 Unavailable operations must explain why and offer a supported alternative where
 possible. Do not silently fall back from an embedded comparison to launching a
 desktop app.

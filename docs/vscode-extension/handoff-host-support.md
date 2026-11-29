@@ -4,7 +4,10 @@
 
 **Implemented on `feature/vscode-workspaces` and verified on Linux and in CI on
 Linux, Windows and macOS (2026-11-28); Copy to Right/Left in folder panels added
-2026-11-29. Not merged or released.**
+2026-11-29; desktop parity in every environment (folder operations, Folder Sync
+and Merge, reports, snapshots, external tools, folders and reports without the
+helper, sessions per machine, Open VSX publishing) added 2026-11-29 and verified
+on Linux, not yet in CI. Not merged or released.**
 The branch was rebased onto `main` at `7ee0131` and is open as pull request #22.
 Its commits:
 
@@ -25,6 +28,18 @@ Its commits:
 | `04a66f1` | `scripts/create-test-folders.sh`: sample folders for manual testing in any environment |
 | `84eb982` | Copy to Right/Left in folder panels, locally and in remote windows (H022) |
 | `e5c10df` | Remote smoke test terminates a remote extension host VS Code left running, then checks the helper ended (H023) |
+| `43a04a9` | This handoff: Copy to Right/Left and CI results |
+| `6f161db`, `6c047c7` | Folder file operations in every environment, with trash per host; review fixes (H024) |
+| `2ef99e2` | Folder Sync (H025) |
+| `6ea2cb5` | Folder Merge (H026) |
+| `31bfcda` | Reports (H027) |
+| `ea59d9e` | Folder snapshots (H028) |
+| `4211b42` | Folders without the helper: WebAssembly tree methods, VS Code for the Web (H029) |
+| `8d49e63` | External tools and Open with Default Application (H030) |
+| `bfa5321` | Reports without the helper (H027) |
+| `1b73849` | Saved sessions remember their machine (H031) |
+| `392e91c` | Open VSX publishing job (H032) |
+| `2f856c1` | Remote smoke test of the new features; sessions identified by host (H033) |
 
 The plan is [host-support-plan.md](host-support-plan.md); owner decisions are in
 [decisions.md](decisions.md#host-support). The local extension's own history and
@@ -32,10 +47,12 @@ evidence remain in [handoff.md](handoff.md). This file is repository-tracked so
 work can resume from a clean checkout on another computer; keep it current with
 code changes.
 
-What remains (see [Next actions](#next-actions)): a CI run that confirms the
-remote smoke test fix (H023), WSL, host tests of the Arm64 Linux/Windows, Intel
-macOS and Alpine packages, and a manual try of Copy to Right/Left in a Remote-SSH
-window.
+What remains (see [Next actions](#next-actions)): a CI run of the parity work
+(including the Windows Recycle Bin test, H034) and of the remote smoke test fix
+(H023); the [manual checklists](#manual-checklists) for WSL, Remote-SSH to
+Windows hosts and openvscode-server; host tests of the Arm64 Linux/Windows,
+Intel macOS and Alpine packages; and a manual try in the Remote-SSH window that
+showed no copy commands.
 
 ## Task ledger
 
@@ -67,6 +84,17 @@ when its evidence is recorded. Planning is not implementation evidence.
 | H021 | H6 | pending | Host tests of `linux-arm64`, `win32-arm64`, `darwin-x64` and Alpine packages on matching hardware (CI only builds them and checks the helpers) |
 | H022 | Folder B/E | done (automated); manual pending | Copy to Right/Left in folder panels ([folder roadmap](folder-comparison-roadmap.md#copy-to-rightleft-delivered)): requested after a Remote-SSH window offered no way to copy an item to the other side. Unit, integration (actual webview row menu), Restricted Mode, virtual workspace, browser, packaged, Remote-SSH and Dev Containers evidence below |
 | H023 | H6 | in_progress | Remote smoke (ssh) failed on `04a66f1` (run 46237159968) after every remote check passed: the helper still ran 60 seconds later because VS Code left the remote extension host running. Fixed in `e5c10df` and verified locally; CI run pending |
+| H024 | Parity A/B | done (automated) | Folder file operations (copy, move, delete, rename, new folder, touch, attributes, backups) with trash per host, in every environment; review fixes for trash success, WSL links and link moves |
+| H025 | Parity C | done (automated) | Folder Sync: helper `folder.planSync`, sync panels, **Synchronize Folders...** |
+| H026 | Parity D | done (automated) | Folder Merge: helper `folder.merge`, merge panels, **Merge Folders...**, Merge Files |
+| H027 | Parity E | done (automated) | Reports: helper `report.make`; WebAssembly `report.makeData` with host time imports; report tabs; save targets |
+| H028 | Parity F | done (automated) | Snapshots: helper `folder.snapshot`, `.ccsnap` sides, **Save Folder Snapshot...** |
+| H029 | Parity G | done (automated) | Folders without the helper: WebAssembly tree methods on folders listed through VS Code; VS Code for the Web and the universal package |
+| H030 | Parity H | done (automated) | External tools (`comparecraft.externalTools`) and Open with Default Application |
+| H031 | Parity I | done (automated) | Saved sessions record their machine; lists label other machines; names unique per machine |
+| H032 | Parity I | pending (owner) | Open VSX job: create the namespace and the `OVSX_PAT` secret in the `open-vsx` environment (DEVELOPMENT.md), then a release run publishes |
+| H033 | Parity I | done (SSH, Dev Containers) | `test:remote` covers the new folder features; WSL, Windows SSH hosts and openvscode-server are [manual checklists](#manual-checklists) |
+| H034 | Parity A | pending (CI) | Windows Recycle Bin (PowerShell and `IFileOperation`) on the `Test (win32-x64)` runner; checked statically in Docker (below) |
 
 ## Evidence log
 
@@ -152,6 +180,26 @@ CI on GitHub-hosted runners (pull request #22), and the remote smoke test fix (H
 | 2026-11-29 | H023 | unit | The static helper started by a Node parent through a stdin pipe; the parent gets SIGTERM | Pass: the helper exits once its parent ends |
 | 2026-11-29 | H023 | remote | `test-remote.cjs --via ssh` with `COMPARECRAFT_REMOTE_HOST_EXIT_MS=0`, then `--via container` | Pass in both (VS Code ended the host itself in these runs; the hang wasn't reproduced locally) |
 
+Desktop parity (H024-H034), on the Linux laptop with VS Code 1.148.0 under Xvfb,
+at `2f856c1` unless noted:
+
+| Date | Task | Kind | Command or journey | Result and evidence |
+|---|---|---|---|---|
+| 2026-11-29 | H024 | spike | Throwaway probes of VS Code's trash and file APIs, locally and in Remote-SSH and Dev Containers windows | `workspace.fs.delete(useTrash)` refuses `/tmp` on tmpfs, providers and remote windows (never silently); home files trash; `workspace.fs.copy` over a folder deletes the target first, so folder copies merge item by item; the SSH workspace shares the home's device, the dev container's bind mount doesn't |
+| 2026-11-29 | H034 | static | PowerShell 7 in Docker (`mcr.microsoft.com/powershell`) | Pass: the Recycle Bin script parses; its C# compiles with `-langversion:5` (C# 6 constructs rejected, as Windows PowerShell 5.1 would); the line protocol works through a pwsh wrapper. The real Recycle Bin needs Windows (CI) |
+| 2026-11-29 | H024 | review | Code review of `6f161db` | Three defects fixed in `6c047c7` with failing-first tests: a successful trash was followed by a removal; WSL `wslpath -w` resolved links, so a link's target could be recycled; a move replaced a folder with a link to one |
+| 2026-11-29 | H024-H031 | unit | `npm test` (extensions/vscode) | Pass, 105 of 106 (the Windows Recycle Bin test is skipped off Windows) |
+| 2026-11-29 | H027, H029 | unit | Parity tests with the debug helper: `report.makeData` against `report.make`, also with `TZ` Australia/Lord_Howe, America/New_York and Asia/Kathmandu | Pass: identical reports apart from the time they were made, patch header times included |
+| 2026-11-29 | H024-H031 | integration | `COMPARECRAFT_BACKEND=<debug helper> node scripts/test-integration.cjs` (at `1b73849`) | Pass, 23 PASS lines: file operations with trash, backups and outside-target agreement; sync; merge; reports; snapshots; an external tool (a Node script recording its arguments) started without a shell; per-machine sessions; virtual workspaces; the WebAssembly fallback (folders and reports); Restricted Mode refusing changes and tools |
+| 2026-11-29 | H024-H031 | packaged | `node scripts/test-vsix.cjs comparecraft-0.1.0-linux-x64.vsix`; `env -u COMPARECRAFT_BACKEND node scripts/test-vsix.cjs comparecraft-0.1.0.vsix` | Pass: 61 files with the bundled helper and every host check; 60 without a helper, where folders and reports use the WebAssembly engine; Restricted Mode in both |
+| 2026-11-29 | H027-H030 | browser | `npm run test:web` | Pass: folders compared, copied, synced, merged, snapshotted and deleted (asking first) with the WebAssembly engine; text, picture, hex and folder reports; no external tools or default applications |
+| 2026-11-29 | H033 | remote | `node scripts/test-remote.cjs --vsix comparecraft-0.1.0-linux-x64.vsix --via ssh`, then `--via container` | Pass in both: move, rename, new folder, touch, chmod and delete on the remote host (into the home's XDG trash over SSH; asked, then deleted permanently in the dev container's bind-mounted workspace), Folder Sync, Folder Merge, snapshot, folder report and a report tab, an external tool from the remote's settings, sessions recording the remote (`ssh-remote` with the host name; `dev-container` with its workspace folder) |
+| 2026-11-29 | H024-H031 | UI | Root `npm test` | Typecheck pass; Playwright 111 of 112: `folder-status.spec.ts:102`, a known flake, failed under load and passed 5 of 5 alone |
+| 2026-11-29 | H024-H029 | Rust | `cargo test --no-default-features --features native`; `cargo test` (desktop features); `cargo check --all-targets` | Pass: 110 and 112 library tests plus integration tests, including trees listed like their folders, reports of supplied contents equal to reports of the files, and report times equal to chrono's in five time zones |
+| 2026-11-29 | H027, H029 | build | `npm run build:engine` | Pass: 3.46 MB module; imports only `comparecraft.cc_now` and `comparecraft.cc_local_offset`; chrono without its clock or wasm-bindgen |
+| 2026-11-29 | H032 | lint | actionlint 1.7.12 (Docker `rhysd/actionlint`) on the workflow | Pass for the Open VSX job; the existing packaging step keeps its two shellcheck notes |
+| 2026-11-29 | H017 | docs | `npm run docs:build` (strict) | Pass |
+
 Record further evidence the same way: date, task, host and versions, exact
 command, and whether it is unit, integration, browser, packaged, remote or
 manual evidence. Redact hostnames and private paths.
@@ -180,11 +228,17 @@ manual evidence. Redact hostnames and private paths.
 - **Attaching to running containers** asks a modal trust question that test
   windows refuse, so `test:remote --via container` opens a folder in a dev
   container instead. Attach flows use the same extension host and code paths.
-- **Saved sessions don't record their host:** sessions keep paths without the
-  remote authority. If VS Code shares the extension's global state between local
-  and remote windows, a session saved in an SSH window can be listed where its
-  paths don't exist. Not verified; scoping sessions by authority is open (folder
-  roadmap Phase C).
+- **Sessions are identified by host name, not remote authority:** remote
+  extension hosts see their workspace as `file:` URIs and can't read the window's
+  remote authority (only a proposed API has it). Two SSH aliases of one host share
+  its sessions, which is right for paths; WSL distributions and dev containers
+  add a name (distribution, workspace folder) because host names don't tell them
+  apart. Sessions saved before this belong to every machine.
+- **Deleting asks instead of trashing** where no recycle bin is reachable: Linux
+  items on another file system than the home folder (bind mounts, `/tmp` on
+  tmpfs, other disks), macOS SSH hosts, virtual providers without trash, VS Code
+  for the Web, and Windows hosts where PowerShell is blocked. This is deliberate;
+  the desktop app deletes those silently.
 - **WebAssembly calls are synchronous** in the extension host: a 64 MiB input
   blocks it while comparing. The helper is used whenever it is installed and the
   files are on disk.
@@ -261,14 +315,13 @@ used or changed; remote tests used disposable containers bound to 127.0.0.1.
 
 ## Next actions
 
-1. Push `84eb982` and `e5c10df` and confirm the vscode-extension workflow passes,
-   including Remote smoke (ssh) (H023).
+1. Push the branch and confirm the vscode-extension workflow passes, including
+   Test (win32-x64) with the Recycle Bin test (H034) and Remote smoke (ssh) (H023).
 2. Install the rebuilt `linux-x64` VSIX in the Remote-SSH window that showed no
-   copy commands and copy a file from the left to the right (H022 manual);
-   the sample folders' README describes the expected result.
-3. On Windows with WSL: install the `linux-x64` VSIX in a WSL window and repeat
-   the remote checks (H019); `extensions/vscode/scripts/create-test-folders.sh`
-   creates sample data there. CI now covers the `win32-x64` package.
-4. Where hardware exists, host-test the Arm64 and Intel macOS packages (H021).
-5. Consider scoping saved sessions by remote authority before advertising
-   remote folder sessions (folder roadmap Phase C/D).
+   copy commands: copy, move and delete a file (deleted items should be in
+   `~/.local/share/Trash` on the host), synchronize the folders and make a report
+   (H022 manual); the sample folders' README describes the expected results.
+3. Work through the [manual checklists](#manual-checklists): WSL (H019),
+   Remote-SSH to a Windows host and openvscode-server.
+4. To publish to Open VSX, do the one-time setup in DEVELOPMENT.md (H032).
+5. Where hardware exists, host-test the Arm64 and Intel macOS packages (H021).

@@ -118,16 +118,22 @@ npm run test:remote -- --via ssh|container --vsix <linux-x64 package>
 ```
 
 `npm test` includes parity tests that run every engine fixture through both the
-WebAssembly engine and the helper and require identical results; they need
+WebAssembly engine and the helper and require identical results, reports
+included (`report.makeData` against `report.make`, with local times); they need
 `npm run build:engine` and a helper (`COMPARECRAFT_BACKEND`, or the repository's
-debug build) and are skipped otherwise.
+debug build) and are skipped otherwise. Rebuild the debug helper after Rust
+changes.
 
 The integration runner uses a temporary profile/workspace and a harmless Node
 launcher to verify commands and arguments without changing your normal VS Code
 settings or opening the desktop GUI. It does not substitute for manual
-installer/GUI verification. After the main run it covers virtual workspaces
-(in-memory file system providers, writable and read-only), the WebAssembly
-fallback without any helper, and then launches VS Code again with workspace
+installer/GUI verification. It drives the folder panels' file operations, Folder
+Sync and Merge, reports, snapshots, external tools and per-machine sessions
+through the panels' request handler (VS Code's modal dialogs would block the
+tests, so confirmations and report display are stubbed on the panel host).
+After the main run it covers virtual workspaces (in-memory file system
+providers, writable and read-only), the WebAssembly fallback without any helper
+(folders and reports included), and then launches VS Code again with workspace
 trust on so the folder opens in Restricted Mode (`test/restricted.ts`).
 
 By default the runner downloads a VS Code test build. To use an existing
@@ -144,8 +150,10 @@ On Linux without a display, use `xvfb-run -a`. VS Code prefers Wayland when
 `test:web` bundles `test/web/suite.ts` (no Node modules: it runs in the
 browser's extension host) and runs it with `@vscode/test-web` against a
 temporary folder of sample files: activation, the WebAssembly engine, text,
-Hex, Table and Picture views, saving through the file system provider, and the
-explanations for folder, Git and desktop commands.
+Hex, Table and Picture views, saving through the file system provider, folder
+comparisons, copies, sync plans, merges, snapshots, deletes (which ask, with no
+recycle bin) and reports, and the explanations for Git, external tools and
+desktop commands.
 
 `test:remote` checks remote windows (see
 [Remote smoke tests](#remote-smoke-tests)).
@@ -249,9 +257,13 @@ window from an isolated VS Code profile with the Remote-SSH or Dev Containers
 extension. It runs `test/remote.ts` in the remote extension host with the
 extension unpacked from the VSIX: the bundled helper must run on the remote
 host, text, folder and Git comparisons must work on remote files, a folder panel
-must copy a file on the remote host, Explorer drops
-must become remote paths, the desktop app and the local file manager must be
-refused, and the helper must end with the remote extension host. VS Code 1.148
+must copy, move, rename, create, touch, change attributes and delete on the
+remote host (into the XDG trash over SSH; the dev container's bind-mounted
+workspace has none, so it asks and deletes permanently), Folder Sync and Merge,
+snapshots, reports and an external tool from the remote's settings must work
+there, saved sessions must record the remote, Explorer drops must become remote
+paths, the desktop app and the local file manager must be refused, and the
+helper must end with the remote extension host. VS Code 1.148
 sometimes doesn't end that host after the tests; the runner then terminates it
 after 30 seconds (`COMPARECRAFT_REMOTE_HOST_EXIT_MS`), and the helper must still
 end with it. The remote
@@ -260,8 +272,9 @@ through files in the remote workspace. Containers, keys and the profile are
 removed afterwards; `--keep` keeps them (with VS Code's logs) after a failure.
 The automated run opens a folder in a dev container rather than attaching to a
 running one, because attaching asks a trust question that test windows can't
-answer. WSL needs a Windows machine and is verified by hand with the same
-checks.
+answer. WSL, Remote-SSH to Windows hosts and openvscode-server are verified by
+hand; see the checklists in
+[handoff-host-support.md](../../docs/vscode-extension/handoff-host-support.md#manual-checklists).
 
 ### Sample folders for manual testing
 

@@ -47,15 +47,16 @@
 Use the [CompareCraft VS Code extension](extensions/vscode/README.md) to open file,
 folder, unsaved-text, clipboard and Git comparisons (including merge/rebase
 conflict resolution and optional `git mergetool`/`difftool` setup) inside VS Code
-or the installed desktop app. Local embedded folder panels are comparison-only;
-they include content comparison presets, dot-name sorting, named sessions and
-editable file drill-down, with folder results based on saved disk contents.
-See the [folder roadmap](docs/vscode-extension/folder-comparison-roadmap.md) for
-full local and remote workflow phases.
+or the installed desktop app. Folder panels in VS Code offer the desktop app's
+folder operations (copy, move, delete, rename, Folder Sync, Folder Merge, reports,
+snapshots and external tools) along with content comparison presets, named
+sessions and editable file drill-down. The extension works locally, in remote
+windows (SSH, WSL, Dev Containers), in virtual workspaces and in VS Code for the
+Web; see [Where CompareCraft works](extensions/vscode/README.md#where-comparecraft-works).
 
 ![Folder comparison inside VS Code with expanded trees, content presets and a saved-disk notice](extensions/vscode/media/screenshots/04-folder-comparison.png)
 
-*Local folder comparison in a VS Code tab. Use the desktop app for folder operations.*
+*Folder comparison in a VS Code tab.*
 
 CompareCraft opens the right view for whatever you give it: two files, two folders, three files to merge, or a saved session.
 
