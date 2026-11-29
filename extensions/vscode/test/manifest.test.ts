@@ -83,7 +83,7 @@ test("manifest runs beside the workspace, has a browser entry, and supports untr
 
 test("all context menu commands exist and executable settings cannot be workspace settings", () => {
   const commands = new Set(manifest.contributes.commands.map((command: { command: string }) => command.command));
-  assert.equal(commands.size, 28);
+  assert.equal(commands.size, 29);
   assert.ok(commands.has("comparecraft.openSavedFolderSession"));
   const menus: Record<string, { command?: string; submenu?: string; when?: string }[]> = manifest.contributes.menus;
   for (const entries of Object.values(menus)) {
@@ -93,7 +93,9 @@ test("all context menu commands exist and executable settings cannot be workspac
     assert.ok(menus[id]?.some(entry => entry.submenu === "comparecraft.comparisons" && entry.when?.includes("resourceScheme in comparecraft.schemes")));
   }
   // Synchronizing changes files, so it's only offered in trusted workspaces.
-  for (const entry of Object.values(menus).flat().filter(entry => entry.command === "comparecraft.syncFolders")) assert.match(entry.when ?? "", /isWorkspaceTrusted/);
+  for (const entry of Object.values(menus).flat().filter(entry => entry.command === "comparecraft.syncFolders" || entry.command === "comparecraft.mergeFolders")) {
+    assert.match(entry.when ?? "", /isWorkspaceTrusted/);
+  }
   const git = menus["comparecraft.comparisons"]?.find(entry => entry.submenu === "comparecraft.git");
   assert.match(git?.when ?? "", /comparecraft\.git && resourceScheme in comparecraft\.localSchemes/);
   for (const entry of [...menus["scm/resourceState/context"] ?? [], ...menus["comparecraft.scm"] ?? []]) assert.match(entry.when ?? "", /scmProvider == git.*comparecraft\.git/);

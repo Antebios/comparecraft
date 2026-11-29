@@ -84,7 +84,8 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     const errs: string[] = [];
     if (isEmbedded() && outputPath()) {
       try {
-        setOutFile(await api.loadText(outputPath()));
+        // A merge into a new file (Folder Merge output) has nothing to load yet.
+        setOutFile((await api.pathInfo(outputPath())).exists ? await api.loadText(outputPath()) : null);
       } catch (e) {
         setOutFile(null);
         setMessage(`Cannot read the result file: ${errText(e)}`);

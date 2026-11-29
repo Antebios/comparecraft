@@ -33,7 +33,7 @@ async function runChecks(): Promise<void> {
     "compareSelected", "compareSelectedDesktop", "compareSelectedEmbedded",
     "selectLeft", "compareWithLeft", "clearLeft", "compareFileWith", "compareFolderWith",
     "compareParentFolderWith", "openDesktop", "locateDesktop",
-    "openSavedFolderSession", "syncFolders",
+    "openSavedFolderSession", "syncFolders", "mergeFolders",
     "compareWithSaved", "compareWithClipboard", "selectLeftText", "compareTextWithLeft", "compareActiveDiff",
     "gitCompareHead", "gitCompareIndex", "gitCompareHeadIndex", "gitCompareRevision",
     "gitResolveConflict", "gitResolveConflictEmbedded", "gitStageResolved", "configureGitTools", "removeGitTools", "checkBackend"
@@ -304,6 +304,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await folderUi(panels, directory);
   await folderOperations(panels, directory);
   await folderSync(panels, directory);
+  await folderMerge(panels, directory);
   await virtualWorkspace(api);
   // A bundled helper can't be taken away; the universal package covers the WebAssembly fallback.
   if (bundled) console.log("SKIP: WebAssembly fallback (this package bundles the helper).");
@@ -601,6 +602,59 @@ async function folderUi(panels: EmbeddedPanels, directory: string): Promise<void
   }
 }
 
+/** Folder Merge: Merge Folders opens a merge panel; the helper classifies and the panel copies into the output. */
+async function folderMerge(panels: EmbeddedPanels, directory: string): Promise<void> {
+  const [left, right, base] = ["merge-left", "merge-right", "merge-base"].map(name => path.join(directory, name)) as [string, string, string];
+  const files: Record<string, [string | null, string | null, string | null]> = {
+    "same.txt": ["same\n", "same\n", "same\n"],
+    "left.txt": ["left change\n", "old\n", "old\n"],
+    "right.txt": ["old\n", "right change\n", "old\n"],
+    "conflict.txt": ["left\n", "right\n", "old\n"],
+    "added.txt": ["added\n", null, null]
+  };
+  for (const [name, versions] of Object.entries(files)) {
+    for (const [index, folder] of [left, right, base].entries()) {
+      await mkdir(folder, { recursive: true });
+      if (versions[index] !== null) await writeFile(path.join(folder, name), versions[index]!);
+    }
+  }
+  const before = new Set(panels.all);
+  await vscode.commands.executeCommand("comparecraft.mergeFolders", vscode.Uri.file(left), [vscode.Uri.file(left), vscode.Uri.file(right)]);
+  const panel = await until("the merge panel", () => panels.all.find(item => !before.has(item)));
+  const opened = new Set(panels.all);
+  try {
+    assert.deepEqual([panel.state.spec.kind, panel.state.spec.paths], ["fmerge", [left, right, "", left]]);
+    assert.equal(panel.panel.title, "Folder Merge: merge-left ↔ merge-right");
+    assert.equal((await panel.handle("capabilities", {}) as { folderOps: { merge: boolean } }).folderOps.merge, true);
+    const invoke = (cmd: string, args: Record<string, unknown>) => panel.handle("invoke", { cmd, args });
+    type Merge = { items: { rel: string; status: string; output?: { size: number } }[]; summary: Record<string, number> };
+    const merge = (output: string) => invoke("compare_folder_merge", { left, right, base, output, options: { criteria: "binary" } }) as Promise<Merge>;
+    const statuses = (result: Merge) => Object.fromEntries(result.items.map(item => [item.rel, item.status]));
+    const result = await merge(left);
+    assert.deepEqual(statuses(result), { "added.txt": "left", "conflict.txt": "conflict", "left.txt": "left", "right.txt": "right", "same.txt": "same" });
+    assert.equal(result.items.find(item => item.rel === "right.txt")?.output?.size, 4, "the output is the left folder");
+    // A new output folder has no files yet; merging creates it.
+    const output = path.join(directory, "merge-output");
+    assert.ok((await merge(output)).items.every(item => !item.output));
+    const copied = await invoke("execute_actions", { actions: [
+      { op: "copy", from: path.join(right, "right.txt"), to: path.join(output, "right.txt"), rel: "right.txt", dir: false, size: 13 },
+      { op: "copy", from: path.join(left, "left.txt"), to: path.join(output, "left.txt"), rel: "left.txt", dir: false, size: 12 }
+    ], useTrash: false, backup: null }) as { ok: boolean }[];
+    assert.ok(copied.every(item => item.ok), JSON.stringify(copied));
+    assert.equal(await readFile(path.join(output, "right.txt"), "utf8"), "right change\n");
+    assert.equal((await merge(output)).items.find(item => item.rel === "left.txt")?.output?.size, 12);
+    // Merge Files opens a text merge of the three versions into the output file.
+    await panel.handle("openTab", { kind: "merge", paths: [path.join(left, "conflict.txt"), path.join(right, "conflict.txt"), path.join(base, "conflict.txt"), path.join(output, "conflict.txt")] });
+    const textMerge = await until("the text merge", () => panels.all.find(item => !opened.has(item)));
+    assert.equal(textMerge.state.spec.kind, "merge");
+    assert.equal(textMerge.state.spec.paths[3], path.join(output, "conflict.txt"));
+    await assert.rejects(invoke("compare_folder_merge", { left, right, base: path.join(left, "same.txt"), output, options: {} }), /must be an existing directory/);
+    console.log("PASS: Merge Folders opens a folder merge whose classification comes from the helper; merging copies into a new or existing output folder; Merge Files opens a text merge.");
+  } finally {
+    for (const item of panels.all.filter(candidate => !before.has(candidate))) item.panel.dispose();
+  }
+}
+
 /** Folder Sync: Synchronize Folders opens a sync panel; the helper plans and the panel performs the plan. */
 async function folderSync(panels: EmbeddedPanels, directory: string): Promise<void> {
   const left = path.join(directory, "sync-left"), right = path.join(directory, "sync-right");
@@ -680,7 +734,7 @@ async function folderOperations(panels: EmbeddedPanels, directory: string): Prom
   const config = vscode.workspace.getConfiguration("comparecraft");
   try {
     assert.deepEqual((await panel.handle("capabilities", {}) as { folderOps: unknown }).folderOps,
-      { change: true, trash: true, times: true, attributes: true, windows: process.platform === "win32", sync: true });
+      { change: true, trash: true, times: true, attributes: true, windows: process.platform === "win32", sync: true, merge: true });
     const before = await compare();
     assert.deepEqual([before["new.txt"], before["tree/a.txt"], before["tree/keep.txt"]], ["left", "left", "right"]);
     const info = await invoke("item_info", { paths: [path.join(left, "new.txt"), path.join(right, "new.txt"), path.join(directory, "elsewhere.txt")] }) as { exists: boolean; dir: boolean; size: number; modified: number | null }[];

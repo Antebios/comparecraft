@@ -86,7 +86,7 @@ async function checks(folder: string, log: (line: string) => Promise<void>): Pro
   assert.equal(loaded.readOnly, false);
   await invoke(text, "save_text", { path: a, lines: ["one", "saved"], finalNewline: true });
   assert.equal(await readFile(a, "utf8"), "one\nsaved\n");
-  assert.deepEqual(await text.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false } });
+  assert.deepEqual(await text.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false } });
   // Explorer drops arrive as vscode-remote URIs and become paths on the remote host.
   assert.deepEqual(await text.handle("dropPaths", { uris: [`vscode-remote://${expected.authority}${b}`] }), [b]);
   text.panel.dispose();
@@ -103,7 +103,7 @@ async function checks(folder: string, log: (line: string) => Promise<void>): Pro
   assert.equal(scan.summary.diff, 1);
   assert.equal(scan.summary.leftOnly, 1);
   // Copy to Right, as from the folder view's row menu, writes on the remote host.
-  assert.deepEqual((await folderPanel.handle("capabilities", {}) as { folderOps: unknown }).folderOps, { change: true, trash: true, times: true, attributes: true, windows: false, sync: true });
+  assert.deepEqual((await folderPanel.handle("capabilities", {}) as { folderOps: unknown }).folderOps, { change: true, trash: true, times: true, attributes: true, windows: false, sync: true, merge: true });
   const copied = await invoke(folderPanel, "execute_actions", {
     actions: [{ op: "copy", from: path.join(left, "only.txt"), to: path.join(right, "only.txt"), rel: "only.txt", dir: false, size: 5 }], useTrash: true, backup: null
   });

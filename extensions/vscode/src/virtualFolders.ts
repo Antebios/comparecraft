@@ -19,6 +19,10 @@ export interface SnapshotLimits {
 
 export const DEFAULT_LIMITS: SnapshotLimits = { maxFiles: 20_000, maxBytes: 512 << 20 };
 
+/** The folders of a panel: two compared ones, and a merge's base and output. */
+export type CopySide = "left" | "right" | "base" | "output";
+export const COPY_SIDES: readonly CopySide[] = ["left", "right", "base", "output"];
+
 export { CancelledError, type CopyProgress } from "./folderActions";
 
 const CONCURRENT_READS = 8;
@@ -32,7 +36,7 @@ export class VirtualFolderSnapshots {
   }
 
   /** Local copy of one side of a panel's folder comparison. */
-  side(owner: string, side: "left" | "right"): string {
+  side(owner: string, side: CopySide): string {
     return path.join(this.directory(owner), side);
   }
 
@@ -56,7 +60,7 @@ export class VirtualFolderSnapshots {
   }
 
   /** Replaces the copy of `side` with the folder `source` (a URI string); returns the local folder. */
-  async copy(owner: string, side: "left" | "right", source: string, progress: CopyProgress): Promise<string> {
+  async copy(owner: string, side: CopySide, source: string, progress: CopyProgress): Promise<string> {
     const target = this.side(owner, side);
     await rm(target, { recursive: true, force: true });
     await mkdir(target, { recursive: true });
@@ -70,11 +74,11 @@ export class VirtualFolderSnapshots {
     return target;
   }
 
-  /** Refreshes the copies of items (relative paths) of both sides before comparing them again. */
-  async refresh(owner: string, sources: readonly [string, string], rels: readonly string[], progress: CopyProgress): Promise<void> {
+  /** Refreshes the copies of items (relative paths) of the sides (in `COPY_SIDES` order) before comparing them again. */
+  async refresh(owner: string, sources: readonly string[], rels: readonly string[], progress: CopyProgress): Promise<void> {
     const counts = { files: 0, bytes: 0 };
     for (const [index, source] of sources.entries()) {
-      const base = this.side(owner, index === 0 ? "left" : "right");
+      const base = this.side(owner, COPY_SIDES[index]!);
       for (const rel of rels) {
         if (rel.split("/").some(segment => !segment || segment === "." || segment === "..")) throw new Error(`Invalid item path: ${rel}`);
         const target = path.join(base, ...rel.split("/"));

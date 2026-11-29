@@ -50,6 +50,13 @@ test("folder specs persist only local paths, options and session identity", () =
   assert.deepEqual(sync.readOnly, [true, true]);
   assert.equal(titleOf(sync), "Sync: a.txt ↔ b.txt");
   assert.throws(() => parseSpec({ kind: "sync", paths: [a, b], restore: [["dirty"], null] }));
+  // A folder merge: left, right, an optional base and the output folder.
+  const merge = parseSpec({ kind: "fmerge", paths: [a, b, "", a], options: {} });
+  assert.deepEqual([merge.kind, merge.paths, merge.readOnly], ["fmerge", [a, b, "", a], [true, true, true, true]]);
+  assert.equal(titleOf(merge), "Folder Merge: a.txt ↔ b.txt");
+  for (const invalid of [{ kind: "fmerge", paths: [a, b] }, { kind: "fmerge", paths: [a, b, "", "relative"] }, { kind: "fmerge", paths: ["", "", "", ""] }]) {
+    assert.throws(() => parseSpec(invalid));
+  }
 });
 
 test("sync plans made on copies of virtual folders name the original folders", () => {

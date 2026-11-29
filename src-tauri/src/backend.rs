@@ -5,7 +5,7 @@
 //! Every method is read-only: the helper never writes, deletes or executes anything.
 
 use crate::protocol::{self, params, to_value};
-use crate::{fileio, folder, hex, pix, quick, table};
+use crate::{fileio, folder, folder_merge, hex, pix, quick, table};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -22,7 +22,7 @@ pub const MAX_HEADER_BYTES: usize = 8 << 10;
 pub const MAX_CONCURRENT: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub use crate::protocol::{code, RpcError, MAX_LINES_PER_SIDE, MAX_PICTURE_FILE_BYTES, MAX_TABLE_FILE_BYTES};
-pub const METHODS: [&str; 12] = [
+pub const METHODS: [&str; 13] = [
     "path.info",
     "text.load",
     "text.diff",
@@ -34,6 +34,7 @@ pub const METHODS: [&str; 12] = [
     "folder.compare",
     "folder.compareItems",
     "folder.planSync",
+    "folder.merge",
     "file.quickCompare",
 ];
 
@@ -190,6 +191,19 @@ struct SyncParams {
     left: String,
     right: String,
     mode: String,
+    #[serde(default)]
+    options: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MergeParams {
+    left: String,
+    right: String,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    output: Option<String>,
     #[serde(default)]
     options: Option<Value>,
 }
@@ -447,6 +461,25 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             let actions = folder::plan_sync_folders(&p.left, &p.right, &options, &p.mode)
                 .map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
             to_value(actions)
+        }
+        "folder.merge" => {
+            // Classifies changes only; the client copies the chosen versions into the output folder.
+            let p: MergeParams = params(value)?;
+            require_path_kind(&p.left, true)?;
+            require_path_kind(&p.right, true)?;
+            let base = p.base.filter(|b| !b.is_empty());
+            if let Some(base) = &base {
+                require_path_kind(base, true)?;
+            }
+            // The output folder may not exist yet; its files are only looked up.
+            let output = p.output.filter(|o| !o.is_empty());
+            if let Some(output) = &output {
+                absolute(output)?;
+            }
+            let options = folder_options(p.options)?;
+            let result = folder_merge::compare_merge(&p.left, &p.right, base.as_deref(), output.as_deref(), &options)
+                .map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
+            to_value(result)
         }
         "file.quickCompare" => {
             let p: QuickCompareParams = params(value)?;
@@ -882,7 +915,7 @@ mod tests {
             json!(METHODS),
             json!([
                 "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare", "pix.compare",
-                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "file.quickCompare"
+                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "folder.merge", "file.quickCompare"
             ])
         );
         assert_eq!(inits[1]["error"]["code"], json!(code::INVALID_REQUEST));
@@ -1056,6 +1089,24 @@ mod tests {
             code::INVALID_PARAMS
         );
         assert_eq!(call("folder.planSync", json!({ "left": "relative", "right": right, "mode": "update-right" })).unwrap_err().code, code::INVALID_PARAMS);
+
+        // Folder Merge: the desktop classification, with or without a base and an output that doesn't exist yet.
+        let base = temp.path().join("base");
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("sub/a.txt"), b"old\n").unwrap();
+        let base = base.to_string_lossy().to_string();
+        let output = temp.path().join("output").to_string_lossy().to_string();
+        let expected = serde_json::to_value(folder_merge::compare_merge(&left, &right, Some(&base), Some(&output), &options).unwrap()).unwrap();
+        let got = call("folder.merge", json!({ "left": left, "right": right, "base": base, "output": output })).unwrap();
+        assert_eq!(got, expected);
+        assert_eq!(got["summary"]["both"], json!(1), "sub/a.txt changed the same way on both sides");
+        assert_eq!(got["summary"]["left"], json!(1), "left-only.txt was added on the left");
+        let two_way = call("folder.merge", json!({ "left": left, "right": right, "base": "", "output": null })).unwrap();
+        assert_eq!(two_way, serde_json::to_value(folder_merge::compare_merge(&left, &right, None, None, &options).unwrap()).unwrap());
+        assert_eq!(call("folder.merge", json!({ "left": left, "right": right, "base": output })).unwrap_err().code, code::IO);
+        assert_eq!(call("folder.merge", json!({ "left": left, "right": right, "output": "relative" })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("folder.merge", json!({ "left": left, "right": right, "extra": 1 })).unwrap_err().code, code::INVALID_PARAMS);
+        assert!(!Path::new(&output).exists());
 
         // Nothing above changed either folder; the plans only describe the changes.
         assert!(Path::new(&left).join("left-only.txt").exists());

@@ -75,15 +75,16 @@ export function unsupportedFolderOptions(advertised: readonly string[] | undefin
   return supportedFolderOptions(Object.fromEntries(WEBVIEW_FOLDER_OPTIONS.map(key => [key, true])), advertised).dropped;
 }
 
-export type FolderKind = "folder" | "sync";
-export const isFolderKind = (kind: unknown): kind is FolderKind => kind === "folder" || kind === "sync";
+/** Panels of folders: comparisons, syncs and merges. */
+export type FolderKind = "folder" | "sync" | "fmerge";
+export const isFolderKind = (kind: unknown): kind is FolderKind => kind === "folder" || kind === "sync" || kind === "fmerge";
 
 /** Initial state of an embedded text comparison; also the persisted webview state. */
 export interface EmbeddedSpec {
   /**
    * Defaults to a two-sided text comparison. A merge has paths [current, incoming, base, result].
    * Hex, table and picture compare two files read-only; a patch shows one file. A folder sync is a folder
-   * comparison that opens the Folder Sync dialog.
+   * comparison that opens the Folder Sync dialog; a folder merge has paths [left, right, base, output].
    */
   readonly kind?: "text" | "merge" | FolderKind | FileView;
   readonly paths: string[];
@@ -189,9 +190,11 @@ export function parseSpec(value: unknown): EmbeddedSpec {
   const { paths, titles = [], readOnly = [], options = {}, restore, kind = "text", output } = value;
   if (isFileView(kind)) return fileViewSpec(kind, paths, titles, options);
   if (isFolderKind(kind)) {
-    if (!Array.isArray(paths) || paths.length !== 2 || !paths.every(item =>
+    // A merge has left, right, base (optional) and output folders; the others two sides.
+    const count = kind === "fmerge" ? 4 : 2;
+    if (!Array.isArray(paths) || paths.length !== count || !paths.every(item =>
       typeof item === "string" && (item === "" || isAbsolutePath(item))) || !paths.some(Boolean)) {
-      throw new Error("Folder comparisons need two absolute sides and at least one folder.");
+      throw new Error(kind === "fmerge" ? "Folder merges need left, right, base and output paths (absolute or empty)." : "Folder comparisons need two absolute sides and at least one folder.");
     }
     if (!Array.isArray(titles) || !titles.every(item => item === null || typeof item === "string")) throw new Error("Invalid comparison titles.");
     if (!isObject(options)) throw new Error("Invalid folder options.");
@@ -200,7 +203,7 @@ export function parseSpec(value: unknown): EmbeddedSpec {
     if (sessionId !== undefined && typeof sessionId !== "string") throw new Error("Invalid folder session identity.");
     if (sessionName !== undefined && typeof sessionName !== "string") throw new Error("Invalid folder session name.");
     if (locked !== undefined && typeof locked !== "boolean") throw new Error("Invalid folder session lock.");
-    return { paths, titles, options, readOnly: [true, true], kind, ...(typeof sessionId === "string" ? { sessionId } : {}),
+    return { paths, titles, options, readOnly: paths.map(() => true), kind, ...(typeof sessionId === "string" ? { sessionId } : {}),
       ...(typeof sessionName === "string" ? { sessionName } : {}), ...(typeof locked === "boolean" ? { locked } : {}) };
   }
   if (kind !== "text" && kind !== "merge") throw new Error("Invalid embedded view kind.");
@@ -537,6 +540,10 @@ export function requireObject(value: unknown, name: string): Record<string, unkn
 /** Panel title: the side names, or one name when both sides show the same file. */
 export function titleOf(spec: EmbeddedSpec): string {
   if (spec.kind === "merge") return `Merge: ${basename(spec.paths[3] ?? "") || "result"}`;
+  if (spec.kind === "fmerge") {
+    const [left, right] = [0, 1].map(side => spec.titles[side] || (spec.paths[side] ? basename(spec.paths[side]!) : "Untitled"));
+    return `Folder Merge: ${left} ↔ ${right}`;
+  }
   if (spec.kind === "patch") return `Patch: ${spec.titles[0] || basename(spec.paths[0] ?? "") || "Untitled"}`;
   const names = [0, 1].map(side => spec.titles[side] || (spec.paths[side] ? basename(spec.paths[side]!) : "Untitled"));
   const pair = names[0] === names[1] ? names[0]! : `${names[0]} ↔ ${names[1]}`;

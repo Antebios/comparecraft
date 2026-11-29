@@ -16,6 +16,7 @@ import TableCompare from "../views/TableCompare";
 import TextCompare from "../views/TextCompare";
 import TextMerge from "../views/TextMerge";
 import FolderCompare from "../views/FolderCompare";
+import FolderMerge from "../views/FolderMerge";
 import { initFileDrop } from "../fileDrop";
 import { ReplaceHost } from "../views/folderOps";
 import { ModalHost } from "../views/sessionMenu";
@@ -30,11 +31,11 @@ const FILE_VIEWS = ["hex", "table", "picture", "patch"] as const;
 type FileView = (typeof FILE_VIEWS)[number];
 const isFileView = (kind: unknown): kind is FileView => FILE_VIEWS.includes(kind as FileView);
 
-/** Folder Compare views: a folder comparison, or a folder sync that opens the Folder Sync dialog. */
-const isFolderKind = (kind: unknown): kind is "folder" | "sync" => kind === "folder" || kind === "sync";
+/** Folder views: a comparison, a sync that opens the Folder Sync dialog, and Folder Merge. */
+const isFolderKind = (kind: unknown): kind is "folder" | "sync" | "fmerge" => kind === "folder" || kind === "sync" || kind === "fmerge";
 
 export interface EmbeddedSpec {
-  kind?: "text" | "merge" | "folder" | "sync" | FileView;
+  kind?: "text" | "merge" | "folder" | "sync" | "fmerge" | FileView;
   paths: string[];
   titles?: (string | null)[];
   readOnly?: boolean[];
@@ -179,6 +180,7 @@ function Embedded(props: { id: string }) {
     switch (t.kind) {
       case "folder":
       case "sync": return <FolderCompare tab={t} active />;
+      case "fmerge": return <FolderMerge tab={t} active />;
       case "merge": return <TextMerge tab={t} active />;
       case "hex": return <HexCompare tab={t} active />;
       case "table": return <TableCompare tab={t} active />;

@@ -16,6 +16,7 @@ import { diskVerdict } from "./folderReceipts";
 import { basename, dirname, isAbsolutePath, isUriString, joinPath, pathKey, samePath, withinFolder } from "./paths";
 import type { Denial, Operation } from "./policy";
 import { droppedPaths, pathOf, toUri } from "./uris";
+import type { CopySide } from "./virtualFolders";
 
 export { specFromInputs } from "./embeddedCore";
 
@@ -25,11 +26,15 @@ const SESSIONS_KEY = "comparecraft.embeddedSessions";
 
 /** Folder copies for folders the helper can't read directly (virtual workspaces; see virtualFolders.ts). */
 export interface FolderCopies {
-  side(owner: string, side: "left" | "right"): string;
-  copy(owner: string, side: "left" | "right", source: string, progress: CopyProgress): Promise<string>;
-  refresh(owner: string, sources: readonly [string, string], rels: readonly string[], progress: CopyProgress): Promise<void>;
+  side(owner: string, side: CopySide): string;
+  copy(owner: string, side: CopySide, source: string, progress: CopyProgress): Promise<string>;
+  /** `sources` are in `COPY_SIDES` order. */
+  refresh(owner: string, sources: readonly string[], rels: readonly string[], progress: CopyProgress): Promise<void>;
   release(owner: string): Promise<void>;
 }
+
+/** The folders of a panel in the order their copies are named. */
+const COPY_SIDES: readonly CopySide[] = ["left", "right", "base", "output"];
 
 /** Where folder file operations run (see folderActions.ts). */
 export interface FolderStorage {
@@ -56,6 +61,8 @@ export interface FolderOpsCapabilities {
   readonly windows: boolean;
   /** Folder Sync (Update and Mirror). */
   readonly sync: boolean;
+  /** Folder Merge into an output folder. */
+  readonly merge: boolean;
 }
 
 /** What the webview may offer (see `capabilities` requests); enforcement stays in this host. */
@@ -212,8 +219,11 @@ export class EmbeddedPanels implements vscode.Disposable {
   async validateFolder(spec: EmbeddedSpec): Promise<void> {
     const reason = await this.folderUnsupported(spec.paths);
     if (reason) throw new UnavailableError(reason);
-    for (const file of spec.paths.filter(Boolean)) {
-      if ((await this.files.stat(requireAbsolute(file)))?.type !== "folder") throw new Error(`Not a folder: ${file}`);
+    for (const [index, file] of spec.paths.entries()) {
+      if (!file) continue;
+      const type = (await this.files.stat(requireAbsolute(file)))?.type;
+      // A merge's output folder is created by merging into it.
+      if (spec.kind === "fmerge" && index === 3 ? type !== undefined && type !== "folder" : type !== "folder") throw new Error(`Not a folder: ${file}`);
     }
   }
 
@@ -250,7 +260,7 @@ export class EmbeddedPanels implements vscode.Disposable {
     const change = isFolderKind(spec.kind) && !this.host.denial("files", folders);
     // Times, permissions and trashes are the disk's; providers have none of them.
     const disk = change && Boolean(storage.disk) && folders.every(file => !isUriString(file));
-    return { change, trash: disk && storage.diskTrash, times: disk, attributes: disk, windows: disk && storage.windows, sync: change };
+    return { change, trash: disk && storage.diskTrash, times: disk, attributes: disk, windows: disk && storage.windows, sync: change, merge: change };
   }
 
   /** Tells every panel that trust or other capabilities changed. */
@@ -625,6 +635,8 @@ export class EmbeddedPanel {
         if (kind === "text") {
           return this.openChild(parseSpec({ paths: p.paths, titles: p.titles, readOnly: p.readOnly, options: p.options }), p.origin);
         }
+        // Folder Merge's Merge Files: three versions and the output file.
+        if (kind === "merge") return this.openChild(parseSpec({ kind, paths: p.paths, titles: p.titles, options: p.options }), undefined);
         const paths = Array.isArray(p.paths) ? p.paths.filter((item): item is string => typeof item === "string" && isAbsolutePath(item)) : [];
         if (kind === "edit") {
           // Single-file editing is VS Code's own editor; the desktop Text Edit view is not embedded.
@@ -704,7 +716,7 @@ export class EmbeddedPanel {
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
         this.folderRoots = [left, right];
         const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
-        return this.withLocalFolders(left, right, "copy", async local =>
+        return this.withLocalFolders([left, right], "copy", async local =>
           mapFolderErrors(await this.backendRequest("folder.compare", { left: local[0], right: local[1], options }), local, [left, right]));
       }
       case "plan_sync": {
@@ -719,14 +731,33 @@ export class EmbeddedPanel {
         }
         const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
         this.folderRoots = [left, right];
-        return this.withLocalFolders(left, right, "copy", async local =>
+        return this.withLocalFolders([left, right], "copy", async local =>
           mapPlanPaths(await this.backendRequest<PlannedAction[]>("folder.planSync", { left: local[0], right: local[1], mode, options }), local, [left, right]));
+      }
+      case "compare_folder_merge": {
+        if (this.spec.kind !== "fmerge") throw unsupportedCommand(command);
+        const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
+        const optional = (value: unknown, name: string) => value === undefined || value === null || value === "" ? "" : requireAbsolute(value, name);
+        const base = optional(args.base, "base folder"), output = optional(args.output, "output folder");
+        const helper = await this.owner.engine.helper();
+        if (helper && !helper.supports("folder.merge")) {
+          throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't merge folders.`);
+        }
+        const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
+        this.folderRoots = [left, right, base, output].filter(Boolean);
+        // An output that is also an input is read from that input; a missing one has no files yet.
+        const input = output ? [left, right].findIndex(folder => samePath(folder, output)) : -1;
+        const existing = input < 0 && Boolean(output) && (await this.owner.files.stat(output))?.type === "folder";
+        const folders = [left, right, base, existing ? output : ""];
+        return this.withLocalFolders(folders, "copy", async local => mapFolderErrors(await this.backendRequest("folder.merge", {
+          left: local[0], right: local[1], base: local[2], output: input >= 0 ? local[input] : local[3], options
+        }), local, folders));
       }
       case "compare_items": {
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
         const rels = requireLines(args.rels, "relative items");
         const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
-        return this.withLocalFolders(left, right, rels, async local =>
+        return this.withLocalFolders([left, right], rels, async local =>
           mapFolderErrors(await this.backendRequest("folder.compareItems", { left: local[0], right: local[1], rels, options }), local, [left, right]));
       }
       case "quick_compare": {
@@ -812,18 +843,19 @@ export class EmbeddedPanel {
    * Folders the helper can read for this comparison: local folders as they are, virtual-workspace
    * folders as owned copies, refreshed whole (`"copy"`) or for the listed items.
    */
-  private withLocalFolders<T>(left: string, right: string, update: "copy" | readonly string[], run: (local: [string, string]) => Promise<T>): Promise<T> {
-    if (this.owner.files.isLocal(left) && this.owner.files.isLocal(right)) return run([left, right]);
-    const turn = this.copiesInUse.then(async () => run(await this.localFolders(left, right, update)));
+  private withLocalFolders<T>(folders: readonly string[], update: "copy" | readonly string[], run: (local: string[]) => Promise<T>): Promise<T> {
+    if (folders.every(folder => !folder || this.owner.files.isLocal(folder))) return run([...folders]);
+    const turn = this.copiesInUse.then(async () => run(await this.localFolders(folders, update)));
     this.copiesInUse = turn.catch(() => undefined);
     return turn;
   }
 
-  private async localFolders(left: string, right: string, update: "copy" | readonly string[]): Promise<[string, string]> {
+  /** `folders` are in `COPY_SIDES` order; empty ones stay empty. */
+  private async localFolders(folders: readonly string[], update: "copy" | readonly string[]): Promise<string[]> {
     const files = this.owner.files;
     const copies = this.owner.host.folderCopies;
-    if (!copies) throw new UnavailableError((await this.owner.folderUnsupported([left, right])) ?? "Folder comparison needs folders on disk.");
-    const sides = [left, right] as const;
+    if (!copies) throw new UnavailableError((await this.owner.folderUnsupported(folders)) ?? "Folder comparison needs folders on disk.");
+    const virtual = (folder: string) => Boolean(folder) && !files.isLocal(folder);
     return vscode.window.withProgress({
       location: vscode.ProgressLocation.Notification, title: "CompareCraft: reading folders for comparison", cancellable: true
     }, async (progress, token) => {
@@ -832,15 +864,15 @@ export class EmbeddedPanel {
         cancelled: () => token.isCancellationRequested
       };
       if (update !== "copy") {
-        await copies.refresh(this.copyOwner, sides.map((side, index) => files.isLocal(side) ? copies.side(this.copyOwner, index ? "right" : "left") : side) as [string, string],
-          update, report);
+        // Folders on disk aren't copied; their (empty) copy folders stand in for them here.
+        await copies.refresh(this.copyOwner, folders.map((folder, index) => virtual(folder) ? folder : copies.side(this.copyOwner, COPY_SIDES[index]!)), update, report);
       }
       const local: string[] = [];
-      for (const [index, side] of sides.entries()) {
-        const name = index === 0 ? "left" : "right";
-        local.push(files.isLocal(side) ? side : update === "copy" ? await copies.copy(this.copyOwner, name, side, report) : copies.side(this.copyOwner, name));
+      for (const [index, folder] of folders.entries()) {
+        const name = COPY_SIDES[index]!;
+        local.push(!virtual(folder) ? folder : update === "copy" ? await copies.copy(this.copyOwner, name, folder, report) : copies.side(this.copyOwner, name));
       }
-      return local as [string, string];
+      return local;
     });
   }
 

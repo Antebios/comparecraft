@@ -5,11 +5,11 @@ const harness = (page: Page) => page.evaluate(() => (window as unknown as { harn
 test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
-type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean };
+type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean; merge: boolean };
 type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; folderOps?: Partial<FolderOps> };
 /** A local or remote disk. */
-const DISK: Omit<FolderOps, "sync"> = { change: true, trash: true, times: true, attributes: true, windows: false };
-async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities } = {}) {
+const DISK: Omit<FolderOps, "sync" | "merge"> = { change: true, trash: true, times: true, attributes: true, windows: false };
+async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities; merge?: boolean } = {}) {
   await page.addInitScript((config) => {
     const w = window as unknown as {
       acquireVsCodeApi: () => unknown;
@@ -34,10 +34,13 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
         w.harness.calls.push({ method: m.method, params: m.params });
         let result: unknown = null;
         let error: string | undefined;
-        if (m.method === "init") result = {
-          kind: "folder", paths: ["/left", "/right"], sessionId: "restored-id", sessionName: "Saved Folder",
-          locked: !!config.locked, options: { folder: { criteria: "timesize" } },
-        };
+        if (m.method === "init") result = config.merge
+          ? { kind: "fmerge", paths: ["/left", "/right", "/base", "/left"], options: {} }
+          : {
+            kind: "folder", paths: ["/left", "/right"], sessionId: "restored-id", sessionName: "Saved Folder",
+            locked: !!config.locked, options: { folder: { criteria: "timesize" } },
+          };
+        if (m.method === "ask") result = true;
         if (m.method === "invoke") {
           const cmd = m.params?.cmd;
           const args = (m.params?.args ?? {}) as Record<string, unknown>;
@@ -50,6 +53,16 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
           // Right-side files are newer, as in the comparison below.
           if (cmd === "item_info") result = (args.paths as string[]).map((p) => ({ exists: true, dir: false, size: 5, modified: p.startsWith("/right") ? 2000 : 1000, mode: 0o644 }));
           if (cmd === "execute_actions") result = (args.actions as { rel: string; op: string }[]).map((a) => ({ rel: a.rel, op: a.op, ok: true }));
+          if (cmd === "compare_folder_merge") {
+            const side = (size: number, modified: number) => ({ name: "x", size, modified });
+            result = {
+              items: [
+                { rel: "a.txt", name: "a.txt", status: "right", left: side(3, 1000), right: side(5, 2000), base: side(3, 1000), output: side(3, 1000) },
+                { rel: "c.txt", name: "c.txt", status: "conflict", left: side(4, 1500), right: side(6, 2000), base: side(3, 1000), output: side(4, 1500) },
+              ],
+              summary: { same: 0, left: 0, right: 1, both: 0, conflict: 1 },
+            };
+          }
           if (cmd === "plan_sync") result = [
             { op: "copy", from: "/left/pair.txt", to: "/right/pair.txt", rel: "pair.txt", dir: false, size: 5 },
             ...(String(args.mode).startsWith("mirror") ? [{ op: "delete", to: "/right/extra.txt", rel: "extra.txt", dir: false, size: 3 }] : []),
@@ -90,7 +103,7 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
     });
   }, config);
   await page.goto("/tests/ui/embedded.html");
-  await expect(page.locator(".frow").first()).toBeVisible();
+  await expect(page.locator(config.merge ? ".fm-row:not(.fm-head)" : ".frow").first()).toBeVisible();
 }
 
 test("embedded font inheritance overrides desktop font settings without enumerating fonts", async ({ page }) => {
@@ -284,6 +297,33 @@ test("Folder Sync without a recycle bin or kept times says so", async ({ page })
   await expect(trash).toBeDisabled();
   await page.getByRole("button", { name: "Start Sync" }).click();
   await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({ useTrash: false });
+});
+
+test("Folder Merge copies the changed versions into the output where the host allows it", async ({ page }) => {
+  await openFolder(page, { merge: true, capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { ...DISK, sync: true, merge: true } } });
+  expect((await harness(page)).calls.find((c) => c.params?.cmd === "compare_folder_merge")?.params?.args).toMatchObject({ left: "/left", right: "/right", base: "/base", output: "/left" });
+  await page.getByRole("button", { name: "⇣ Merge" }).click();
+  // The conflict is skipped; the right change is copied into the output (the left folder).
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({
+    actions: [{ op: "copy", from: "/right/a.txt", to: "/left/a.txt", rel: "a.txt" }],
+  });
+  expect((await harness(page)).calls.some((c) => c.method === "ask")).toBe(true);
+  // Merge Files opens a text merge of the three versions into the output file.
+  await page.locator(".fm-row", { hasText: "c.txt" }).click();
+  await page.getByRole("button", { name: "🔀 Merge Files" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "openTab")?.params).toMatchObject({
+    kind: "merge", paths: ["/left/c.txt", "/right/c.txt", "/base/c.txt", "/left/c.txt"],
+  });
+});
+
+test("Folder Merge only compares where the host can't write (Restricted Mode)", async ({ page }) => {
+  await openFolder(page, { merge: true, capabilities: { desktop: false, revealInOS: false, restricted: true } });
+  await expect(page.getByRole("button", { name: /Merge$|Take Left|Take Right/ })).toHaveCount(0);
+  await page.locator(".fm-row", { hasText: "a.txt" }).click();
+  for (const key of ["Control+m", "Control+l", "Control+r"]) await page.keyboard.press(key);
+  expect((await harness(page)).calls.some((c) => c.params?.cmd === "execute_actions")).toBe(false);
+  await page.locator(".fm-row", { hasText: "a.txt" }).click({ button: "right" });
+  await expect(page.locator(".ctx-menu").getByText(/^(Merge|Take Left|Take Right)$/)).toHaveCount(0);
 });
 
 test("folder reload state preserves identity/options/lock and desktop launch is explicit", async ({ page }) => {

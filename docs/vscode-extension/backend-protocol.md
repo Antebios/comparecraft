@@ -105,7 +105,8 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
        "methods": [
          "path.info", "text.load", "text.diff", "text.merge", "hex.align",
          "table.compare", "pix.compare", "pix.image", "folder.compare",
-         "folder.compareItems", "folder.planSync", "file.quickCompare"
+         "folder.compareItems", "folder.planSync", "folder.merge",
+         "file.quickCompare"
        ],
        "folderOptions": [
          "criteria", "timeToleranceSecs", "include", "exclude", "includeFolders",
@@ -178,6 +179,7 @@ document APIs (decision for T010).
 | `folder.compare` | `{ left, right, options? }` (absolute existing directories) | desktop `FolderResult`: `{ root: Node, summary: { files, same, similar, diff, leftOnly, rightOnly, errors } }` |
 | `folder.compareItems` | `{ left, right, rels, options? }` (absolute existing directories; `rels` is an array of safe relative item paths) | `Array<Node | null>` with `null` for each item no longer present or filtered out; results retain the input order |
 | `folder.planSync` | `{ left, right, mode, options? }` (absolute existing directories; `mode` is `update-right`, `update-left`, `update-both`, `mirror-right` or `mirror-left`) | desktop sync plan: `Array<Action>` (see below); nothing is changed |
+| `folder.merge` | `{ left, right, base?, output?, options? }` (absolute existing directories; `base` is an existing directory or empty; `output` is an absolute path that may not exist yet, or empty) | desktop `FolderMergeResult`: `{ items, summary: { same, left, right, both, conflict } }`; nothing is changed |
 | `file.quickCompare` | `{ left, right, mode }` (absolute existing files; `mode` is `rules`, `size`, `crc` or `binary`) | Integer verdict from the desktop quick engine |
 
 `FolderResult` and each non-null folder item use the shared desktop shapes.
@@ -195,8 +197,17 @@ and deletes the target side's orphans. The client decides whether and how to
 perform the actions (the VS Code extension writes them itself). Helpers from
 v0.6.0 and earlier don't have this method; check `capabilities.methods`.
 
-`folder.compare`, `folder.compareItems` and `folder.planSync` accept the
-desktop `FolderOptions` object. Its optional fields are `criteria` (`timesize`, `size`, `binary`,
+`folder.merge` is the desktop Folder Merge comparison: each file of the two
+folders is classified against the common base (`same`, `left`, `right`,
+`both` for the same change on both sides, or `conflict`); without a base,
+files are compared two ways. Each item has `rel`, `name`, `status`, the
+`left`, `right`, `base` and `output` sides that exist (`{ name, size,
+modified }`) and an optional `error`. The client copies the chosen versions
+into the output folder itself. Helpers from v0.6.0 and earlier don't have this
+method.
+
+`folder.compare`, `folder.compareItems`, `folder.planSync` and `folder.merge`
+accept the desktop `FolderOptions` object. Its optional fields are `criteria` (`timesize`, `size`, `binary`,
 `crc` or `rules`), `timeToleranceSecs`, `include`, `exclude`, `includeFolders`,
 `otherFilters`, `excludeHidden`, `flatten`, `ignoreDst`, `ignoreTz`,
 `ignoreCaseNames`, `followSymlinks`, `dotNamesFirst`, `align`,

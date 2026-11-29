@@ -22,4 +22,6 @@ test("folder session state round trips without editor buffers or desktop storage
   ]) assert.throws(() => parseFolderSession(invalid));
   // Sessions saved from Folder Sync panels reopen them.
   assert.equal(sessionSpec(parseFolderSession({ ...session, kind: "sync" })).kind, "sync");
+  const merge = sessionSpec(parseFolderSession({ ...session, kind: "fmerge", paths: [...session.paths, "", session.paths[0]] }));
+  assert.deepEqual([merge.kind, merge.paths.length], ["fmerge", 4]);
 });
