@@ -122,89 +122,16 @@ async fn compare_items(left: String, right: String, rels: Vec<String>, options: 
     blocking(move || Ok(folder::compare_items(&left, &right, &rels, &options))).await
 }
 
-/// What a report dialog reports on.
-#[derive(serde::Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-enum ReportRequest {
-    /// The two files of an open file viewer (`kind`: text, hex, table, picture).
-    Pair {
-        kind: String,
-        left: String,
-        right: String,
-        #[serde(default)]
-        view: report::ViewState,
-    },
-    /// Selected files of a folder comparison; `forced` picks the viewer for all of them.
-    Files { files: Vec<(String, Option<String>, Option<String>)>, left_base: String, right_base: String, forced: Option<String> },
-    /// The folder comparison as shown, honouring its expanded folders.
-    Folder { root: folder::Node, left_base: String, right_base: String, options: folder::FolderOptions, expanded: Vec<String> },
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GuiReportSpec {
-    layout: String,
-    options: Vec<String>,
-    title: Option<String>,
-    output_options: Vec<String>,
-    css: Option<String>,
-}
-
-/// Replaces references to report attachments with data URLs, for previews.
-fn inline_files(out: &report::Output) -> String {
-    let mut html = out.content.clone();
-    for (name, data) in &out.files {
-        let mime = match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
-            "png" => "image/png",
-            "css" => "text/css",
-            "html" | "htm" => "text/html",
-            _ => "application/octet-stream",
-        };
-        let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(data));
-        html = html.replace(&format!("\"{name}\""), &format!("\"{url}\""));
-    }
-    html
-}
-
 /// Builds a report. `target` is "content" (returned, attachments inlined), "browser" (written to a
 /// temporary folder; returns the file path) or "file:<path>" (written with its attachments).
 #[tauri::command]
-async fn make_report(request: ReportRequest, spec: GuiReportSpec, target: String) -> CmdResult<String> {
+async fn make_report(request: report::Request, spec: report::DialogSpec, target: String) -> CmdResult<String> {
     blocking(move || {
-        let html = spec.output_options.iter().any(|o| o.starts_with("html-"));
-        let mut rs = report::ReportSpec {
-            layout: spec.layout,
-            options: spec.options,
-            title: spec.title.filter(|t| !t.trim().is_empty()),
-            output_to: String::new(),
-            output_options: spec.output_options,
-            css: spec.css,
-        };
-        let out = match request {
-            ReportRequest::Pair { kind, left, right, view } => report::with_view(view, || report::pair_report(&kind, &left, &right, &rs))?,
-            ReportRequest::Files { files, left_base, right_base, forced } => {
-                let items: Vec<report::FileItem> = files
-                    .into_iter()
-                    .map(|(rel, l, r)| report::FileItem { rel, left: l.map(Into::into), right: r.map(Into::into) })
-                    .collect();
-                report::file_report(&rs, &items, &left_base, &right_base, forced.as_deref())?
-            }
-            ReportRequest::Folder { root, left_base, right_base, options, expanded } => {
-                let open: std::collections::HashSet<String> = expanded.into_iter().collect();
-                let is_open = move |rel: &str| open.contains(rel);
-                let cx = report::FolderCtx {
-                    root: &root,
-                    left_base: &left_base,
-                    right_base: &right_base,
-                    timesize: options.criteria == "timesize",
-                    expanded: &is_open,
-                    filters: report::folder_filter_lines(&options),
-                };
-                report::folder_report(&rs, &cx)?
-            }
-        };
+        let mut rs = spec.into_spec();
+        let html = rs.html();
+        let out = report::make(request, &rs)?;
         if target == "content" {
-            return Ok(if html { inline_files(&out) } else { out.content });
+            return Ok(if html { report::inline_files(&out) } else { out.content });
         }
         let path = match target.strip_prefix("file:") {
             Some(p) => std::path::PathBuf::from(p),

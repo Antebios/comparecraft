@@ -30,6 +30,8 @@ export interface FolderCopies {
   copy(owner: string, side: CopySide, source: string, progress: CopyProgress): Promise<string>;
   /** `sources` are in `COPY_SIDES` order. */
   refresh(owner: string, sources: readonly string[], rels: readonly string[], progress: CopyProgress): Promise<void>;
+  /** A local copy of one file in `slot`, named like the original. */
+  file(owner: string, slot: string, source: string): Promise<string>;
   release(owner: string): Promise<void>;
 }
 
@@ -70,7 +72,16 @@ export interface WebviewCapabilities {
   readonly desktop: boolean;
   readonly revealInOS: boolean;
   readonly restricted: boolean;
+  /** Comparison reports (the helper makes them). */
+  readonly reports: boolean;
   readonly folderOps: FolderOpsCapabilities;
+}
+
+/** A report to show to the user (the report dialog's View in Browser). */
+export interface ShownReport {
+  readonly content: string;
+  readonly html: boolean;
+  readonly title: string;
 }
 
 /** The desktop `item_info` and `execute_actions` results the shared folder view expects. */
@@ -95,6 +106,8 @@ export interface EmbeddedHost {
   confirm(message: string, detail: string | undefined, buttons: readonly string[]): Promise<string | undefined>;
   /** Backups to make before files are replaced, or undefined when they are off. */
   backups(): BackupSettings | undefined;
+  /** Shows a report: in a browser on this computer, or else in a VS Code tab. */
+  showReport(report: ShownReport): Promise<void>;
   /** Copies of virtual folders for the helper; undefined where no helper can run (browser VS Code). */
   readonly folderCopies?: FolderCopies;
   readonly folderStorage: FolderStorage;
@@ -250,6 +263,7 @@ export class EmbeddedPanels implements vscode.Disposable {
       desktop: !this.host.denial("desktop", paths),
       revealInOS: !this.host.denial("revealInOS", paths),
       restricted: Boolean(this.host.denial("save")),
+      reports: !this.host.denial("reports", paths),
       folderOps: this.folderOps(spec),
     };
   }
@@ -442,6 +456,8 @@ export class EmbeddedPanel {
   private folderRoots: string[] | undefined;
   /** Folders outside the compared ones that file operations may write to: chosen in VS Code's dialogs or confirmed. */
   private readonly approved: string[] = [];
+  /** Files chosen in this panel's Save dialogs (reports are written only there). */
+  private readonly saveTargets = new Set<string>();
 
   constructor(private readonly owner: EmbeddedPanels, readonly panel: vscode.WebviewPanel, spec: EmbeddedSpec) {
     this.spec = spec;
@@ -595,7 +611,9 @@ export class EmbeddedPanel {
           filters: dialogFilters(p.filters),
           defaultUri: typeof p.defaultPath === "string" && isAbsolutePath(p.defaultPath) ? toUri(p.defaultPath) : undefined
         });
-        return picked ? pathOf(picked) : null;
+        if (!picked) return null;
+        this.saveTargets.add(pathKey(pathOf(picked)));
+        return pathOf(picked);
       }
       case "clipboard.read":
         return vscode.env.clipboard.readText();
@@ -734,6 +752,8 @@ export class EmbeddedPanel {
         return this.withLocalFolders([left, right], "copy", async local =>
           mapPlanPaths(await this.backendRequest<PlannedAction[]>("folder.planSync", { left: local[0], right: local[1], mode, options }), local, [left, right]));
       }
+      case "make_report":
+        return this.makeReport(args);
       case "compare_folder_merge": {
         if (this.spec.kind !== "fmerge") throw unsupportedCommand(command);
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
@@ -974,6 +994,87 @@ export class EmbeddedPanel {
     });
   }
 
+  /**
+   * Reports through the helper (desktop `make_report`). Virtual files are reported from temporary copies and the
+   * report names the originals. "browser" shows the report; "file:<path>" writes it where this panel's Save
+   * dialog was answered.
+   */
+  private async makeReport(args: Record<string, unknown>): Promise<string> {
+    const host = this.owner.host;
+    assertAllowed(host.denial("reports"));
+    const request = requireObject(args.request, "report request");
+    const spec = requireObject(args.spec, "report settings");
+    const target = requireString(args.target, "report target");
+    const file = target.startsWith("file:") ? requireAbsolute(target.slice(5), "report file") : undefined;
+    if (file === undefined && target !== "content" && target !== "browser") throw new Error(`Unknown report target: ${target}`);
+    if (file !== undefined) {
+      assertAllowed(host.denial("files", [file]));
+      if (!this.saveTargets.has(pathKey(file))) throw new Error("Choose where to save the report in the Save As dialog.");
+    }
+    const helper = await this.owner.engine.helper();
+    if (!helper) {
+      throw new UnavailableError("Reports need the CompareCraft helper (comparecraft-backend), which isn't installed here. Install the CompareCraft desktop app, or set comparecraft.backendPath.");
+    }
+    if (!helper.supports("report.make")) throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't make reports.`);
+    const { request: local, names } = await this.localReportRequest(request);
+    const made = await this.backendRequest<{ content: string; html: boolean }>("report.make", { request: local, spec });
+    const content = names.reduce((text, [copy, original]) => made.html
+      ? htmlForms(copy).reduce((html, form) => html.split(form).join(escapeHtml(original)), text)
+      : text.split(copy).join(original), made.content);
+    if (file !== undefined) {
+      await vscode.workspace.fs.writeFile(toUri(file), utf8(content));
+      return file;
+    }
+    if (target === "browser") {
+      await host.showReport({ content, html: made.html, title: typeof spec.title === "string" && spec.title.trim() ? spec.title.trim() : "CompareCraft Report" });
+      return "";
+    }
+    return content;
+  }
+
+  /** The request with local copies of virtual files, and the copies' original names. */
+  private async localReportRequest(request: Record<string, unknown>): Promise<{ request: Record<string, unknown>; names: [string, string][] }> {
+    const names: [string, string][] = [];
+    const copies = this.owner.host.folderCopies;
+    const virtual = (file: unknown): file is string => typeof file === "string" && file !== "" && !this.owner.files.isLocal(file);
+    const local = async (file: unknown, slot: string): Promise<unknown> => {
+      if (!virtual(file)) return file;
+      if (!copies) throw new UnavailableError("Reports of these files need the CompareCraft helper.");
+      const copy = await copies.file(this.copyOwner, slot, file);
+      names.push([copy, file]);
+      return copy;
+    };
+    switch (request.type) {
+      case "pair":
+        return { request: { ...request, left: await local(request.left, "report-left"), right: await local(request.right, "report-right") }, names };
+      case "files": {
+        if (!Array.isArray(request.files)) throw new Error("Invalid report files.");
+        const files: unknown[] = [];
+        for (const [index, item] of request.files.entries()) {
+          if (!Array.isArray(item)) throw new Error("Invalid report files.");
+          files.push([item[0], await local(item[1], `report-${index}-left`), await local(item[2], `report-${index}-right`)]);
+        }
+        return { request: { ...request, files }, names };
+      }
+      case "folder": {
+        // Columns such as CRC read the files: virtual folders are read from this panel's copies.
+        const bases = { leftBase: request.leftBase, rightBase: request.rightBase };
+        const sides = { leftBase: "left", rightBase: "right" } as const;
+        const localBases: Record<string, unknown> = {};
+        for (const key of ["leftBase", "rightBase"] as const) {
+          const base = bases[key];
+          if (virtual(base) && copies) {
+            localBases[key] = copies.side(this.copyOwner, sides[key]);
+            names.push([localBases[key] as string, base]);
+          } else localBases[key] = base;
+        }
+        return { request: { ...request, ...localBases }, names };
+      }
+      default:
+        throw new Error("Invalid report request.");
+    }
+  }
+
   /** Shows a cancellable notification once an operation takes longer than a moment. */
   private async withProgress<T>(title: string, run: (progress: CopyProgress) => Promise<T>): Promise<T> {
     let cancelled = false;
@@ -1130,6 +1231,12 @@ function mapFolderErrors<T>(result: T, local: readonly string[], original: reado
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+}
+
+/** How `text` can appear in HTML: as is, or with special characters as named or numeric entities. */
+function htmlForms(text: string): string[] {
+  const named = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  return [...new Set([named, escapeHtml(text), text])];
 }
 
 function requireCount(value: unknown, name: string): number {

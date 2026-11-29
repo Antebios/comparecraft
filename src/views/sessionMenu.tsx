@@ -1,4 +1,4 @@
-import { ask, folderComparisonOnly, message } from "../host";
+import { ask, message, reportsAvailable } from "../host";
 import { createSignal, Show, type JSX } from "solid-js";
 import { api, dirname, type ReportRequest } from "../api";
 import type { Command } from "../commands";
@@ -96,9 +96,10 @@ export function sessionCommands(o: SessionMenuOptions): Command[] {
     },
   ];
   const r = o.report;
-  if (r && !(folderComparisonOnly() && t().kind === "folder"))
+  if (r)
     cmds.push({
       id: "session-report", menu: "Session", group: "report", label: `${o.title} Report…`,
+      visible: reportsAvailable,
       enabled: () => (r.enabled ? r.enabled() : t().paths.some(Boolean)),
       run: () => showModal(() => <ReportDialog kind={r.kind} title={tabTitle(t())} request={r.request} columns={r.columns?.()} onClose={closeModal} />),
     });

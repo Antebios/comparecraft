@@ -33,7 +33,7 @@ async function runChecks(): Promise<void> {
     "compareSelected", "compareSelectedDesktop", "compareSelectedEmbedded",
     "selectLeft", "compareWithLeft", "clearLeft", "compareFileWith", "compareFolderWith",
     "compareParentFolderWith", "openDesktop", "locateDesktop",
-    "openSavedFolderSession", "syncFolders", "mergeFolders",
+    "openSavedFolderSession", "syncFolders", "mergeFolders", "saveReport",
     "compareWithSaved", "compareWithClipboard", "selectLeftText", "compareTextWithLeft", "compareActiveDiff",
     "gitCompareHead", "gitCompareIndex", "gitCompareHeadIndex", "gitCompareRevision",
     "gitResolveConflict", "gitResolveConflictEmbedded", "gitStageResolved", "configureGitTools", "removeGitTools", "checkBackend"
@@ -305,6 +305,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await folderOperations(panels, directory);
   await folderSync(panels, directory);
   await folderMerge(panels, directory);
+  await reports(api, directory);
   await virtualWorkspace(api);
   // A bundled helper can't be taken away; the universal package covers the WebAssembly fallback.
   if (bundled) console.log("SKIP: WebAssembly fallback (this package bundles the helper).");
@@ -387,10 +388,11 @@ async function folderViews(panels: EmbeddedPanels, directory: string): Promise<v
   assert.equal(orphan.received.includes("compare_folders"), false, "an empty side is a chooser, not a scan of an empty path");
   orphan.panel.dispose();
   await assert.rejects(parent.handle("openTab", { kind: "folder", paths: [a, right], options: {} }), /Not a folder/);
-  for (const command of ["compare_folder_merge", "make_report", "save_snapshot", "rename_item", "touch_items", "save_text"]) {
+  for (const command of ["compare_folder_merge", "save_snapshot", "rename_item", "touch_items", "save_text"]) {
     await assert.rejects(invoke(command, {}), /not available/);
   }
   await assert.rejects(invoke("plan_sync", {}), /Invalid left folder/);
+  await assert.rejects(invoke("make_report", {}), /Invalid report request/);
   const session = { id: `test-${Date.now()}`, name: "Integration folder", kind: "folder", paths: [left, right],
     options: { comparisonPresets: { activePresetId: "builtin:all:binary", pinnedPresetIds: [] } }, modified: Date.now(), saved: true };
   await invoke("save_session", { session });
@@ -599,6 +601,50 @@ async function folderUi(panels: EmbeddedPanels, directory: string): Promise<void
     await workbench.update("colorTheme", theme, vscode.ConfigurationTarget.Global);
     probe.dispose();
     parent.panel.dispose();
+  }
+}
+
+/** Reports: the helper makes them; panels copy, show (a browser locally, else a tab) and save them. */
+async function reports(api: TestApi, directory: string): Promise<void> {
+  const panels = api.embedded;
+  const a = path.join(directory, "report-a.txt"), b = path.join(directory, "report-b.txt");
+  await writeFile(a, "one\ntwo\n");
+  await writeFile(b, "one\nthree & more\n");
+  const panel = panels.open({ paths: [a, b], titles: [], readOnly: [true, true], options: {} });
+  const host = panels.host as { showReport: (report: { content: string; html: boolean; title: string }) => Promise<void> };
+  const showReport = host.showReport;
+  const shown: { content: string; html: boolean; title: string }[] = [];
+  host.showReport = async report => { shown.push(report); };
+  try {
+    assert.equal((await panel.handle("capabilities", {}) as { reports: boolean }).reports, true);
+    const make = (target: string, output: string[] = ["html-color"], request: unknown = { type: "pair", kind: "text", left: a, right: b }) =>
+      panel.handle("invoke", { cmd: "make_report", args: { request, spec: { layout: "side-by-side", options: ["display-all"], title: "Pair report", outputOptions: output, css: null }, target } }) as Promise<string>;
+    const html = await make("content");
+    assert.match(html, /<html/);
+    // Words are separate difference segments; "&" is escaped.
+    assert.match(html, />three<\/span>.*>&amp;<\/span>/);
+    assert.match(await make("content", []), /three & more/);
+    // View in Browser: the host shows it (a browser locally, a tab in remote windows) and returns no path.
+    assert.equal(await make("browser"), "");
+    assert.deepEqual(shown.map(report => [report.title, report.html]), [["Pair report", true]]);
+    // Reports are written only where this panel's Save dialog was answered.
+    const saved = path.join(directory, "saved-report.html");
+    await assert.rejects(make(`file:${saved}`), /Save As dialog/);
+    (panel as unknown as { saveTargets: Set<string> }).saveTargets.add(pathKey(saved));
+    assert.equal(await make(`file:${saved}`), saved);
+    assert.equal(await readFile(saved, "utf8"), html);
+    await assert.rejects(make("printer"), /Unknown report target/);
+    // Report tabs run no scripts.
+    api.reports.show({ content: html, html: true, title: "Pair report" });
+    const tab = await until("the report tab", () => api.reports.all[0]);
+    assert.equal(tab.webview.options.enableScripts, false);
+    assert.match(tab.webview.html, /Content-Security-Policy/);
+    assert.equal(api.reports.active?.title, "Pair report");
+    tab.dispose();
+    console.log("PASS: reports come from the helper; View in Browser shows them, Save As writes only where the Save dialog was answered, and report tabs run no scripts.");
+  } finally {
+    host.showReport = showReport;
+    panel.panel.dispose();
   }
 }
 

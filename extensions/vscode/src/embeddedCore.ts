@@ -596,3 +596,19 @@ async function mergeSpec(inputs: readonly Input[], loadDisk: (file: string) => P
   readOnly.push(false);
   return { kind: "merge", paths, titles, readOnly, options: { content } };
 }
+
+const escapeText = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+
+/** The report as a page without scripts: its HTML under a strict content security policy, or plain text. */
+export function reportPage(report: { readonly content: string; readonly html: boolean; readonly title: string }): string {
+  // Custom report style sheets (https) and inlined pictures still load; nothing else does.
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline' https:; font-src data: https:;">`;
+  if (!report.html) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}<title>${escapeText(report.title)}</title></head>`
+      + `<body><pre style="white-space: pre-wrap; font-family: var(--vscode-editor-font-family)">${escapeText(report.content)}</pre></body></html>`;
+  }
+  const head = /<head(\s[^>]*)?>/i.exec(report.content);
+  if (!head) return `${csp}${report.content}`;
+  const end = head.index + head[0].length;
+  return `${report.content.slice(0, end)}${csp}${report.content.slice(end)}`;
+}

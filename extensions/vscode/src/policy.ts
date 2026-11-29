@@ -23,8 +23,9 @@ export interface HostState {
  * - `files`: change files from a folder comparison (copy, move, delete, rename, new folder, touch, attributes).
  * - `tools`: run the user's external tools (Open With) on compared files.
  * - `revealInOS`: show a file in the operating system's file manager.
+ * - `reports`: make comparison reports (saving one is `files`).
  */
-export type Operation = "desktop" | "save" | "git" | "folder" | "files" | "tools" | "revealInOS";
+export type Operation = "desktop" | "save" | "git" | "folder" | "files" | "tools" | "revealInOS" | "reports";
 
 export interface Denial {
   readonly reason: string;
@@ -90,6 +91,9 @@ export function denial(state: HostState, operation: Operation, paths: readonly s
       if (state.kind === "web") return { reason: "External tools can't run from VS Code in a browser." };
       if (!state.trusted) return { reason: "Restricted Mode: external tools are turned off until you trust this workspace.", fix: "trust" };
       if (virtual) return { reason: `External tools need files on disk; "${virtual}" resources aren't.` };
+      return undefined;
+    case "reports":
+      if (state.kind === "web") return { reason: "Reports need the CompareCraft helper, which can't run in VS Code in a browser." };
       return undefined;
     case "revealInOS":
       if (state.kind !== "desktop") return { reason: "The file manager of this computer can't show files of this window." };

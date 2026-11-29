@@ -36,6 +36,8 @@ export interface HostCapabilities {
   readonly revealInOS: boolean;
   /** VS Code Restricted Mode: comparisons are read-only. */
   readonly restricted: boolean;
+  /** Comparison reports can be made here. */
+  readonly reports: boolean;
   /** File operations in folder views that are otherwise comparison-only (`folderComparisonOnly`). */
   readonly folderOps: FolderOps;
 }
@@ -102,6 +104,7 @@ export function host(): Host {
 export const isEmbedded = () => current?.name === "vscode";
 export const canOpenDesktop = () => current?.capabilities?.().desktop ?? true;
 export const revealsInOS = () => current?.capabilities?.().revealInOS ?? true;
+export const reportsAvailable = () => current?.capabilities?.().reports ?? true;
 export const folderComparisonOnly = () => current?.folderComparisonOnly === true;
 export const folderOps = (): FolderOps => current?.capabilities?.().folderOps ?? ALL_FOLDER_OPS;
 export const openDesktopFolder = (): Promise<void> => {

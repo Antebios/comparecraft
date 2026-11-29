@@ -8,6 +8,7 @@ import { ComparisonController, type ComparisonHost } from "./controller";
 import type { ContentInput, LaunchMode, PathInput, SideInput } from "./contracts";
 import { EmbeddedPanels, specFromInputs } from "./embedded";
 import { isFolderKind, pairViewKind, parseSpec, type EmbeddedSpec } from "./embeddedCore";
+import { ReportPanels } from "./reportPanels";
 import { ComparisonEngine } from "./engine";
 import { errorText, InstallationError, UnavailableError } from "./errors";
 import { sessionSpec } from "./folderSessions";
@@ -36,6 +37,7 @@ export interface EngineCheck {
 export interface TestApi {
   readonly embedded: EmbeddedPanels;
   readonly engine: ComparisonEngine;
+  readonly reports: ReportPanels;
   denial(operation: Operation, paths?: readonly string[]): { reason: string; fix?: "trust" } | undefined;
 }
 
@@ -335,6 +337,8 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
   }
 
   let afterMergeSaved: (file: string) => Promise<void> = async () => undefined;
+  const reports = new ReportPanels();
+  context.subscriptions.push(reports);
   const embedded = new EmbeddedPanels(context, engine, platform.files, {
     log,
     denial: denialFor,
@@ -372,6 +376,14 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
         await host.assertSaved(resources);
       }
       await host.launch(paths.length === 0 ? [] : app.viewArguments(kind, paths));
+    },
+    async showReport(report) {
+      // Like the desktop app, locally: the default browser. A remote host's files aren't this computer's.
+      if (state().kind === "desktop" && platform.writeTempFile) {
+        const file = await platform.writeTempFile(report.html ? "report.html" : "report.txt", new TextEncoder().encode(report.content));
+        if (await vscode.env.openExternal(vscode.Uri.file(file))) return;
+      }
+      reports.show(report);
     },
     async afterMergeSaved(file) {
       try {
@@ -480,6 +492,16 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
     await embedded.validateFolder(spec);
     embedded.open(spec);
   }
+  register("saveReport", async () => {
+    const report = reports.active;
+    if (!report) throw new Error("Open a CompareCraft report first.");
+    const target = await vscode.window.showSaveDialog({
+      title: "Save Report As", filters: report.html ? { "HTML report": ["html"], "All files": ["*"] } : { Report: ["txt"], "All files": ["*"] }
+    });
+    if (!target) return;
+    require("files", [pathOf(target)]);
+    await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(report.content));
+  });
   register("syncFolders", async (first, selected) => {
     const folders = await twoFolders(first, selected, ["Choose a Folder to Synchronize", "Synchronize With Folder"]);
     if (!folders) return;
@@ -522,5 +544,5 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
   }
 
   // Integration tests drive embedded panels and check the policy directly.
-  return context.extensionMode === vscode.ExtensionMode.Test ? { embedded, engine, denial: denialFor } : undefined;
+  return context.extensionMode === vscode.ExtensionMode.Test ? { embedded, engine, reports, denial: denialFor } : undefined;
 }

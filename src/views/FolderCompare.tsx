@@ -1,4 +1,4 @@
-import { canOpenDesktop, folderComparisonOnly, folderOps, listen, message, openDesktopFolder, open as openDialog, type FolderOps } from "../host";
+import { canOpenDesktop, folderComparisonOnly, folderOps, listen, message, openDesktopFolder, open as openDialog, reportsAvailable, type FolderOps } from "../host";
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import {
@@ -211,7 +211,8 @@ const BACKGROUND_MENU: MenuRef[] = ["cto-cancel", "-", "refresh", "full-refresh"
  * Embedded folder views: commands removed entirely so context menus and custom/remapped shortcuts cannot
  * expose them, and file operations shown only while the host allows them (`folderOps`).
  */
-const COMPARISON_ONLY_UNSUPPORTED = new Set(["session-report", "open-default", "report"]);
+const COMPARISON_ONLY_UNSUPPORTED = new Set(["open-default"]);
+const REPORT_COMMANDS = new Set(["session-report", "report"]);
 const NEEDS: Record<string, (ops: FolderOps) => boolean> = Object.fromEntries([
   ...["copy-side", "copy-right", "copy-left", "move-side", "move-right", "move-left", "copy-folder", "move-folder", "delete", "delete-perm", "rename", "new-folder"]
     .map((id) => [id, (o: FolderOps) => o.change]),
@@ -1746,7 +1747,8 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     ? availableCommands
     : availableCommands.filter((c) => !COMPARISON_ONLY_UNSUPPORTED.has(c.id)).map((c): Command => {
         const needs = NEEDS[c.id];
-        return needs ? { ...c, visible: () => needs(folderOps()) && isVisible(c) } : c;
+        const allowed = needs ? () => needs(folderOps()) : REPORT_COMMANDS.has(c.id) ? reportsAvailable : undefined;
+        return allowed ? { ...c, visible: () => allowed() && isVisible(c) } : c;
       });
   if (comparisonOnly) cmds.push({
     id: "desktop-folder", menu: "Session", group: "using", label: "Open Folder Comparison in Desktop App",

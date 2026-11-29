@@ -6,7 +6,7 @@ test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
 type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean; merge: boolean };
-type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; folderOps?: Partial<FolderOps> };
+type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; reports?: boolean; folderOps?: Partial<FolderOps> };
 /** A local or remote disk. */
 const DISK: Omit<FolderOps, "sync" | "merge"> = { change: true, trash: true, times: true, attributes: true, windows: false };
 async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities; merge?: boolean } = {}) {
@@ -53,6 +53,7 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
           // Right-side files are newer, as in the comparison below.
           if (cmd === "item_info") result = (args.paths as string[]).map((p) => ({ exists: true, dir: false, size: 5, modified: p.startsWith("/right") ? 2000 : 1000, mode: 0o644 }));
           if (cmd === "execute_actions") result = (args.actions as { rel: string; op: string }[]).map((a) => ({ rel: a.rel, op: a.op, ok: true }));
+          if (cmd === "make_report") result = args.target === "browser" ? "" : "<html><body>report</body></html>";
           if (cmd === "compare_folder_merge") {
             const side = (size: number, modified: number) => ({ name: "x", size, modified });
             result = {
@@ -324,6 +325,22 @@ test("Folder Merge only compares where the host can't write (Restricted Mode)", 
   expect((await harness(page)).calls.some((c) => c.params?.cmd === "execute_actions")).toBe(false);
   await page.locator(".fm-row", { hasText: "a.txt" }).click({ button: "right" });
   await expect(page.locator(".ctx-menu").getByText(/^(Merge|Take Left|Take Right)$/)).toHaveCount(0);
+});
+
+test("folder reports are made by the host, which also shows them; VS Code has no printer output", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, reports: true } });
+  await page.getByRole("button", { name: "Session", exact: true }).click();
+  await page.getByText("Folder Compare Report…", { exact: true }).click();
+  const modal = page.locator(".modal");
+  await expect(modal).toContainText("Folder Compare Report");
+  await expect(modal.getByText("Printer", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "View in Browser" }).click();
+  await expect(modal).toContainText("Report opened.");
+  const calls = (await harness(page)).calls;
+  expect(calls.find((c) => c.params?.cmd === "make_report")?.params?.args).toMatchObject({ request: { type: "folder", leftBase: "/left", rightBase: "/right" }, target: "browser" });
+  expect(calls.some((c) => c.method === "openPath")).toBe(false);
+  await page.getByRole("button", { name: "Copy to Clipboard" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "clipboard.write")?.params?.text).toBe("<html><body>report</body></html>");
 });
 
 test("folder reload state preserves identity/options/lock and desktop launch is explicit", async ({ page }) => {

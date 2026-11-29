@@ -106,7 +106,7 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
          "path.info", "text.load", "text.diff", "text.merge", "hex.align",
          "table.compare", "pix.compare", "pix.image", "folder.compare",
          "folder.compareItems", "folder.planSync", "folder.merge",
-         "file.quickCompare"
+         "file.quickCompare", "report.make"
        ],
        "folderOptions": [
          "criteria", "timeToleranceSecs", "include", "exclude", "includeFolders",
@@ -163,8 +163,10 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
 
 ### Methods (protocol 1, read-only)
 
-The helper never writes, deletes, or executes anything. Writes stay in VS Code
-document APIs (decision for T010).
+The helper never writes, deletes, or executes anything (except the empty
+stand-in file of `report.make`, below). Writes stay in VS Code: document APIs
+for comparison sides (decision for T010) and the extension's file operations
+for folder actions, sync, merge and saved reports.
 
 | Method | Params | Result |
 |---|---|---|
@@ -181,6 +183,7 @@ document APIs (decision for T010).
 | `folder.planSync` | `{ left, right, mode, options? }` (absolute existing directories; `mode` is `update-right`, `update-left`, `update-both`, `mirror-right` or `mirror-left`) | desktop sync plan: `Array<Action>` (see below); nothing is changed |
 | `folder.merge` | `{ left, right, base?, output?, options? }` (absolute existing directories; `base` is an existing directory or empty; `output` is an absolute path that may not exist yet, or empty) | desktop `FolderMergeResult`: `{ items, summary: { same, left, right, both, conflict } }`; nothing is changed |
 | `file.quickCompare` | `{ left, right, mode }` (absolute existing files; `mode` is `rules`, `size`, `crc` or `binary`) | Integer verdict from the desktop quick engine |
+| `report.make` | `{ request, spec }`: the desktop report dialog's request and settings (see below) | `{ content, html }`: the report, with any attachments inlined as data URLs |
 
 `FolderResult` and each non-null folder item use the shared desktop shapes.
 `Node` contains `name`, `rel`, `dir`, and `status`, with optional `children`,
@@ -205,6 +208,21 @@ files are compared two ways. Each item has `rel`, `name`, `status`, the
 modified }`) and an optional `error`. The client copies the chosen versions
 into the output folder itself. Helpers from v0.6.0 and earlier don't have this
 method.
+
+`report.make` makes the report the desktop's report dialog asks for.
+`request` is `{ type: "pair", kind, left, right, view? }` for an open file
+viewer (`kind` is `text`, `hex`, `table` or `picture`; an empty side is text
+held in `view`), `{ type: "files", files, leftBase, rightBase, forced? }` for
+selected files of a folder comparison (`files` holds `[rel, left?, right?]`
+entries), or `{ type: "folder", root, leftBase, rightBase, options, expanded }`
+for a folder comparison as shown. `spec` is `{ layout, options, title?,
+outputOptions, css? }` as in the desktop's report scripts. `html` tells whether
+the content is an HTML page; its pictures and style sheets are inlined, so
+large picture reports can exceed `maxMessageBytes` (`-32021`). Paths must be
+absolute. The client shows, copies or saves the content. Making a file-list
+report with a missing side creates one empty file in the temporary folder,
+which stands in for that side; this is the only file the helper creates.
+Helpers from v0.6.0 and earlier don't have this method.
 
 `folder.compare`, `folder.compareItems`, `folder.planSync` and `folder.merge`
 accept the desktop `FolderOptions` object. Its optional fields are `criteria` (`timesize`, `size`, `binary`,

@@ -67,6 +67,8 @@ export interface Platform {
   folderStorage(options: { localWindow: boolean; vscodeTrash(path: string): Promise<boolean> }): FolderStorage;
   /** The WebAssembly engine module (`media/engine/comparecraft-engine.wasm`). */
   wasmBytes(): Promise<Uint8Array>;
+  /** Writes `name` into a new temporary folder of the extension host's computer; returns its path. */
+  writeTempFile?(name: string, data: Uint8Array): Promise<string>;
   /** Registers the Git commands; browser VS Code has none. */
   registerGit?(services: GitServices): GitIntegration;
   dispose?(): void | Promise<void>;

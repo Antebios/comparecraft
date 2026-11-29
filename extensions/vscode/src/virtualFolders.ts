@@ -96,6 +96,17 @@ export class VirtualFolderSnapshots {
     }
   }
 
+  /** A local copy of one virtual file (reports), named like the original; replaces the earlier copy in `slot`. */
+  async file(owner: string, slot: string, source: string): Promise<string> {
+    const folder = path.join(this.directory(owner), "files", slot);
+    await rm(folder, { recursive: true, force: true });
+    await mkdir(folder, { recursive: true });
+    const name = basename(source);
+    const target = path.join(folder, !name || INVALID_NAME.test(name) ? "file" : name);
+    await this.copyFile(source, target, { files: 0, bytes: 0 });
+    return target;
+  }
+
   async release(owner: string): Promise<void> {
     await rm(this.directory(owner), { recursive: true, force: true });
   }

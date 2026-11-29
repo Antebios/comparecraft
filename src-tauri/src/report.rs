@@ -52,6 +52,90 @@ pub struct Output {
     pub files: Vec<(String, Vec<u8>)>,
 }
 
+/// What a report dialog reports on: an open file viewer, selected files of a folder comparison, or the folder
+/// comparison (the desktop's `make_report` command and the helper's `report.make`).
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Request {
+    /// The two files of an open file viewer (`kind`: text, hex, table, picture).
+    Pair {
+        kind: String,
+        left: String,
+        right: String,
+        #[serde(default)]
+        view: ViewState,
+    },
+    /// Selected files of a folder comparison; `forced` picks the viewer for all of them.
+    Files { files: Vec<(String, Option<String>, Option<String>)>, left_base: String, right_base: String, forced: Option<String> },
+    /// The folder comparison as shown, honouring its expanded folders.
+    Folder { root: Node, left_base: String, right_base: String, options: FolderOptions, expanded: Vec<String> },
+}
+
+/// The report dialog's choices.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogSpec {
+    pub layout: String,
+    pub options: Vec<String>,
+    pub title: Option<String>,
+    pub output_options: Vec<String>,
+    pub css: Option<String>,
+}
+
+impl DialogSpec {
+    pub fn into_spec(self) -> ReportSpec {
+        ReportSpec {
+            layout: self.layout,
+            options: self.options,
+            title: self.title.filter(|t| !t.trim().is_empty()),
+            output_to: String::new(),
+            output_options: self.output_options,
+            css: self.css,
+        }
+    }
+}
+
+/// Builds the report a dialog asks for.
+pub fn make(request: Request, spec: &ReportSpec) -> Result<Output, String> {
+    match request {
+        Request::Pair { kind, left, right, view } => with_view(view, || pair_report(&kind, &left, &right, spec)),
+        Request::Files { files, left_base, right_base, forced } => {
+            let items: Vec<FileItem> = files.into_iter().map(|(rel, l, r)| FileItem { rel, left: l.map(Into::into), right: r.map(Into::into) }).collect();
+            file_report(spec, &items, &left_base, &right_base, forced.as_deref())
+        }
+        Request::Folder { root, left_base, right_base, options, expanded } => {
+            let open: std::collections::HashSet<String> = expanded.into_iter().collect();
+            let is_open = move |rel: &str| open.contains(rel);
+            let cx = FolderCtx {
+                root: &root,
+                left_base: &left_base,
+                right_base: &right_base,
+                timesize: options.criteria == "timesize",
+                expanded: &is_open,
+                filters: folder_filter_lines(&options),
+            };
+            folder_report(spec, &cx)
+        }
+    }
+}
+
+/// The report with its attachments (pictures, style sheets) as data URLs, to show it without its files.
+pub fn inline_files(out: &Output) -> String {
+    use base64::Engine;
+    let mut html = out.content.clone();
+    for (name, data) in &out.files {
+        let mime = match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "css" => "text/css",
+            "html" | "htm" => "text/html",
+            _ => "application/octet-stream",
+        };
+        let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(data));
+        html = html.replace(&format!("\"{name}\""), &format!("\"{url}\""));
+    }
+    html
+}
+
 impl ReportSpec {
     pub fn has(&self, o: &str) -> bool {
         self.options.iter().any(|x| x == o)

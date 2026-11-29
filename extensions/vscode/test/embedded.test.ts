@@ -4,8 +4,8 @@ import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  ConflictError, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, specFromInputs,
-  splitLines, textFileFromBuffer, titleOf, unsupportedCommand
+  ConflictError, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, reportPage,
+  specFromInputs, splitLines, textFileFromBuffer, titleOf, unsupportedCommand
 } from "../src/embeddedCore";
 import { desktopViewArguments } from "../src/process";
 import { NodeFiles } from "../src/nodeFiles";
@@ -57,6 +57,18 @@ test("folder specs persist only local paths, options and session identity", () =
   for (const invalid of [{ kind: "fmerge", paths: [a, b] }, { kind: "fmerge", paths: [a, b, "", "relative"] }, { kind: "fmerge", paths: ["", "", "", ""] }]) {
     assert.throws(() => parseSpec(invalid));
   }
+});
+
+test("reports in VS Code tabs run no scripts and show plain text as text", () => {
+  const csp = /<meta http-equiv="Content-Security-Policy" content="default-src 'none';[^"]*">/;
+  const html = reportPage({ html: true, title: "R", content: "<!DOCTYPE html><html><HEAD lang=\"en\"><title>R</title></head><body>x</body></html>" });
+  assert.match(html, new RegExp(`^<!DOCTYPE html><html><HEAD lang="en">${csp.source}<title>`));
+  assert.doesNotMatch(csp.source, /script-src/);
+  assert.match(reportPage({ html: true, title: "R", content: "<p>fragment</p>" }), new RegExp(`^${csp.source}<p>fragment</p>$`));
+  const text = reportPage({ html: false, title: "<T>", content: "a < b & \"c\"\n" });
+  assert.match(text, csp);
+  assert.match(text, /<title>&#60;T&#62;<\/title>/);
+  assert.match(text, /<pre[^>]*>a &#60; b &#38; &#34;c&#34;\n<\/pre>/);
 });
 
 test("sync plans made on copies of virtual folders name the original folders", () => {

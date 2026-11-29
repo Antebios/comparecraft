@@ -1,6 +1,7 @@
 /** The Node extension host's services: desktop VS Code and remote windows (SSH, WSL, containers). */
 import * as vscode from "vscode";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { LaunchTracking } from "./controller";
 import type { LocalResource } from "./contracts";
@@ -95,6 +96,11 @@ export function createNodePlatform(context: vscode.ExtensionContext, log: (line:
     wasmBytes: () => readFile(path.join(context.extensionPath, "media", "engine", "comparecraft-engine.wasm")).catch(error => {
       throw new Error(`The CompareCraft WebAssembly engine is missing from this extension (${errorText(error)}). Run npm run build:engine in extensions/vscode.`);
     }),
+    async writeTempFile(name, data) {
+      const file = path.join(await mkdtemp(path.join(os.tmpdir(), "comparecraft-report-")), name);
+      await writeFile(file, data);
+      return file;
+    },
     registerGit: registerGitCommands
   };
 }

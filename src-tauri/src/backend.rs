@@ -2,10 +2,11 @@
 //!
 //! JSON-RPC 2.0 over stdin/stdout with `Content-Length` framing. The contract (limits, error codes,
 //! lifecycle) is documented in `docs/vscode-extension/backend-protocol.md`; keep the two in sync.
-//! Every method is read-only: the helper never writes, deletes or executes anything.
+//! Every method is read-only: the helper never writes, deletes or executes anything, except the empty
+//! temporary file `report.make` reads for a missing side (`report::empty_file`).
 
 use crate::protocol::{self, params, to_value};
-use crate::{fileio, folder, folder_merge, hex, pix, quick, table};
+use crate::{fileio, folder, folder_merge, hex, pix, quick, report, table};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -22,7 +23,7 @@ pub const MAX_HEADER_BYTES: usize = 8 << 10;
 pub const MAX_CONCURRENT: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub use crate::protocol::{code, RpcError, MAX_LINES_PER_SIDE, MAX_PICTURE_FILE_BYTES, MAX_TABLE_FILE_BYTES};
-pub const METHODS: [&str; 13] = [
+pub const METHODS: [&str; 14] = [
     "path.info",
     "text.load",
     "text.diff",
@@ -36,6 +37,7 @@ pub const METHODS: [&str; 13] = [
     "folder.planSync",
     "folder.merge",
     "file.quickCompare",
+    "report.make",
 ];
 
 /// Folder Sync modes (`folder.planSync`).
@@ -206,6 +208,13 @@ struct MergeParams {
     output: Option<String>,
     #[serde(default)]
     options: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReportParams {
+    request: report::Request,
+    spec: report::DialogSpec,
 }
 
 #[derive(Deserialize)]
@@ -487,6 +496,28 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             require_path_kind(&p.right, false)?;
             let mode = quick_mode(&p.mode)?;
             Ok(json!(quick::quick_compare(Path::new(&p.left), Path::new(&p.right), mode)))
+        }
+        "report.make" => {
+            // The report's content only; the client shows or saves it.
+            let p: ReportParams = params(value)?;
+            match &p.request {
+                report::Request::Pair { left, right, .. } => {
+                    // An empty side is text the viewer holds (`view`), not a file.
+                    for path in [left, right].into_iter().filter(|p| !p.is_empty()) {
+                        absolute(path)?;
+                    }
+                }
+                report::Request::Files { files, .. } => {
+                    for path in files.iter().flat_map(|(_, l, r)| [l, r]).flatten() {
+                        absolute(path)?;
+                    }
+                }
+                report::Request::Folder { .. } => {}
+            }
+            let spec = p.spec.into_spec();
+            let html = spec.html();
+            let out = report::make(p.request, &spec).map_err(|e| RpcError::new(code::IO, e))?;
+            Ok(json!({ "content": if html { report::inline_files(&out) } else { out.content }, "html": html }))
         }
         "text.diff" => protocol::text_diff(value),
         "text.merge" => protocol::text_merge(value),
@@ -915,7 +946,8 @@ mod tests {
             json!(METHODS),
             json!([
                 "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare", "pix.compare",
-                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "folder.merge", "file.quickCompare"
+                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "folder.merge", "file.quickCompare",
+                "report.make"
             ])
         );
         assert_eq!(inits[1]["error"]["code"], json!(code::INVALID_REQUEST));
@@ -1113,6 +1145,43 @@ mod tests {
         assert!(!Path::new(&right).join("left-only.txt").exists());
         assert_eq!(std::fs::read(Path::new(&left).join("sub/a.txt")).unwrap(), left_contents);
         assert_eq!(std::fs::read(Path::new(&right).join("sub/a.txt")).unwrap(), right_contents);
+    }
+
+    #[test]
+    fn report_make_returns_the_desktop_report_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p.to_string_lossy().to_string()
+        };
+        let (a, b) = (file("a.txt", b"one\ntwo\n"), file("b.txt", b"one\nthree\n"));
+        let spec = |output: &str| json!({ "layout": "side-by-side", "options": ["display-all"], "title": null, "outputOptions": [output], "css": null });
+        let pair = json!({ "type": "pair", "kind": "text", "left": a, "right": b });
+        let plain = call("report.make", json!({ "request": pair, "spec": { "layout": "side-by-side", "options": ["display-all"], "outputOptions": [] } })).unwrap();
+        assert_eq!(plain["html"], json!(false));
+        let request: report::Request = serde_json::from_value(pair.clone()).unwrap();
+        let expected = report::make(request, &serde_json::from_value::<report::DialogSpec>(json!({ "layout": "side-by-side", "options": ["display-all"], "outputOptions": [] })).unwrap().into_spec()).unwrap();
+        assert_eq!(plain["content"], json!(expected.content));
+        assert!(plain["content"].as_str().unwrap().contains("three"));
+        let html = call("report.make", json!({ "request": pair, "spec": spec("html-color") })).unwrap();
+        assert_eq!(html["html"], json!(true));
+        assert!(html["content"].as_str().unwrap().contains("<html"));
+        // Picture reports carry their images inline.
+        let png = |name: &str, px: [u8; 4]| file(name, &pix::encode_png(2, 1, &[px, px].concat()).unwrap());
+        let (p, q) = (png("p.png", [10, 20, 30, 255]), png("q.png", [200, 20, 30, 255]));
+        let picture = call("report.make", json!({ "request": { "type": "pair", "kind": "picture", "left": p, "right": q }, "spec": spec("html-color") })).unwrap();
+        assert!(picture["content"].as_str().unwrap().contains("data:image/png;base64,"));
+        // Folder reports describe the comparison they are given.
+        let root = folder::compare_folders(&dir.path().to_string_lossy(), &dir.path().to_string_lossy(), &folder::FolderOptions::default()).unwrap().root;
+        let folder_report = call("report.make", json!({
+            "request": { "type": "folder", "root": root, "leftBase": "/left base", "rightBase": "/right base", "options": {}, "expanded": [] },
+            "spec": { "layout": "summary", "options": ["display-all"], "outputOptions": [] }
+        })).unwrap();
+        assert!(folder_report["content"].as_str().unwrap().contains("/left base"));
+        assert_eq!(call("report.make", json!({ "request": { "type": "pair", "kind": "text", "left": "relative.txt", "right": b }, "spec": spec("html-color") })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("report.make", json!({ "request": { "type": "files", "files": [["a.txt", "relative", null]], "leftBase": "", "rightBase": "" }, "spec": spec("html-color") })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("report.make", json!({ "request": pair, "spec": spec("html-color"), "extra": 1 })).unwrap_err().code, code::INVALID_PARAMS);
     }
 
     #[test]

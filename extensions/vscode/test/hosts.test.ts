@@ -64,6 +64,8 @@ test("file URLs convert like Node's fileURLToPath", () => {
 
 test("policy: what each host and trust state allows", () => {
   for (const state of [desktop, restricted, ssh, web]) assert.equal(Boolean(denial(state, "folder")), state === web);
+  // Reports are read-only (saving one is a file change); browser VS Code has no helper to make them.
+  for (const state of [desktop, restricted, ssh, web]) assert.equal(Boolean(denial(state, "reports")), state === web);
   assert.equal(denial(desktop, "desktop"), undefined);
   assert.equal(denial(desktop, "save"), undefined);
   assert.equal(denial(desktop, "git"), undefined);

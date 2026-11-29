@@ -16,7 +16,7 @@ export const vscode = acquireVsCodeApi();
 type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
 // Until the extension answers, offer nothing it might refuse.
 const NO_FOLDER_OPS: FolderOps = { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false };
-const [capabilities, setCapabilities] = createSignal<HostCapabilities>({ desktop: false, revealInOS: false, restricted: false, folderOps: NO_FOLDER_OPS });
+const [capabilities, setCapabilities] = createSignal<HostCapabilities>({ desktop: false, revealInOS: false, restricted: false, reports: false, folderOps: NO_FOLDER_OPS });
 const pending = new Map<number, Pending>();
 const listeners = new Map<string, Set<EventCallback<unknown>>>();
 let nextId = 1;
@@ -62,7 +62,7 @@ function parseCapabilities(value: unknown): HostCapabilities | undefined {
   const v = value as Record<string, unknown>;
   const ops = (v.folderOps && typeof v.folderOps === "object" ? v.folderOps : {}) as Record<string, unknown>;
   const folderOps = Object.fromEntries(Object.keys(NO_FOLDER_OPS).map((key) => [key, ops[key] === true])) as unknown as FolderOps;
-  return { desktop: v.desktop === true, revealInOS: v.revealInOS === true, restricted: v.restricted === true, folderOps };
+  return { desktop: v.desktop === true, revealInOS: v.revealInOS === true, restricted: v.restricted === true, reports: v.reports === true, folderOps };
 }
 
 /** Asks the extension what this panel may offer (desktop app, file manager, folder copies, Restricted Mode). */

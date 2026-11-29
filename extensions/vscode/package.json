@@ -119,6 +119,12 @@
         "category": "CompareCraft"
       },
       {
+        "command": "comparecraft.saveReport",
+        "title": "Save Report As...",
+        "category": "CompareCraft",
+        "icon": "$(save)"
+      },
+      {
         "command": "comparecraft.openSavedFolderSession",
         "title": "Open Saved Folder Session...",
         "category": "CompareCraft"
@@ -250,6 +256,11 @@
           "command": "comparecraft.compareActiveDiff",
           "when": "isInDiffEditor && comparecraft.desktop",
           "group": "1_comparecraft@1"
+        },
+        {
+          "command": "comparecraft.saveReport",
+          "when": "activeWebviewPanelId == 'comparecraft.report'",
+          "group": "navigation"
         }
       ],
       "scm/resourceState/context": [
@@ -328,6 +339,10 @@
         {
           "command": "comparecraft.mergeFolders",
           "when": "comparecraft.folders && isWorkspaceTrusted"
+        },
+        {
+          "command": "comparecraft.saveReport",
+          "when": "activeWebviewPanelId == 'comparecraft.report'"
         },
         {
           "command": "comparecraft.gitResolveConflict",
