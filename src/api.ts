@@ -363,6 +363,8 @@ export interface Session {
   saved: boolean;
   /** Locked sessions are not overwritten by Save Session. */
   locked?: boolean;
+  /** VS Code: the machine that saved a session of another machine ("SSH: build-box"), whose paths are its own. */
+  savedOn?: string;
 }
 
 export const api = {

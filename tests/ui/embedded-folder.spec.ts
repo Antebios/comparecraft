@@ -9,7 +9,7 @@ type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: 
 type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; reports?: boolean; folderOps?: Partial<FolderOps>; tools?: string[]; openInOS?: boolean };
 /** A local or remote disk. */
 const DISK: Omit<FolderOps, "sync" | "merge" | "snapshots"> = { change: true, trash: true, times: true, attributes: true, windows: false };
-async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities; merge?: boolean } = {}) {
+async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities; merge?: boolean; sessions?: unknown[] } = {}) {
   await page.addInitScript((config) => {
     const w = window as unknown as {
       acquireVsCodeApi: () => unknown;
@@ -46,7 +46,7 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
           const cmd = m.params?.cmd;
           const args = (m.params?.args ?? {}) as Record<string, unknown>;
           if (cmd === "load_settings") result = { editorFont: config.editorFont ?? "", openWith: [{ name: "Dangerous external", command: "external %F" }] };
-          if (cmd === "list_sessions") result = [];
+          if (cmd === "list_sessions") result = config.sessions ?? [];
           if (cmd === "find_session") result = { id: "saved-id", name: "Saved Folder", kind: "folder", paths: ["/left", "/right"], options: {}, saved: true, locked: !!config.locked };
           if (cmd === "save_session" && config.failSave && (args.session as { saved: boolean }).saved) error = "Storage unavailable";
           // Paths with an extension are files; others are folders.
@@ -344,6 +344,15 @@ test("Folder Merge copies the changed versions into the output where the host al
   await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "openTab")?.params).toMatchObject({
     kind: "merge", paths: ["/left/c.txt", "/right/c.txt", "/base/c.txt", "/left/c.txt"],
   });
+});
+
+test("the Sessions menu lists this machine's sessions first and labels other machines' sessions", async ({ page }) => {
+  const session = (id: string, name: string, savedOn?: string) =>
+    ({ id, name, kind: "fmerge", paths: ["/left", "/right", "/base", "/left"], options: {}, modified: 1, saved: true, ...(savedOn ? { savedOn } : {}) });
+  await openFolder(page, { merge: true, sessions: [session("1", "Alpha", "SSH: build-box"), session("2", "Gamma"), session("3", "Beta"), session("4", "Delta", "WSL: Ubuntu")] });
+  await page.getByRole("button", { name: /Sessions/ }).click();
+  await expect(page.locator(".ctx-menu .mi-label")).toHaveText(["Beta", "Gamma", "Alpha (SSH: build-box)", "Delta (WSL: Ubuntu)"]);
+  await expect(page.locator(".ctx-menu .menu-sep")).toHaveCount(1);
 });
 
 test("Folder Merge only compares where the host can't write (Restricted Mode)", async ({ page }) => {

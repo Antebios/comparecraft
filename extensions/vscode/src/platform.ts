@@ -59,6 +59,8 @@ export interface GitIntegration {
 
 export interface Platform {
   readonly kind: "node" | "web";
+  /** Host name of the computer the extension host runs on; browsers have none. */
+  readonly hostName?: string;
   readonly files: FileAccess;
   readonly helper?: PlatformHelper;
   readonly desktop?: DesktopApp;

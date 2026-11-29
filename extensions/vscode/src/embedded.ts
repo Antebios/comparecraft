@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import {
   backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, isSnapshotPath, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
   requireAbsolute, requireLines, requireObject, requireString, deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, SYNC_MODES, textFileFromBuffer,
-  reportFiles, reportOmissions, titleOf, toolCommand, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
+  reportFiles, reportOmissions, titleOf, toolCommand, unsupportedCommand, unsupportedFolderOptions,
   type EmbeddedSessionRecord, type EmbeddedSpec, type ExternalTool, type FolderAction, type PlannedAction, type TextFileResult
 } from "./embeddedCore";
 import type { ComparisonEngine } from "./engine";
@@ -12,9 +12,10 @@ import {
   CancelledError, changeMode, copyItem, deleteItem, makeFolder, moveItem, renameItem, saveBackup, touchItem, type CopyProgress, type OpsContext, type OpsFs
 } from "./folderActions";
 import { FOLDER_SESSIONS_KEY, parseFolderSession, type FolderSession } from "./folderSessions";
+import { listForMachine, upsertForMachine, type ListedSession, type SessionMachine } from "./sessionMachines";
 import { listTree, pairVerdicts, placePlan, refreshTree, TREE_UNSUPPORTED_OPTIONS, type FolderTree } from "./folderTrees";
 import { diskVerdict } from "./folderReceipts";
-import { basename, dirname, isAbsolutePath, isUriString, joinPath, pathKey, samePath, withinFolder } from "./paths";
+import { basename, dirname, isAbsolutePath, isUriString, pathKey, samePath, withinFolder } from "./paths";
 import type { Denial, Operation } from "./policy";
 import { droppedPaths, pathOf, toUri } from "./uris";
 import type { CopySide } from "./virtualFolders";
@@ -124,6 +125,8 @@ export interface EmbeddedHost {
   readonly spawnTool?: (program: string, args: readonly string[]) => Promise<void>;
   /** Opens a file of this computer in its default application; false when nothing opened it. */
   openInOS(file: string): Promise<boolean>;
+  /** The machine sessions saved now belong to (see sessionMachines.ts). */
+  machine(): SessionMachine;
 }
 
 /** Most file contents a report made by the WebAssembly engine reads (`report.makeData`). */
@@ -132,6 +135,12 @@ const MAX_REPORT_BYTES = 256 * 2 ** 20;
 const assertAllowed = (denial: Denial | undefined): void => {
   if (denial) throw new UnavailableError(denial.reason, denial.fix);
 };
+
+/** This machine's saved session named `name` (names are unique per machine), or null. */
+function findListed<T extends { name: string; saved: boolean; savedOn?: string }>(sessions: readonly T[], name: string): T | null {
+  const key = name.toLowerCase();
+  return sessions.find(session => !session.savedOn && session.saved && session.name.toLowerCase() === key) ?? null;
+}
 
 /** Whether VS Code wraps lines by default (`editor.wordWrap` other than "off"). */
 export const editorWordWrap = () => vscode.workspace.getConfiguration("editor").get<string>("wordWrap", "off") !== "off";
@@ -216,19 +225,20 @@ export class EmbeddedPanels implements vscode.Disposable {
     return this.disposing;
   }
 
-  listSessions(): EmbeddedSessionRecord[] {
-    return readEmbeddedSessions(this.context.globalState.get<unknown>(SESSIONS_KEY));
+  /** Text sessions as lists show them: this machine's first, then other machines' labeled `savedOn`. */
+  listSessions(): ListedSession<EmbeddedSessionRecord>[] {
+    return listForMachine(readEmbeddedSessions(this.context.globalState.get<unknown>(SESSIONS_KEY)), this.host.machine());
   }
 
-  findSession(name: string): EmbeddedSessionRecord | null {
-    const key = name.toLowerCase();
-    return this.listSessions().find(session => session.saved && session.name.toLowerCase() === key) ?? null;
+  findSession(name: string): ListedSession<EmbeddedSessionRecord> | null {
+    return findListed(this.listSessions(), name);
   }
 
+  /** Saves a text session as this machine's. */
   saveSession(value: unknown): Promise<void> {
     const write = this.sessionWrites.then(async () => {
-      const current = this.context.globalState.get<unknown>(SESSIONS_KEY);
-      const next = upsertEmbeddedSession(current, value);
+      const current = readEmbeddedSessions(this.context.globalState.get<unknown>(SESSIONS_KEY));
+      const next = upsertForMachine(current, requireObject(value, "session"), this.host.machine(), () => randomHex(8));
       await this.context.globalState.update(SESSIONS_KEY, next);
     });
     this.sessionWrites = write.catch(() => {});
@@ -397,6 +407,11 @@ export class EmbeddedPanels implements vscode.Disposable {
     const value = this.context.globalState.get<unknown>(FOLDER_SESSIONS_KEY) ?? [];
     if (!Array.isArray(value)) throw new Error("Invalid stored folder session library.");
     return value.map(parseFolderSession).sort((a, b) => b.modified - a.modified);
+  }
+
+  /** Folder sessions as lists show them: this machine's first, then other machines' labeled `savedOn`. */
+  listedFolderSessions(): ListedSession<FolderSession>[] {
+    return listForMachine(this.folderSessions(), this.host.machine());
   }
 
   private storageWrite: Promise<void> = Promise.resolve();
@@ -948,10 +963,10 @@ export class EmbeddedPanel {
         this.owner.broadcastSettings();
         return null;
       case "list_sessions":
-        return isFolderKind(this.spec.kind) ? this.owner.folderSessions() : this.owner.listSessions();
+        return isFolderKind(this.spec.kind) ? this.owner.listedFolderSessions() : this.owner.listSessions();
       case "find_session":
         return isFolderKind(this.spec.kind)
-          ? this.owner.folderSessions().find(session => session.saved && session.name.toLowerCase() === requireString(args.name, "session name").toLowerCase()) ?? null
+          ? findListed(this.owner.listedFolderSessions(), requireString(args.name, "session name"))
           : this.owner.findSession(requireString(args.name, "session name"));
       case "take_launch_spec":
         return null;
@@ -961,7 +976,7 @@ export class EmbeddedPanel {
           return null;
         }
         const session = parseFolderSession(args.session);
-        await this.owner.updateSessions(sessions => upsertEmbeddedSession(sessions, session).map(parseFolderSession));
+        await this.owner.updateSessions(sessions => upsertForMachine(sessions, { ...session }, this.owner.host.machine(), () => randomHex(8)).map(parseFolderSession));
         return null;
       }
       case "delete_session": {

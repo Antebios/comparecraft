@@ -84,6 +84,7 @@ export function createNodePlatform(context: vscode.ExtensionContext, log: (line:
 
   return {
     kind: "node",
+    hostName: os.hostname(),
     files,
     helper,
     desktop,

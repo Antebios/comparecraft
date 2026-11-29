@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import assert from "node:assert/strict";
 import { mkdir, writeFile, readFile, realpath, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
+import { hostname } from "node:os";
 import type { TestApi } from "../src/activate";
 import type { EmbeddedPanel, EmbeddedPanels, FolderStorage } from "../src/embedded";
 import { pathKey, type PlannedAction } from "../src/embeddedCore";
@@ -228,9 +229,22 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   assert.deepEqual(await invoke("find_session", { name: textSession.name.toUpperCase() }), textSession);
   assert.ok((await invoke("list_sessions", {}) as typeof textSession[]).some(session => session.id === textSession.id));
   assert.equal(panels.folderSessions().some(session => session.id === textSession.id), false);
+  // Sessions record the machine they were saved on; a remote's session of the same name stays its own.
+  const SESSIONS = "comparecraft.embeddedSessions";
+  const stored = panels.context.globalState.get<{ id: string; machine?: unknown }[]>(SESSIONS) ?? [];
+  assert.deepEqual(stored.find(session => session.id === textSession.id)?.machine, { host: hostname() });
+  const remote = { ...textSession, id: "ssh-session", paths: ["/srv/a.txt", "/srv/b.txt"], machine: { remote: "ssh-remote", authority: "ssh-remote+build-box" } };
+  await panels.context.globalState.update(SESSIONS, [...stored, remote]);
+  const listed = await invoke("list_sessions", {}) as { id: string; savedOn?: string }[];
+  assert.deepEqual(listed.filter(session => [textSession.id, remote.id].includes(session.id)).map(session => [session.id, session.savedOn]),
+    [[textSession.id, undefined], [remote.id, "SSH: build-box"]]);
+  assert.deepEqual(await invoke("find_session", { name: textSession.name }), textSession);
+  await invoke("save_session", { session: { ...textSession, modified: Date.now() + 1 } });
+  assert.ok(panels.context.globalState.get<{ id: string }[]>(SESSIONS)?.some(session => session.id === remote.id));
+  await invoke("delete_session", { id: remote.id });
   await invoke("delete_session", { id: textSession.id });
   assert.equal(await invoke("find_session", { name: textSession.name }), null);
-  console.log("PASS: existing embedded text sessions save, find, list and delete independently of folder sessions.");
+  console.log("PASS: existing embedded text sessions save, find, list and delete independently of folder sessions, and per machine.");
   const loaded = await invoke("load_text", { path: c }) as { lines: string[]; eol: string; finalNewline: boolean };
   assert.deepEqual([loaded.lines, loaded.eol, loaded.finalNewline], [["alpha", "beta"], "CRLF", true]);
   await invoke("save_text", { path: c, lines: ["alpha", "BETA"], finalNewline: true });

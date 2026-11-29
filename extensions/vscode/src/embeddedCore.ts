@@ -1,3 +1,4 @@
+import type { SessionMachine } from "./sessionMachines";
 import type { SideInput } from "./contracts";
 import { toBase64, type FileAccess } from "./fileAccess";
 import { basename, dirname, extname, fileUrlToPath, isAbsolutePath, isUriString, joinPath, pathKey, samePath, withinFolder } from "./paths";
@@ -112,6 +113,8 @@ export interface EmbeddedSessionRecord {
   modified: number;
   saved: boolean;
   locked?: boolean;
+  /** Where it was saved (see sessionMachines.ts); absent in sessions saved before machines were recorded. */
+  machine?: SessionMachine;
 }
 
 export function readEmbeddedSessions(value: unknown): EmbeddedSessionRecord[] {

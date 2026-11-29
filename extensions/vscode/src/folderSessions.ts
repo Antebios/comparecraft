@@ -1,4 +1,5 @@
 import { isFolderKind, parseSpec, requireObject, requireString, type EmbeddedSpec, type FolderKind } from "./embeddedCore";
+import { readMachine, type SessionMachine } from "./sessionMachines";
 
 export const FOLDER_SESSIONS_KEY = "comparecraft.folderSessions";
 
@@ -12,6 +13,8 @@ export interface FolderSession {
   modified: number;
   saved: boolean;
   locked?: boolean;
+  /** Where it was saved (see sessionMachines.ts). */
+  machine?: SessionMachine;
 }
 
 export function parseFolderSession(value: unknown): FolderSession {
@@ -22,8 +25,9 @@ export function parseFolderSession(value: unknown): FolderSession {
   if (typeof v.modified !== "number" || !Number.isFinite(v.modified) || typeof v.saved !== "boolean") throw new Error("Invalid session metadata.");
   if (v.locked !== undefined && typeof v.locked !== "boolean") throw new Error("Invalid session lock.");
   const spec = parseSpec({ kind: v.kind, paths: v.paths, options: v.options });
+  const machine = readMachine(v.machine);
   return { id, name, kind: v.kind, paths: spec.paths, options: spec.options, modified: v.modified, saved: v.saved,
-    ...(typeof v.locked === "boolean" ? { locked: v.locked } : {}) };
+    ...(typeof v.locked === "boolean" ? { locked: v.locked } : {}), ...(machine ? { machine } : {}) };
 }
 
 export function sessionSpec(session: FolderSession): EmbeddedSpec {

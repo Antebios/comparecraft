@@ -364,6 +364,15 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
       return readExternalTools(vscode.workspace.getConfiguration("comparecraft").inspect<unknown>("externalTools")?.globalValue);
     },
     spawnTool: platform.spawnTool,
+    machine() {
+      // Remote windows' workspace folders name the remote ("ssh-remote+build-box", "wsl+Ubuntu", ...).
+      const authority = vscode.env.remoteName ? vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === "vscode-remote")?.uri.authority : undefined;
+      return {
+        ...(vscode.env.remoteName ? { remote: vscode.env.remoteName } : {}),
+        ...(authority ? { authority } : {}),
+        ...(platform.hostName ? { host: platform.hostName } : {})
+      };
+    },
     openInOS: file => Promise.resolve(vscode.env.openExternal(vscode.Uri.file(file))),
     backups() {
       const config = vscode.workspace.getConfiguration("comparecraft.backups");
@@ -471,16 +480,22 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
   register("compareFolderWith", async (first, selected) => controller.compareWithPicker(paths(first, selected), "folder"));
   register("openSavedFolderSession", async () => {
     require("folder");
-    const sessions = embedded.folderSessions().filter(session => session.saved);
+    const sessions = embedded.listedFolderSessions().filter(session => session.saved);
     if (!sessions.length) {
       await vscode.window.showInformationMessage("CompareCraft: No saved folder sessions. Save a session from a folder comparison first.");
       return;
     }
-    const picked = await vscode.window.showQuickPick(sessions.map(session => ({
-      label: session.name, description: session.locked ? "Locked" : undefined,
+    // This machine's sessions first; sessions saved on other machines (their paths are theirs) are labeled.
+    const item = (session: typeof sessions[number]) => ({
+      label: session.name, description: [session.savedOn, session.locked ? "Locked" : undefined].filter(Boolean).join(" · ") || undefined,
       detail: session.paths.join(" ↔ "), session
-    })), { title: "Open Saved Folder Session", matchOnDetail: true });
-    if (!picked) return;
+    });
+    const others = sessions.filter(session => session.savedOn);
+    const picked = await vscode.window.showQuickPick<vscode.QuickPickItem & { session?: typeof sessions[number] }>([
+      ...sessions.filter(session => !session.savedOn).map(item),
+      ...(others.length ? [{ label: "Other machines", kind: vscode.QuickPickItemKind.Separator }, ...others.map(item)] : [])
+    ], { title: "Open Saved Folder Session", matchOnDetail: true });
+    if (!picked?.session) return;
     const spec = sessionSpec(picked.session);
     await embedded.validateFolder(spec);
     embedded.open(spec);
