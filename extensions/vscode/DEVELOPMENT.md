@@ -259,6 +259,40 @@ running one, because attaching asks a trust question that test windows can't
 answer. WSL needs a Windows machine and is verified by hand with the same
 checks.
 
+### Sample folders for manual testing
+
+`scripts/create-test-folders.sh` creates sample data for trying the extension by
+hand in any environment, together with a `README.md` of what to try and what to
+expect:
+
+- `files/`: pairs for text (whitespace, line endings, long lines, Unicode, UTF-8
+  with BOM, UTF-16, 5,000 lines), Table, Hex, Picture and Patch views.
+- `folders/left` and `folders/right`: an item for every folder comparison
+  result, including moves, `.gitignore` exclusions, case-only renames and fixed
+  modification times.
+- `git-changes/`, `git-merge-conflict/`, `git-rebase-conflict/`: Git
+  repositories with history, staged and unstaged changes, and a merge and a
+  rebase stopped at conflicts (needs Git).
+
+It's POSIX `sh` (dash, busybox, bash, macOS) with standard tools, so it runs on
+SSH hosts, in WSL and in containers, Alpine included. It also prints which
+platform package to install there.
+
+```text
+sh create-test-folders.sh [--force] [--no-git] [DIRECTORY]   # default ~/comparecraft-test
+```
+
+To get it onto a remote computer, drag it into the remote window's Explorer,
+copy it (`scp`, `docker cp`), run it from the repository in WSL
+(`/mnt/c/...`), or download it:
+
+```text
+curl -fsSL https://raw.githubusercontent.com/Antebios/comparecraft/main/extensions/vscode/scripts/create-test-folders.sh | sh
+```
+
+`--force` replaces only a folder the script created (it leaves a
+`.comparecraft-test-folders` marker), never anything else.
+
 ### Continuous integration
 
 The [vscode-extension workflow](../../.github/workflows/vscode-extension.yml)

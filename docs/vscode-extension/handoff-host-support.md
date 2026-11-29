@@ -175,7 +175,8 @@ used or changed; remote tests used disposable containers bound to 127.0.0.1.
 
 1. Push the macOS fix and confirm Test (darwin-arm64) passes on the rerun (H020).
 2. On Windows with WSL: install the `linux-x64` VSIX in a WSL window and repeat
-   the remote checks (H019). CI now covers the `win32-x64` package.
+   the remote checks (H019); `extensions/vscode/scripts/create-test-folders.sh`
+   creates sample data there. CI now covers the `win32-x64` package.
 3. Where hardware exists, host-test the Arm64 and Intel macOS packages (H021).
 4. Consider scoping saved sessions by remote authority before advertising
    remote folder sessions (folder roadmap Phase C/D).
