@@ -105,7 +105,7 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
        "methods": [
          "path.info", "text.load", "text.diff", "text.merge", "hex.align",
          "table.compare", "pix.compare", "pix.image", "folder.compare",
-         "folder.compareItems", "file.quickCompare"
+         "folder.compareItems", "folder.planSync", "file.quickCompare"
        ],
        "folderOptions": [
          "criteria", "timeToleranceSecs", "include", "exclude", "includeFolders",
@@ -177,6 +177,7 @@ document APIs (decision for T010).
 | `pix.image` | `{ path }` (absolute file) | PNG data URL of the decoded picture (for formats the webview can't show) |
 | `folder.compare` | `{ left, right, options? }` (absolute existing directories) | desktop `FolderResult`: `{ root: Node, summary: { files, same, similar, diff, leftOnly, rightOnly, errors } }` |
 | `folder.compareItems` | `{ left, right, rels, options? }` (absolute existing directories; `rels` is an array of safe relative item paths) | `Array<Node | null>` with `null` for each item no longer present or filtered out; results retain the input order |
+| `folder.planSync` | `{ left, right, mode, options? }` (absolute existing directories; `mode` is `update-right`, `update-left`, `update-both`, `mirror-right` or `mirror-left`) | desktop sync plan: `Array<Action>` (see below); nothing is changed |
 | `file.quickCompare` | `{ left, right, mode }` (absolute existing files; `mode` is `rules`, `size`, `crc` or `binary`) | Integer verdict from the desktop quick engine |
 
 `FolderResult` and each non-null folder item use the shared desktop shapes.
@@ -186,8 +187,16 @@ document APIs (decision for T010).
 `left`, `right` and `error`; content verdicts are `sameBinary`, `same`,
 `similar`, `different` and `differentBinary`.
 
-`folder.compare` and `folder.compareItems` accept the desktop `FolderOptions`
-object. Its optional fields are `criteria` (`timesize`, `size`, `binary`,
+`folder.planSync` returns the desktop Folder Sync plan: what Update and Mirror
+would do, as `Action` objects `{ op, from?, to, rel, dir, size }` where `op` is
+`copy` or `delete` and `from`/`to` are absolute paths in the two folders.
+Update copies orphans and newer items; Mirror also replaces different items
+and deletes the target side's orphans. The client decides whether and how to
+perform the actions (the VS Code extension writes them itself). Helpers from
+v0.6.0 and earlier don't have this method; check `capabilities.methods`.
+
+`folder.compare`, `folder.compareItems` and `folder.planSync` accept the
+desktop `FolderOptions` object. Its optional fields are `criteria` (`timesize`, `size`, `binary`,
 `crc` or `rules`), `timeToleranceSecs`, `include`, `exclude`, `includeFolders`,
 `otherFilters`, `excludeHidden`, `flatten`, `ignoreDst`, `ignoreTz`,
 `ignoreCaseNames`, `followSymlinks`, `dotNamesFirst`, `align`,
@@ -214,7 +223,7 @@ binary-identical, `2` means rules-equivalent, `11` means binary-different,
 engine I/O/error result. The request mode is required and must be one of the
 four listed values.
 
-All three methods require the expected path kind (directories for folder
+These methods require the expected path kind (directories for folder
 methods, regular files for quick comparison). Nonexistent or inaccessible paths
 return `-32020`; wrong path kinds and malformed params return `-32602`.
 Folder methods are read-only and use the existing comparison engines. They add

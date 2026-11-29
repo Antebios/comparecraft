@@ -4,8 +4,8 @@ import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  ConflictError, dialogFilters, DocumentGuard, joinLines, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, specFromInputs, splitLines,
-  textFileFromBuffer, titleOf, unsupportedCommand
+  ConflictError, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, specFromInputs,
+  splitLines, textFileFromBuffer, titleOf, unsupportedCommand
 } from "../src/embeddedCore";
 import { desktopViewArguments } from "../src/process";
 import { NodeFiles } from "../src/nodeFiles";
@@ -45,6 +45,27 @@ test("folder specs persist only local paths, options and session identity", () =
     { kind: "folder", paths: [a, b], restore: [["dirty"], null] },
     { kind: "folder", paths: [a, b], locked: "yes" }
   ]) assert.throws(() => parseSpec(invalid));
+  const sync = parseSpec({ kind: "sync", paths: [a, b], options: {} });
+  assert.equal(sync.kind, "sync");
+  assert.deepEqual(sync.readOnly, [true, true]);
+  assert.equal(titleOf(sync), "Sync: a.txt ↔ b.txt");
+  assert.throws(() => parseSpec({ kind: "sync", paths: [a, b], restore: [["dirty"], null] }));
+});
+
+test("sync plans made on copies of virtual folders name the original folders", () => {
+  const copies = [path.resolve("copies", "left"), path.resolve("copies", "right")];
+  const plan = [
+    { op: "copy", from: path.join(copies[0]!, "sub", "a b.txt"), to: path.join(copies[1]!, "sub", "a b.txt"), rel: "sub/a b.txt", dir: false, size: 1 },
+    { op: "delete", to: path.join(copies[1]!, "only"), rel: "only", dir: true, size: 0 }
+  ];
+  const mapped = mapPlanPaths(plan, copies, ["vscode-vfs://github/o/r/left", "vscode-vfs://github/o/r/right"]);
+  assert.deepEqual(mapped.map(action => [action.from, action.to]), [
+    ["vscode-vfs://github/o/r/left/sub/a%20b.txt", "vscode-vfs://github/o/r/right/sub/a%20b.txt"],
+    [undefined, "vscode-vfs://github/o/r/right/only"]
+  ]);
+  assert.deepEqual(mapped.map(action => [action.op, action.rel, action.size]), [["copy", "sub/a b.txt", 1], ["delete", "only", 0]]);
+  // Local folders are planned in place.
+  assert.deepEqual(mapPlanPaths(plan, copies, copies), plan);
 });
 
 test("file pairs pick the view of the first existing file; text and folders stay text", () => {

@@ -6,6 +6,7 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { TestApi } from "../src/activate";
 import type { EmbeddedPanel } from "../src/embedded";
+import { pathKey, type PlannedAction } from "../src/embeddedCore";
 import { MemoryFileSystem } from "./memfs";
 
 async function until<T>(what: string, check: () => T | undefined | false | Promise<T | undefined | false>, timeout = 20000): Promise<T> {
@@ -46,7 +47,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const created = memory.uri("/repo/new.txt").toString();
     await invoke("save_text", { path: created, lines: ["new"], finalNewline: true });
     assert.equal(memory.text("/repo/new.txt"), "new\n");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false } });
+    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false } });
     assert.deepEqual(await panel.handle("dropPaths", { uris: [b.toString()] }), [b.toString()]);
     assert.equal(api.denial("git", [a.toString()])?.reason.includes("working tree on disk"), true);
     await assert.rejects(invoke("load_text", { path: memory.uri("/repo/missing.txt").toString() }), /not found/);
@@ -106,7 +107,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const items = await folder.handle("invoke", { cmd: "compare_items", args: { left: left.toString(), right: right.toString(), rels: ["changed.txt"], options: { criteria: "rules" } } }) as ({ status: string } | null)[];
     assert.equal(items[0]?.status, "same", "item refreshes copy the current provider contents");
     // File operations go through the provider: no trash (VS Code asks first), no times or permissions.
-    assert.deepEqual((await folder.handle("capabilities", {}) as { folderOps: unknown }).folderOps, { change: true, trash: false, times: false, attributes: false, windows: false });
+    assert.deepEqual((await folder.handle("capabilities", {}) as { folderOps: unknown }).folderOps, { change: true, trash: false, times: false, attributes: false, windows: false, sync: true });
     memory.put("/left/tree/a.txt", "a\n");
     memory.put("/right/tree/keep.txt", "keep\n");
     memory.put("/left/move.txt", "move\n");
@@ -155,6 +156,13 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
       assert.deepEqual([after["tree/a.txt"], after["tree/keep.txt"], after["moved.txt"], after["only-left.txt"]], ["same", "right", "right", "left"],
         "the rescan copies the provider's current folders");
     }
+    // Folder Sync plans on the copies; the plan names the provider's items and runs through the provider.
+    const plan = await folderInvoke("plan_sync", { left: left.toString(), right: right.toString(), mode: "update-right", options: { criteria: "rules" } }) as PlannedAction[];
+    assert.deepEqual(plan.map(action => [action.op, action.rel, pathKey(action.from ?? ""), pathKey(action.to)]),
+      [["copy", "only-left.txt", pathKey(at("/left/only-left.txt")), pathKey(at("/right/only-left.txt"))]]);
+    const synced = await folderInvoke("execute_actions", { actions: plan, useTrash: true }) as { ok: boolean }[];
+    assert.ok(synced.every(result => result.ok), JSON.stringify(synced));
+    assert.equal(memory.text("/right/only-left.txt"), "x\n");
     const child = await folder.handle("openTab", { kind: "text", paths: [memory.uri("/left/changed.txt").toString(), memory.uri("/right/changed.txt").toString()], titles: [], readOnly: [], options: {}, origin: true }) as { originToken: string };
     assert.ok(child.originToken);
     const copies = path.join(api.embedded.context.globalStorageUri.fsPath, "folder-copies");
@@ -162,7 +170,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     folder.panel.dispose();
     await until("folder copies to be released", async () => (await readdir(copies)).every(entry => !entry.startsWith(`${process.pid}-`)) || undefined);
     for (const panel of api.embedded.all.filter(item => !folderBefore.has(item))) panel.panel.dispose();
-    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, compare folders from released copies, and copy, move, rename, create and (after asking) delete through the provider.");
+    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, compare folders from released copies, and copy, move, rename, create, sync and (after asking) delete through the provider.");
   } finally {
     for (const registration of registrations) registration.dispose();
   }

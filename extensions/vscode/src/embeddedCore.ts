@@ -75,13 +75,17 @@ export function unsupportedFolderOptions(advertised: readonly string[] | undefin
   return supportedFolderOptions(Object.fromEntries(WEBVIEW_FOLDER_OPTIONS.map(key => [key, true])), advertised).dropped;
 }
 
+export type FolderKind = "folder" | "sync";
+export const isFolderKind = (kind: unknown): kind is FolderKind => kind === "folder" || kind === "sync";
+
 /** Initial state of an embedded text comparison; also the persisted webview state. */
 export interface EmbeddedSpec {
   /**
    * Defaults to a two-sided text comparison. A merge has paths [current, incoming, base, result].
-   * Hex, table and picture compare two files read-only; a patch shows one file.
+   * Hex, table and picture compare two files read-only; a patch shows one file. A folder sync is a folder
+   * comparison that opens the Folder Sync dialog.
    */
-  readonly kind?: "text" | "merge" | "folder" | FileView;
+  readonly kind?: "text" | "merge" | FolderKind | FileView;
   readonly paths: string[];
   readonly titles: (string | null)[];
   readonly readOnly: boolean[];
@@ -184,7 +188,7 @@ export function parseSpec(value: unknown): EmbeddedSpec {
   if (!isObject(value)) throw new Error("Invalid embedded comparison state.");
   const { paths, titles = [], readOnly = [], options = {}, restore, kind = "text", output } = value;
   if (isFileView(kind)) return fileViewSpec(kind, paths, titles, options);
-  if (kind === "folder") {
+  if (isFolderKind(kind)) {
     if (!Array.isArray(paths) || paths.length !== 2 || !paths.every(item =>
       typeof item === "string" && (item === "" || isAbsolutePath(item))) || !paths.some(Boolean)) {
       throw new Error("Folder comparisons need two absolute sides and at least one folder.");
@@ -391,6 +395,33 @@ export function parseFolderActions(value: unknown, roots: readonly string[]): Pa
 }
 
 /** Backup naming of the desktop app (`fileio::backup_path`). */
+/** Folder Sync modes (`folder.planSync`). */
+export const SYNC_MODES = ["update-right", "update-left", "update-both", "mirror-right", "mirror-left"] as const;
+
+/** An action of a sync plan; `from` and `to` are absolute. */
+export interface PlannedAction {
+  readonly op: string;
+  readonly from?: string;
+  readonly to: string;
+  readonly rel: string;
+  readonly dir: boolean;
+  readonly size: number;
+}
+
+/** Plans made on local copies of virtual folders name the copies; this names the folders they came from. */
+export function mapPlanPaths<T extends PlannedAction>(actions: readonly T[], local: readonly string[], original: readonly string[]): T[] {
+  const map = (file: string): string => {
+    for (const [index, folder] of local.entries()) {
+      const source = original[index];
+      if (source === undefined || folder === source) continue;
+      if (samePath(folder, file)) return source;
+      if (withinFolder(folder, file)) return joinPath(source, file.slice(folder.replace(/[\\/]+$/, "").length + 1).split(/[\\/]/).join("/"));
+    }
+    return file;
+  };
+  return actions.map(action => ({ ...action, to: map(action.to), ...(action.from !== undefined ? { from: map(action.from) } : {}) }));
+}
+
 export type BackupKind = "nameTildeExt" | "nameExtTilde" | "nameExtBak" | "tildeNameExt" | "nameBak" | "nameBakExt" | "folder";
 export const BACKUP_KINDS: readonly BackupKind[] = ["nameExtBak", "nameTildeExt", "nameExtTilde", "tildeNameExt", "nameBak", "nameBakExt", "folder"];
 
@@ -509,7 +540,7 @@ export function titleOf(spec: EmbeddedSpec): string {
   if (spec.kind === "patch") return `Patch: ${spec.titles[0] || basename(spec.paths[0] ?? "") || "Untitled"}`;
   const names = [0, 1].map(side => spec.titles[side] || (spec.paths[side] ? basename(spec.paths[side]!) : "Untitled"));
   const pair = names[0] === names[1] ? names[0]! : `${names[0]} ↔ ${names[1]}`;
-  const prefix = { hex: "Hex", table: "Table", picture: "Picture", folder: "Folder" }[spec.kind as string];
+  const prefix = { hex: "Hex", table: "Table", picture: "Picture", folder: "Folder", sync: "Sync" }[spec.kind as string];
   return prefix ? `${prefix}: ${pair}` : pair;
 }
 

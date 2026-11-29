@@ -1,8 +1,9 @@
 import * as vscode from "vscode";
 import {
-  backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, joinLines, parseFolderActions, parseSpec, readBytes, readDataUrl, requireAbsolute, requireLines, requireObject, requireString,
-  deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, textFileFromBuffer, titleOf, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
-  type EmbeddedSessionRecord, type EmbeddedSpec, type FolderAction, type TextFileResult
+  backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
+  requireAbsolute, requireLines, requireObject, requireString, deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, SYNC_MODES, textFileFromBuffer,
+  titleOf, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
+  type EmbeddedSessionRecord, type EmbeddedSpec, type FolderAction, type PlannedAction, type TextFileResult
 } from "./embeddedCore";
 import type { ComparisonEngine } from "./engine";
 import { BackendError, errorText, UnavailableError } from "./errors";
@@ -53,6 +54,8 @@ export interface FolderOpsCapabilities {
   readonly attributes: boolean;
   /** Attributes are Windows' (read-only only). */
   readonly windows: boolean;
+  /** Folder Sync (Update and Mirror). */
+  readonly sync: boolean;
 }
 
 /** What the webview may offer (see `capabilities` requests); enforcement stays in this host. */
@@ -150,8 +153,8 @@ export class EmbeddedPanels implements vscode.Disposable {
       deserializeWebviewPanel: async (panel, state) => {
         try {
           const spec = parseSpec(state);
-          if (spec.kind === "folder") await this.validateFolder(spec);
-          this.attach(panel, spec.kind === "folder" ? spec : { ...spec, output: null });
+          if (isFolderKind(spec.kind)) await this.validateFolder(spec);
+          this.attach(panel, isFolderKind(spec.kind) ? spec : { ...spec, output: null });
           if (spec.kind === "merge" && spec.output) void this.offerMergedText(spec);
         } catch (error) {
           host.log(`Discarded an embedded comparison that could not be restored: ${errorText(error)}`);
@@ -244,10 +247,10 @@ export class EmbeddedPanels implements vscode.Disposable {
   private folderOps(spec: Pick<EmbeddedSpec, "kind" | "paths">): FolderOpsCapabilities {
     const storage = this.host.folderStorage;
     const folders = spec.paths.filter(Boolean);
-    const change = spec.kind === "folder" && !this.host.denial("files", folders);
+    const change = isFolderKind(spec.kind) && !this.host.denial("files", folders);
     // Times, permissions and trashes are the disk's; providers have none of them.
     const disk = change && Boolean(storage.disk) && folders.every(file => !isUriString(file));
-    return { change, trash: disk && storage.diskTrash, times: disk, attributes: disk, windows: disk && storage.windows };
+    return { change, trash: disk && storage.diskTrash, times: disk, attributes: disk, windows: disk && storage.windows, sync: change };
   }
 
   /** Tells every panel that trust or other capabilities changed. */
@@ -316,7 +319,7 @@ export class EmbeddedPanels implements vscode.Disposable {
 
   bindOrigin(parent: EmbeddedPanel, child: EmbeddedPanel): string {
     const bases = parent.state.spec.paths, paths = child.state.spec.paths;
-    if (parent.state.spec.kind !== "folder" || paths.length !== 2 ||
+    if (!isFolderKind(parent.state.spec.kind) || paths.length !== 2 ||
       !paths.every((file, side) => withinFolder(bases[side] ?? "", file))) {
       throw new Error("The file comparison does not belong to this folder panel.");
     }
@@ -458,12 +461,15 @@ export class EmbeddedPanel {
       // Browser VS Code serves extension files over HTTP, where the file system API can't check them.
       if (media.scheme === "file") await vscode.workspace.fs.stat(vscode.Uri.joinPath(media, "webview.js"));
     } catch (error) {
+      if (this.isDisposed) return;
       const reason = error instanceof vscode.FileSystemError
         ? "The embedded UI bundle is missing. Run npm run build:webview in the repository root, then reopen the comparison."
         : errorText(error);
       webview.html = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';"></head><body style="padding:1em">${escapeHtml(`CompareCraft: ${reason}`)}</body></html>`;
       return;
     }
+    // The panel may have been closed while the bundle was checked.
+    if (this.isDisposed) return;
     const nonce = randomBase64(16);
     const script = webview.asWebviewUri(vscode.Uri.joinPath(media, "webview.js"));
     const style = webview.asWebviewUri(vscode.Uri.joinPath(media, "webview.css"));
@@ -513,7 +519,7 @@ export class EmbeddedPanel {
       try {
         const state = requireObject(message.state, "state");
         this.spec = parseSpec(state);
-        if (this.spec.kind !== "folder") this.scheduleCompletion();
+        if (!isFolderKind(this.spec.kind)) this.scheduleCompletion();
         const dirty = state.dirty;
         this.dirty = Array.isArray(dirty) ? [dirty[0] === true, dirty[1] === true] : [false, false];
         this.updateTitle();
@@ -605,12 +611,12 @@ export class EmbeddedPanel {
       case "folderSupport":
         return { unsupported: await this.owner.unsupportedFolderOptions() };
       case "desktopFolder":
-        if (this.spec.kind !== "folder") throw new Error("This action requires a folder panel.");
-        await this.owner.host.openInDesktop("folder", this.spec.paths);
+        if (!isFolderKind(this.spec.kind)) throw new Error("This action requires a folder panel.");
+        await this.owner.host.openInDesktop(this.spec.kind, this.spec.paths);
         return null;
       case "openTab": {
         const kind = requireString(p.kind, "view kind");
-        if (kind === "folder") {
+        if (isFolderKind(kind)) {
           const spec = parseSpec(p);
           await this.owner.validateFolder(spec);
           this.owner.open(spec);
@@ -641,7 +647,7 @@ export class EmbeddedPanel {
 
   private openChild(spec: EmbeddedSpec, origin: unknown): { originToken: string } | null {
     if (origin !== undefined && origin !== true) throw new Error("Invalid file comparison origin.");
-    if (origin === true && (this.spec.kind !== "folder" || !spec.paths.every((file, side) => withinFolder(this.spec.paths[side] ?? "", file)))) {
+    if (origin === true && (!isFolderKind(this.spec.kind) || !spec.paths.every((file, side) => withinFolder(this.spec.paths[side] ?? "", file)))) {
       throw new Error("The file comparison does not belong to this folder panel.");
     }
     const child = this.owner.open(spec);
@@ -672,7 +678,7 @@ export class EmbeddedPanel {
           return result;
         }
       case "save_text": {
-        if (this.spec.kind === "folder") throw unsupportedCommand(command);
+        if (isFolderKind(this.spec.kind)) throw unsupportedCommand(command);
         const file = requireAbsolute(args.path);
         const merge = this.spec.kind === "merge";
         if (merge && pathKey(file) !== pathKey(this.spec.paths[3] ?? "")) throw new Error("A merge can only write its result file.");
@@ -700,6 +706,21 @@ export class EmbeddedPanel {
         const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
         return this.withLocalFolders(left, right, "copy", async local =>
           mapFolderErrors(await this.backendRequest("folder.compare", { left: local[0], right: local[1], options }), local, [left, right]));
+      }
+      case "plan_sync": {
+        // Folder Sync: the helper plans on the folders as they are now; execute_actions then performs the plan.
+        if (!isFolderKind(this.spec.kind)) throw unsupportedCommand(command);
+        const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
+        const mode = requireString(args.mode, "sync mode");
+        if (!(SYNC_MODES as readonly string[]).includes(mode)) throw new Error(`Invalid sync mode: ${mode}`);
+        const helper = await this.owner.engine.helper();
+        if (helper && !helper.supports("folder.planSync")) {
+          throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't plan folder syncs.`);
+        }
+        const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
+        this.folderRoots = [left, right];
+        return this.withLocalFolders(left, right, "copy", async local =>
+          mapPlanPaths(await this.backendRequest<PlannedAction[]>("folder.planSync", { left: local[0], right: local[1], mode, options }), local, [left, right]));
       }
       case "compare_items": {
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
@@ -760,15 +781,15 @@ export class EmbeddedPanel {
         this.owner.broadcastSettings();
         return null;
       case "list_sessions":
-        return this.spec.kind === "folder" ? this.owner.folderSessions() : this.owner.listSessions();
+        return isFolderKind(this.spec.kind) ? this.owner.folderSessions() : this.owner.listSessions();
       case "find_session":
-        return this.spec.kind === "folder"
+        return isFolderKind(this.spec.kind)
           ? this.owner.folderSessions().find(session => session.saved && session.name.toLowerCase() === requireString(args.name, "session name").toLowerCase()) ?? null
           : this.owner.findSession(requireString(args.name, "session name"));
       case "take_launch_spec":
         return null;
       case "save_session": {
-        if (this.spec.kind !== "folder") {
+        if (!isFolderKind(this.spec.kind)) {
           await this.owner.saveSession(args.session);
           return null;
         }
@@ -778,7 +799,7 @@ export class EmbeddedPanel {
       }
       case "delete_session": {
         const id = requireString(args.id, "session ID");
-        if (this.spec.kind === "folder") await this.owner.updateSessions(sessions => sessions.filter(session => session.id !== id));
+        if (isFolderKind(this.spec.kind)) await this.owner.updateSessions(sessions => sessions.filter(session => session.id !== id));
         else await this.owner.deleteSession(id);
         return null;
       }
@@ -824,7 +845,7 @@ export class EmbeddedPanel {
   }
 
   private comparedFolders(command: string): string[] {
-    if (this.spec.kind !== "folder") throw unsupportedCommand(command);
+    if (!isFolderKind(this.spec.kind)) throw unsupportedCommand(command);
     if (!this.folderRoots) throw new Error("Compare the folders first.");
     return this.folderRoots;
   }

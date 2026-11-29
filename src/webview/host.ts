@@ -15,7 +15,7 @@ export const vscode = acquireVsCodeApi();
 
 type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
 // Until the extension answers, offer nothing it might refuse.
-const NO_FOLDER_OPS: FolderOps = { change: false, trash: false, times: false, attributes: false, windows: false };
+const NO_FOLDER_OPS: FolderOps = { change: false, trash: false, times: false, attributes: false, windows: false, sync: false };
 const [capabilities, setCapabilities] = createSignal<HostCapabilities>({ desktop: false, revealInOS: false, restricted: false, folderOps: NO_FOLDER_OPS });
 const pending = new Map<number, Pending>();
 const listeners = new Map<string, Set<EventCallback<unknown>>>();

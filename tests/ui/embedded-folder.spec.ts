@@ -5,10 +5,10 @@ const harness = (page: Page) => page.evaluate(() => (window as unknown as { harn
 test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
-type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean };
+type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean };
 type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; folderOps?: Partial<FolderOps> };
 /** A local or remote disk. */
-const DISK: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: false };
+const DISK: Omit<FolderOps, "sync"> = { change: true, trash: true, times: true, attributes: true, windows: false };
 async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities } = {}) {
   await page.addInitScript((config) => {
     const w = window as unknown as {
@@ -50,6 +50,10 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
           // Right-side files are newer, as in the comparison below.
           if (cmd === "item_info") result = (args.paths as string[]).map((p) => ({ exists: true, dir: false, size: 5, modified: p.startsWith("/right") ? 2000 : 1000, mode: 0o644 }));
           if (cmd === "execute_actions") result = (args.actions as { rel: string; op: string }[]).map((a) => ({ rel: a.rel, op: a.op, ok: true }));
+          if (cmd === "plan_sync") result = [
+            { op: "copy", from: "/left/pair.txt", to: "/right/pair.txt", rel: "pair.txt", dir: false, size: 5 },
+            ...(String(args.mode).startsWith("mirror") ? [{ op: "delete", to: "/right/extra.txt", rel: "extra.txt", dir: false, size: 3 }] : []),
+          ];
           const file = (rel: string, status: string, right = 2000) => ({
             name: rel.split("/").pop(), rel, dir: false, status, ...(status === "diff" ? { newer: "right" } : {}),
             left: { name: rel.split("/").pop(), size: 5, modified: 1000 },
@@ -238,6 +242,48 @@ test("folders without a recycle bin or modification times say so and offer only 
   await expect(page.locator(".modal")).toContainText("Rename");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect((await harness(page)).calls.filter((c) => c.params?.cmd === "execute_actions")).toHaveLength(1);
+});
+
+test("Folder Sync plans in the host and runs the plan as file operations where the host allows it", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { ...DISK, sync: true } } });
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  await page.locator(".ctx-menu").getByText("Synchronize", { exact: true }).hover();
+  await expect(page.getByText("Mirror to Right…", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "⇆ Sync…" }).click();
+  const modal = page.locator(".modal");
+  await expect(modal).toContainText("Folder Sync");
+  await expect(modal.locator(".sync-plan tbody tr")).toHaveCount(1);
+  await modal.getByText("Mirror to Right →").click();
+  // Started with a row selected, the plan covers the selection until that is unchecked (as on the desktop).
+  await expect(modal.locator(".sync-plan tbody tr")).toHaveCount(1);
+  await page.getByRole("checkbox", { name: "Selected items only" }).uncheck();
+  await expect(modal.locator(".sync-plan tbody tr")).toHaveCount(2);
+  await expect(modal).not.toContainText("can't be restored");
+  await expect(page.getByRole("checkbox", { name: "Delete to trash" })).toBeChecked();
+  await page.getByRole("button", { name: "Start Sync" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({
+    actions: [{ op: "copy", to: "/right/pair.txt" }, { op: "delete", to: "/right/extra.txt" }], useTrash: true,
+  });
+  const plans = (await harness(page)).calls.filter((c) => c.params?.cmd === "plan_sync").map((c) => (c.params?.args as { mode: string }).mode);
+  expect(plans).toEqual(["update-right", "mirror-right"]);
+});
+
+test("Folder Sync without a recycle bin or kept times says so", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { change: true, sync: true } } });
+  await page.getByRole("button", { name: "⇆ Sync…" }).click();
+  const modal = page.locator(".modal");
+  await modal.getByText("Mirror to Right →").click();
+  await expect(modal).toContainText("deleted items can't be restored");
+  await expect(modal).toContainText("Modification times aren't kept here");
+  const trash = page.getByRole("checkbox", { name: "Delete to trash" });
+  await expect(trash).not.toBeChecked();
+  await expect(trash).toBeDisabled();
+  await page.getByRole("button", { name: "Start Sync" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({ useTrash: false });
 });
 
 test("folder reload state preserves identity/options/lock and desktop launch is explicit", async ({ page }) => {

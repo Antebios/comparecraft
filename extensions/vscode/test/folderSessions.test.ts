@@ -20,4 +20,6 @@ test("folder session state round trips without editor buffers or desktop storage
     { ...session, paths: ["relative", session.paths[1]] }, { ...session, saved: "yes" },
     { ...session, modified: Infinity }, { ...session, options: [] }
   ]) assert.throws(() => parseFolderSession(invalid));
+  // Sessions saved from Folder Sync panels reopen them.
+  assert.equal(sessionSpec(parseFolderSession({ ...session, kind: "sync" })).kind, "sync");
 });

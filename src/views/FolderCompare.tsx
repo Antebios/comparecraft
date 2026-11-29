@@ -211,15 +211,14 @@ const BACKGROUND_MENU: MenuRef[] = ["cto-cancel", "-", "refresh", "full-refresh"
  * Embedded folder views: commands removed entirely so context menus and custom/remapped shortcuts cannot
  * expose them, and file operations shown only while the host allows them (`folderOps`).
  */
-const COMPARISON_ONLY_UNSUPPORTED = new Set([
-  "session-report", "merge-bases", "sync-bases", "ow-sync", "open-default",
-  "report", "sync-menu", "update-right", "update-left", "update-both", "mirror-right", "mirror-left",
-]);
+const COMPARISON_ONLY_UNSUPPORTED = new Set(["session-report", "merge-bases", "open-default", "report"]);
 const NEEDS: Record<string, (ops: FolderOps) => boolean> = Object.fromEntries([
   ...["copy-side", "copy-right", "copy-left", "move-side", "move-right", "move-left", "copy-folder", "move-folder", "delete", "delete-perm", "rename", "new-folder"]
     .map((id) => [id, (o: FolderOps) => o.change]),
   ["touch", (o: FolderOps) => o.change && o.times],
   ["attributes", (o: FolderOps) => o.change && o.attributes],
+  ...["sync-menu", "update-right", "update-left", "update-both", "mirror-right", "mirror-left", "sync-bases", "ow-sync"]
+    .map((id) => [id, (o: FolderOps) => o.sync]),
 ]);
 
 export default function FolderCompare(props: { tab: Tab; active: boolean }) {
@@ -1421,7 +1420,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   }
 
   const openSync = (mode?: string) => {
-    if (comparisonOnly) return;
+    if (comparisonOnly && !folderOps().sync) return;
     setSyncMode(mode);
     setSyncOpen(true);
   };
@@ -1852,7 +1851,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         <Btn title="Delete…" kbd={displayKeys("Del")} onClick={() => runCmd("delete")} disabled={!cmdOn("delete")}>🗑 Delete</Btn>
         <span class="sep" />
         </Show>
-        <Show when={!comparisonOnly}>
+        <Show when={!comparisonOnly || folderOps().sync}>
         <Btn title="Synchronize folders" onClick={() => openSync()} disabled={!result()}>⇆ Sync…</Btn>
         </Show>
         <Btn title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>⚖ Rules</Btn>
@@ -2038,7 +2037,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
           </div>
         </Modal>
       </Show>
-      <Show when={!comparisonOnly && syncOpen()}>
+      <Show when={(!comparisonOnly || folderOps().sync) && syncOpen()}>
         <SyncDialog
           left={left()}
           right={right()}
@@ -2071,7 +2070,9 @@ function SyncDialog(props: { left: string; right: string; mode?: string; options
   const [mode, setMode] = createSignal(props.mode ?? "update-right");
   const [plan, setPlan] = createSignal<Action[] | null>(null);
   const [busy, setBusy] = createSignal(false);
-  const [useTrash, setUseTrash] = createSignal(settings.useTrash);
+  // Hosts without a recycle bin delete permanently (the dialog says so).
+  const trashHere = folderOps().trash;
+  const [useTrash, setUseTrash] = createSignal(trashHere && settings.useTrash);
   // Started from a selection, the reference synchronizes the selected items only.
   const [selOnly, setSelOnly] = createSignal(props.scope.length > 0);
   const [err, setErr] = createSignal("");
@@ -2144,6 +2145,12 @@ function SyncDialog(props: { left: string; right: string; mode?: string; options
           </Show>
         </Show>
       </div>
+      <Show when={!trashHere && shown().some((a) => a.op === "delete")}>
+        <div class="op-note">These folders have no recycle bin: deleted items can't be restored.</div>
+      </Show>
+      <Show when={!folderOps().times && shown().some((a) => a.op === "copy")}>
+        <div class="op-note">Modification times aren't kept here: copied items get the current time.</div>
+      </Show>
       <div class="modal-actions">
         <Show when={props.scope.length}>
           <label>
@@ -2151,7 +2158,7 @@ function SyncDialog(props: { left: string; right: string; mode?: string; options
           </label>
         </Show>
         <label>
-          <input type="checkbox" checked={useTrash()} onChange={(e) => setUseTrash(e.currentTarget.checked)} /> Delete to trash
+          <input type="checkbox" checked={useTrash()} disabled={!trashHere} onChange={(e) => setUseTrash(e.currentTarget.checked)} /> Delete to trash
         </label>
         <span class="spacer" />
         <span class="muted">

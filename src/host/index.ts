@@ -51,10 +51,12 @@ export interface FolderOps {
   readonly attributes: boolean;
   /** Attributes are Windows' (the read-only attribute only). */
   readonly windows: boolean;
+  /** Folder Sync (Update and Mirror). */
+  readonly sync: boolean;
 }
 
 /** Everything allowed: the desktop app. */
-const ALL_FOLDER_OPS: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: navigator.userAgent.includes("Windows") };
+const ALL_FOLDER_OPS: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: navigator.userAgent.includes("Windows"), sync: true };
 
 export interface Host {
   readonly name: "tauri" | "vscode";

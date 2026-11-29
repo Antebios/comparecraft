@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, realpath, stat, utimes } from "node:fs/prom
 import path from "node:path";
 import type { TestApi } from "../src/activate";
 import type { EmbeddedPanel, EmbeddedPanels } from "../src/embedded";
-import { pathKey } from "../src/embeddedCore";
+import { pathKey, type PlannedAction } from "../src/embeddedCore";
 import { virtualWorkspace, withoutHelper } from "./environments";
 
 /** Records the outcome for the runner, which stops VS Code if it hangs on shutdown (scripts/run-host-tests.cjs). */
@@ -29,15 +29,16 @@ async function runChecks(): Promise<void> {
   assert.ok(extension, "Development extension must be installed");
   await extension.activate();
   const commands = await vscode.commands.getCommands(true);
-  for (const id of [
+  const expectedCommands = [
     "compareSelected", "compareSelectedDesktop", "compareSelectedEmbedded",
     "selectLeft", "compareWithLeft", "clearLeft", "compareFileWith", "compareFolderWith",
     "compareParentFolderWith", "openDesktop", "locateDesktop",
-    "openSavedFolderSession",
+    "openSavedFolderSession", "syncFolders",
     "compareWithSaved", "compareWithClipboard", "selectLeftText", "compareTextWithLeft", "compareActiveDiff",
     "gitCompareHead", "gitCompareIndex", "gitCompareHeadIndex", "gitCompareRevision",
     "gitResolveConflict", "gitResolveConflictEmbedded", "gitStageResolved", "configureGitTools", "removeGitTools", "checkBackend"
-  ]) assert.ok(commands.includes(`comparecraft.${id}`), `Registered command: ${id}`);
+  ];
+  for (const id of expectedCommands) assert.ok(commands.includes(`comparecraft.${id}`), `Registered command: ${id}`);
   assert.equal(vscode.workspace.isTrusted, true);
   const config = vscode.workspace.getConfiguration("comparecraft");
   assert.equal(config.get("defaultMode"), "embedded");
@@ -93,7 +94,7 @@ async function runChecks(): Promise<void> {
     await verifyLaunch("comparecraft.compareWithLeft", [r], right);
     await verifyLaunch("comparecraft.compareSelected", [lf, [lf, rf]], rightFolder);
     await vscode.commands.executeCommand("comparecraft.clearLeft");
-    console.log("PASS: actual VS Code activation, 26 registered commands, Explorer multi-selection, file/folder launches, independent left selections, default desktop dispatch and clear.");
+    console.log(`PASS: actual VS Code activation, ${expectedCommands.length} registered commands, Explorer multi-selection, file/folder launches, independent left selections, default desktop dispatch and clear.`);
 
     // The helper is configured (COMPARECRAFT_TEST_BACKEND), bundled with a platform package
     // (COMPARECRAFT_TEST_BUNDLED=1), or absent (universal package: WebAssembly engine only).
@@ -302,6 +303,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await folderViews(panels, directory);
   await folderUi(panels, directory);
   await folderOperations(panels, directory);
+  await folderSync(panels, directory);
   await virtualWorkspace(api);
   // A bundled helper can't be taken away; the universal package covers the WebAssembly fallback.
   if (bundled) console.log("SKIP: WebAssembly fallback (this package bundles the helper).");
@@ -384,9 +386,10 @@ async function folderViews(panels: EmbeddedPanels, directory: string): Promise<v
   assert.equal(orphan.received.includes("compare_folders"), false, "an empty side is a chooser, not a scan of an empty path");
   orphan.panel.dispose();
   await assert.rejects(parent.handle("openTab", { kind: "folder", paths: [a, right], options: {} }), /Not a folder/);
-  for (const command of ["plan_sync", "compare_folder_merge", "make_report", "save_snapshot", "rename_item", "touch_items", "save_text"]) {
+  for (const command of ["compare_folder_merge", "make_report", "save_snapshot", "rename_item", "touch_items", "save_text"]) {
     await assert.rejects(invoke(command, {}), /not available/);
   }
+  await assert.rejects(invoke("plan_sync", {}), /Invalid left folder/);
   const session = { id: `test-${Date.now()}`, name: "Integration folder", kind: "folder", paths: [left, right],
     options: { comparisonPresets: { activePresetId: "builtin:all:binary", pinnedPresetIds: [] } }, modified: Date.now(), saved: true };
   await invoke("save_session", { session });
@@ -598,6 +601,45 @@ async function folderUi(panels: EmbeddedPanels, directory: string): Promise<void
   }
 }
 
+/** Folder Sync: Synchronize Folders opens a sync panel; the helper plans and the panel performs the plan. */
+async function folderSync(panels: EmbeddedPanels, directory: string): Promise<void> {
+  const left = path.join(directory, "sync-left"), right = path.join(directory, "sync-right");
+  await mkdir(path.join(left, "sub"), { recursive: true });
+  await mkdir(right, { recursive: true });
+  await writeFile(path.join(left, "sub", "new.txt"), "new\n");
+  await writeFile(path.join(left, "both.txt"), "left, newer\n");
+  await writeFile(path.join(right, "both.txt"), "right\n");
+  await utimes(path.join(right, "both.txt"), new Date(2020, 0, 1), new Date(2020, 0, 1));
+  await writeFile(path.join(right, "extra.txt"), "extra\n");
+  const before = new Set(panels.all);
+  await vscode.commands.executeCommand("comparecraft.syncFolders", vscode.Uri.file(left), [vscode.Uri.file(left), vscode.Uri.file(right)]);
+  const panel = await until("the sync panel", () => panels.all.find(item => !before.has(item)));
+  try {
+    assert.equal(panel.state.spec.kind, "sync");
+    assert.equal(panel.panel.title, "Sync: sync-left ↔ sync-right");
+    assert.equal((await panel.handle("capabilities", {}) as { folderOps: { sync: boolean } }).folderOps.sync, true);
+    const invoke = (cmd: string, args: Record<string, unknown>) => panel.handle("invoke", { cmd, args });
+    const plan = (mode: string) => invoke("plan_sync", { left, right, mode, options: { criteria: "timesize" } }) as Promise<PlannedAction[]>;
+    const summary = (actions: PlannedAction[]) => actions.map(action => `${action.op} ${action.rel}`).sort();
+    assert.deepEqual(summary(await plan("update-right")), ["copy both.txt", "copy sub"]);
+    assert.deepEqual(summary(await plan("update-left")), ["copy extra.txt"]);
+    const mirror = await plan("mirror-right");
+    assert.deepEqual(summary(mirror), ["copy both.txt", "copy sub", "delete extra.txt"]);
+    assert.deepEqual(mirror.find(action => action.rel === "sub"), { op: "copy", from: path.join(left, "sub"), to: path.join(right, "sub"), rel: "sub", dir: true, size: 4 });
+    await assert.rejects(plan("sideways"), /Invalid sync mode/);
+    assert.equal(await readFile(path.join(right, "both.txt"), "utf8"), "right\n", "planning changes nothing");
+    // The webview runs the plan through the panel's file operations.
+    const results = await invoke("execute_actions", { actions: mirror, useTrash: false, backup: null }) as { ok: boolean }[];
+    assert.ok(results.every(result => result.ok), JSON.stringify(results));
+    assert.deepEqual(await plan("mirror-right"), [], "the folders are in sync");
+    await assert.rejects(stat(path.join(right, "extra.txt")));
+    assert.equal(await readFile(path.join(right, "sub", "new.txt"), "utf8"), "new\n");
+    console.log("PASS: Synchronize Folders opens a sync panel whose Update and Mirror plans come from the helper and run as panel file operations.");
+  } finally {
+    panel.panel.dispose();
+  }
+}
+
 type Confirm = (message: string, detail: string | undefined, buttons: readonly string[]) => Promise<string | undefined>;
 
 /** Folder file operations: the host's checks, results the helper then compares, approvals, backups, trash, and the actual folder UI. */
@@ -638,7 +680,7 @@ async function folderOperations(panels: EmbeddedPanels, directory: string): Prom
   const config = vscode.workspace.getConfiguration("comparecraft");
   try {
     assert.deepEqual((await panel.handle("capabilities", {}) as { folderOps: unknown }).folderOps,
-      { change: true, trash: true, times: true, attributes: true, windows: process.platform === "win32" });
+      { change: true, trash: true, times: true, attributes: true, windows: process.platform === "win32", sync: true });
     const before = await compare();
     assert.deepEqual([before["new.txt"], before["tree/a.txt"], before["tree/keep.txt"]], ["left", "left", "right"]);
     const info = await invoke("item_info", { paths: [path.join(left, "new.txt"), path.join(right, "new.txt"), path.join(directory, "elsewhere.txt")] }) as { exists: boolean; dir: boolean; size: number; modified: number | null }[];

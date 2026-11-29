@@ -7,7 +7,7 @@ import * as vscode from "vscode";
 import { ComparisonController, type ComparisonHost } from "./controller";
 import type { ContentInput, LaunchMode, PathInput, SideInput } from "./contracts";
 import { EmbeddedPanels, specFromInputs } from "./embedded";
-import { pairViewKind, parseSpec, type EmbeddedSpec } from "./embeddedCore";
+import { isFolderKind, pairViewKind, parseSpec, type EmbeddedSpec } from "./embeddedCore";
 import { ComparisonEngine } from "./engine";
 import { errorText, InstallationError, UnavailableError } from "./errors";
 import { sessionSpec } from "./folderSessions";
@@ -360,12 +360,12 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
       require("desktop", paths);
       const app = desktop();
       const choice = await vscode.window.showInformationMessage(
-        reason ?? (kind === "folder" ? "Open this folder comparison in the installed CompareCraft desktop app?" :
+        reason ?? (isFolderKind(kind) ? `Open this folder ${kind === "sync" ? "sync" : "comparison"} in the installed CompareCraft desktop app?` :
           `The ${kind} view is not available in embedded CompareCraft. Open it in the installed desktop app?`),
         { modal: true, ...(reason ? { detail: "Open it in the installed desktop app instead?" } : {}) }, "Open in Desktop App"
       );
       if (choice !== "Open in Desktop App") return;
-      if (kind === "folder") {
+      if (isFolderKind(kind)) {
         if (paths.length !== 2 || paths.some(file => !file)) throw new Error("Choose both folders before opening the desktop comparison.");
         const resources = await Promise.all(paths.map(file => host.resource(file)));
         if (resources.some(resource => resource.kind !== "folder")) throw new Error("Choose two folders for this desktop comparison.");
@@ -460,6 +460,25 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
     embedded.open(spec);
   });
   register("compareParentFolderWith", async (first, selected) => controller.compareParent(paths(first, selected)));
+  register("syncFolders", async (first, selected) => {
+    // Two folders selected in the Explorer, or the missing ones from folder pickers.
+    const folders = first === undefined ? [] : paths(first, selected);
+    if (folders.length > 2) throw new Error("Choose two folders to synchronize.");
+    while (folders.length < 2) {
+      const picked = await host.pick("folder", folders.length ? "Synchronize With Folder" : "Choose a Folder to Synchronize");
+      if (!picked) return;
+      folders.push(picked);
+    }
+    require("files", folders);
+    const spec = parseSpec({ kind: "sync", paths: folders });
+    const unsupported = await embedded.folderUnsupported(spec.paths);
+    if (unsupported) {
+      if (platform.desktop && !denialFor("desktop", spec.paths)) return embedded.host.openInDesktop("sync", spec.paths, unsupported);
+      throw new UnavailableError(unsupported);
+    }
+    await embedded.validateFolder(spec);
+    embedded.open(spec);
+  });
   register("openDesktop", async () => controller.openDesktop());
   register("locateDesktop", async () => locateDesktop());
 

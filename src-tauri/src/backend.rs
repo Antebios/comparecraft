@@ -22,7 +22,7 @@ pub const MAX_HEADER_BYTES: usize = 8 << 10;
 pub const MAX_CONCURRENT: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub use crate::protocol::{code, RpcError, MAX_LINES_PER_SIDE, MAX_PICTURE_FILE_BYTES, MAX_TABLE_FILE_BYTES};
-pub const METHODS: [&str; 11] = [
+pub const METHODS: [&str; 12] = [
     "path.info",
     "text.load",
     "text.diff",
@@ -33,8 +33,12 @@ pub const METHODS: [&str; 11] = [
     "pix.image",
     "folder.compare",
     "folder.compareItems",
+    "folder.planSync",
     "file.quickCompare",
 ];
+
+/// Folder Sync modes (`folder.planSync`).
+const SYNC_MODES: [&str; 5] = ["update-right", "update-left", "update-both", "mirror-right", "mirror-left"];
 
 /// Diagnostics on stderr; stdout is reserved for protocol frames.
 #[derive(Clone, Copy, Debug, Default)]
@@ -176,6 +180,16 @@ struct FolderItemsParams {
     left: String,
     right: String,
     rels: Vec<String>,
+    #[serde(default)]
+    options: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SyncParams {
+    left: String,
+    right: String,
+    mode: String,
     #[serde(default)]
     options: Option<Value>,
 }
@@ -420,6 +434,19 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             }
             let options = folder_options(p.options)?;
             to_value(folder::compare_items(&p.left, &p.right, &p.rels, &options))
+        }
+        "folder.planSync" => {
+            // Only plans: the client performs (or not) the returned actions.
+            let p: SyncParams = params(value)?;
+            require_path_kind(&p.left, true)?;
+            require_path_kind(&p.right, true)?;
+            if !SYNC_MODES.contains(&p.mode.as_str()) {
+                return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid sync mode: {}", p.mode)));
+            }
+            let options = folder_options(p.options)?;
+            let actions = folder::plan_sync_folders(&p.left, &p.right, &options, &p.mode)
+                .map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
+            to_value(actions)
         }
         "file.quickCompare" => {
             let p: QuickCompareParams = params(value)?;
@@ -855,7 +882,7 @@ mod tests {
             json!(METHODS),
             json!([
                 "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare", "pix.compare",
-                "pix.image", "folder.compare", "folder.compareItems", "file.quickCompare"
+                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "file.quickCompare"
             ])
         );
         assert_eq!(inits[1]["error"]["code"], json!(code::INVALID_REQUEST));
@@ -1014,6 +1041,25 @@ mod tests {
         assert!(got[0].is_object());
         assert!(got[1].is_null());
 
+        for mode in ["update-right", "update-left", "update-both", "mirror-right", "mirror-left"] {
+            let expected = serde_json::to_value(folder::plan_sync_folders(&left, &right, &options, mode).unwrap()).unwrap();
+            assert_eq!(call("folder.planSync", json!({ "left": left, "right": right, "mode": mode })).unwrap(), expected, "{mode}");
+        }
+        let plan = call("folder.planSync", json!({ "left": left, "right": right, "mode": "mirror-left", "options": { "criteria": "crc" } })).unwrap();
+        assert_eq!(plan, json!([{
+            "op": "delete", "to": Path::new(&left).join("left-only.txt").to_string_lossy(), "rel": "left-only.txt", "dir": false, "size": 5
+        }]));
+        assert_eq!(call("folder.planSync", json!({ "left": left, "right": right, "mode": "sideways" })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("folder.planSync", json!({ "left": left, "right": right })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(
+            call("folder.planSync", json!({ "left": left, "right": right, "mode": "update-right", "extra": 1 })).unwrap_err().code,
+            code::INVALID_PARAMS
+        );
+        assert_eq!(call("folder.planSync", json!({ "left": "relative", "right": right, "mode": "update-right" })).unwrap_err().code, code::INVALID_PARAMS);
+
+        // Nothing above changed either folder; the plans only describe the changes.
+        assert!(Path::new(&left).join("left-only.txt").exists());
+        assert!(!Path::new(&right).join("left-only.txt").exists());
         assert_eq!(std::fs::read(Path::new(&left).join("sub/a.txt")).unwrap(), left_contents);
         assert_eq!(std::fs::read(Path::new(&right).join("sub/a.txt")).unwrap(), right_contents);
     }

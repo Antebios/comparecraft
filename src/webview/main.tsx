@@ -30,8 +30,11 @@ const FILE_VIEWS = ["hex", "table", "picture", "patch"] as const;
 type FileView = (typeof FILE_VIEWS)[number];
 const isFileView = (kind: unknown): kind is FileView => FILE_VIEWS.includes(kind as FileView);
 
+/** Folder Compare views: a folder comparison, or a folder sync that opens the Folder Sync dialog. */
+const isFolderKind = (kind: unknown): kind is "folder" | "sync" => kind === "folder" || kind === "sync";
+
 export interface EmbeddedSpec {
-  kind?: "text" | "merge" | "folder" | FileView;
+  kind?: "text" | "merge" | "folder" | "sync" | FileView;
   paths: string[];
   titles?: (string | null)[];
   readOnly?: boolean[];
@@ -124,7 +127,7 @@ function Embedded(props: { id: string }) {
     for (const t of state.tabs.filter((t) => t.id !== primaryId())) {
       if (transfers.has(t.id)) continue;
       transfers.add(t.id);
-      const origin = tab()?.kind === "folder" && !!t.onComparison;
+      const origin = isFolderKind(tab()?.kind) && !!t.onComparison;
       const callback = t.onComparison;
       const paths = [...t.paths];
       const spec = JSON.parse(JSON.stringify({
@@ -159,7 +162,7 @@ function Embedded(props: { id: string }) {
   // Read-only views persist their files and view options so a window reload restores them.
   createEffect(() => {
     const t = tab();
-    if (!t || (!isFileView(t.kind) && t.kind !== "folder")) return;
+    if (!t || (!isFileView(t.kind) && !isFolderKind(t.kind))) return;
     vscodeHost.emit?.("text-state", {
       kind: t.kind,
       paths: [...t.paths],
@@ -174,7 +177,8 @@ function Embedded(props: { id: string }) {
   });
   const view = (t: Tab) => {
     switch (t.kind) {
-      case "folder": return <FolderCompare tab={t} active />;
+      case "folder":
+      case "sync": return <FolderCompare tab={t} active />;
       case "merge": return <TextMerge tab={t} active />;
       case "hex": return <HexCompare tab={t} active />;
       case "table": return <TableCompare tab={t} active />;
@@ -232,9 +236,9 @@ async function start() {
       })().catch((e) => console.error("Settings reload failed", e));
     });
     const options = { ...(spec.options ?? {}) };
-    if (spec.restore && spec.kind !== "folder") options.restore = spec.restore;
+    if (spec.restore && !isFolderKind(spec.kind)) options.restore = spec.restore;
     const merge = spec.kind === "merge";
-    const kind = merge ? "merge" : spec.kind === "folder" ? "folder" : isFileView(spec.kind) ? spec.kind : "text";
+    const kind = merge ? "merge" : isFolderKind(spec.kind) ? spec.kind : isFileView(spec.kind) ? spec.kind : "text";
     const id = openTab({
       kind,
       paths: spec.paths,

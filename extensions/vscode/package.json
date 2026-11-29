@@ -109,6 +109,11 @@
         "category": "CompareCraft"
       },
       {
+        "command": "comparecraft.syncFolders",
+        "title": "Synchronize Folders...",
+        "category": "CompareCraft"
+      },
+      {
         "command": "comparecraft.openSavedFolderSession",
         "title": "Open Saved Folder Session...",
         "category": "CompareCraft"
@@ -312,6 +317,10 @@
           "when": "comparecraft.folders"
         },
         {
+          "command": "comparecraft.syncFolders",
+          "when": "comparecraft.folders && isWorkspaceTrusted"
+        },
+        {
           "command": "comparecraft.gitResolveConflict",
           "when": "comparecraft.git && comparecraft.desktop"
         },
@@ -413,6 +422,11 @@
           "command": "comparecraft.compareParentFolderWith",
           "when": "resourceScheme in comparecraft.schemes && !explorerResourceIsFolder && comparecraft.folders",
           "group": "4_picker@3"
+        },
+        {
+          "command": "comparecraft.syncFolders",
+          "when": "resourceScheme in comparecraft.schemes && explorerResourceIsFolder && comparecraft.folders && isWorkspaceTrusted",
+          "group": "4_picker@4"
         },
         {
           "submenu": "comparecraft.git",
