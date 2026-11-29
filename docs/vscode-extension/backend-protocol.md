@@ -32,7 +32,7 @@ Update (host support, 2026-11): the crate has Cargo features instead of a split.
 |---|---|---|
 | Desktop app (default) | `desktop` (includes `native`) | Tauri app `comparecraft`, `ccomp`, `comparecraft-backend` |
 | Helper and console only | `--no-default-features --features native` | `ccomp`, `comparecraft-backend`; no Tauri, WebView or GUI libraries |
-| WebAssembly engine | `--no-default-features`, `wasm32-unknown-unknown` | the library with the `wasm` module (see [WebAssembly engine](#webassembly-engine)) |
+| WebAssembly engine | `--no-default-features --features reports`, `wasm32-unknown-unknown` | the library with the `wasm` module, folder trees (`folders`) and reports (`reports`; see [WebAssembly engine](#webassembly-engine)) |
 
 The Tauri commands live in `src-tauri/src/desktop.rs`. `src-tauri/src/protocol.rs`
 holds what the helper and the WebAssembly engine share: error codes, parameter
@@ -295,10 +295,13 @@ invalid params so typos are visible.
 The extension also carries the engine compiled to WebAssembly
 (`extensions/vscode/media/engine/comparecraft-engine.wasm`, built by
 `npm run build:engine`: `cargo build --lib --release --no-default-features
---features folders --target wasm32-unknown-unknown`). It serves VS Code for the Web, files of
+--features reports --target wasm32-unknown-unknown`). It serves VS Code for the Web, files of
 virtual workspaces, hosts without a helper, and methods an older helper lacks.
-It has no imports (no WASI), so any JavaScript host can instantiate it; it does
-no file I/O: the extension reads files through VS Code and passes their bytes.
+It needs no WASI, so any JavaScript host can instantiate it; it does no file
+I/O: the extension reads files through VS Code and passes their bytes. Its only
+imports, module `comparecraft`, are the host's clock and time zone for report
+times: `cc_now() -> f64` (`Date.now()`) and `cc_local_offset(ms: f64) -> i32`,
+minutes east of UTC at `ms` (`-new Date(ms).getTimezoneOffset()`).
 
 Exports (`src-tauri/src/wasm.rs`):
 
@@ -329,9 +332,19 @@ Methods (`protocol::call_memory`; results match the corresponding helper method)
 | `folder.planSyncTree` | `{ root, mode }` | none | `folder.planSync`, with paths starting `/@left` and `/@right` |
 | `folder.mergeTrees` | `{ left, right, base?, output?, options?, now, verdicts? }` | none | `folder.merge` |
 | `folder.snapshotTree` | `{ tree, crc?, emptyDirs?, options?, now }` | none | `folder.snapshot` |
+| `report.makeData` | `{ request, spec, files: [{ path, length, modified? }] }` | the files' contents, one after another | `report.make` |
 
-Inputs are limited to `maxDataBytes` (64 MiB) each, and table and picture files to
-their protocol 1 limits.
+Inputs are limited to `maxDataBytes` (64 MiB) each, table and picture files to
+their protocol 1 limits, and the files of a report to 256 MiB in all.
+
+`report.makeData` takes the request and settings of `report.make`. `files` lists
+every file the request names (a pair's sides, the sides of selected files), by
+the same path string, in the order their contents follow each other in the
+first input; `modified` is the time patch headers show. Paths needn't be
+absolute: virtual workspace URIs appear in the report as given. An empty path
+is an empty file. Nothing is read from disk, so folder reports show CRCs only of
+supplied files, no attributes, and no links to file reports
+(`include-file-links`).
 
 The folder methods compare folders the client lists: `left`, `right`, `base`,
 `output` and `tree` are objects in the snapshot file format (`{ format:

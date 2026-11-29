@@ -641,3 +641,21 @@ export function shellWords(command: string): string[] {
 export function toolCommand(command: string, left: string, right: string, files: readonly string[]): string[] {
   return shellWords(command).flatMap(word => (word === "%F" ? [...files] : [word.replaceAll("%1", left).replaceAll("%2", right).replaceAll("%F", files.join(" "))]));
 }
+
+/** The files a report request (`make_report`) names: a pair's sides, or the selected files' sides. */
+export function reportFiles(request: Record<string, unknown>): string[] {
+  const named = (file: unknown): file is string => typeof file === "string" && file !== "";
+  if (request.type === "pair") return [request.left, request.right].filter(named);
+  if (request.type === "files" && Array.isArray(request.files)) {
+    return request.files.flatMap(item => (Array.isArray(item) ? [item[1], item[2]].filter(named) : []));
+  }
+  return [];
+}
+
+/** What reports made without the helper leave out: they can't read the disk behind a folder report. */
+export function reportOmissions(request: Record<string, unknown>, spec: Record<string, unknown>): string[] {
+  if (request.type !== "folder" || !Array.isArray(spec.options)) return [];
+  const options = new Set(spec.options);
+  return ([["include-file-links", "links to file reports"], ["column-crc", "CRCs"], ["column-attributes", "attributes"]] as const)
+    .filter(([option]) => options.has(option)).map(([, what]) => what);
+}

@@ -3,6 +3,7 @@
 import * as vscode from "vscode";
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
 import path from "node:path";
 import type { TestApi } from "../src/activate";
 import type { EmbeddedPanel } from "../src/embedded";
@@ -224,6 +225,17 @@ export async function withoutHelper(api: TestApi, directory: string, desktopPath
     await until("the WebAssembly diff", () => panel.received.includes("diff_texts"));
     const diff = await panel.handle("invoke", { cmd: "diff_texts", args: { left: ["alpha", "beta"], right: ["alpha", "gamma"], rules: {} } }) as { identical: boolean };
     assert.equal(diff.identical, false);
+    // Reports too: the WebAssembly engine reports on the files' contents, with this computer's local times.
+    const report = await panel.handle("invoke", { cmd: "make_report", args: {
+      request: { type: "pair", kind: "text", left: a.fsPath, right: b.fsPath },
+      spec: { layout: "patch", options: ["patch-unified"], title: null, outputOptions: [], css: null }, target: "content"
+    } }) as string;
+    const time = (file: string) => {
+      const t = new Date(statSync(file).mtimeMs);
+      const two = (n: number) => String(n).padStart(2, "0");
+      return `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`;
+    };
+    assert.ok(report.includes(`--- ${a.fsPath}\t${time(a.fsPath)}`) && report.includes("+gamma"), report);
     panel.panel.dispose();
     // Folders are listed and compared by the WebAssembly engine; file operations still use the disk.
     const left = path.join(directory, "wasm-left"), right = path.join(directory, "wasm-right");
@@ -247,7 +259,7 @@ export async function withoutHelper(api: TestApi, directory: string, desktopPath
     assert.deepEqual(await compare(), ["same.txt same", "sub same", "sub/only.txt same"]);
     assert.deepEqual((await folder.handle("folderSupport", {}) as { unsupported: string[] }).unsupported, ["respectGitignore", "detectMoves"]);
     folder.panel.dispose();
-    console.log("PASS: without a helper, Check Embedded Backend reports the WebAssembly engine, and text and folder comparisons and folder copies work.");
+    console.log("PASS: without a helper, Check Embedded Backend reports the WebAssembly engine, and text and folder comparisons, reports and folder copies work.");
   } finally {
     await config.update("backendPath", helper, vscode.ConfigurationTarget.Global);
   }

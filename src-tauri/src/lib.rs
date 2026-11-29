@@ -20,7 +20,7 @@ pub mod cli;
 pub mod folder;
 #[cfg(feature = "folders")]
 pub mod folder_merge;
-#[cfg(feature = "native")]
+#[cfg(feature = "reports")]
 pub mod report;
 #[cfg(feature = "native")]
 pub mod script;

@@ -26,7 +26,8 @@ export async function run(): Promise<void> {
   check(api?.embedded, "test-mode activation exposes the panels");
   const commands = await vscode.commands.getCommands(true);
   for (const id of ["compareSelectedEmbedded", "gitCompareHead", "openDesktop", "checkBackend"]) check(commands.includes(`comparecraft.${id}`), `command ${id} is registered`);
-  for (const operation of ["desktop", "git", "revealInOS", "reports"] as const) check(api.denial(operation), `${operation} is unavailable in the browser`);
+  for (const operation of ["desktop", "git", "revealInOS"] as const) check(api.denial(operation), `${operation} is unavailable in the browser`);
+  check(!api.denial("reports"), "reports are made in the browser");
   check(!api.denial("folder"), "folders are compared in the browser");
   check(!api.denial("save"), "saving is allowed");
 
@@ -58,6 +59,18 @@ export async function run(): Promise<void> {
   const capabilities = await panel.handle("capabilities", {}) as { desktop: boolean; revealInOS: boolean; tools: string[]; openInOS: boolean };
   check(!capabilities.desktop && !capabilities.revealInOS, "no desktop app or file manager");
   check(capabilities.tools.length === 0 && !capabilities.openInOS, "no external tools or default applications");
+  // Reports: the WebAssembly engine reports on contents read through VS Code, under the files' own names.
+  const report = (request: unknown, outputOptions: string[], target = "content") => invoke("make_report", {
+    request, spec: { layout: "side-by-side", options: ["display-all"], title: "Browser report", outputOptions, css: null }, target
+  }) as Promise<string>;
+  const text = await report({ type: "pair", kind: "text", left: a.toString(), right: b.toString() }, []);
+  check(text.startsWith("Browser report\nProduced: ") && text.includes(a.toString()) && text.includes("three"), `text report ${text.slice(0, 300)}`);
+  const pictures = await report({ type: "pair", kind: "picture", left: file("one.png").toString(), right: file("two.png").toString() }, ["html-color"]);
+  check(pictures.includes("<html") && pictures.includes("data:image/png;base64,"), `picture report ${pictures.slice(0, 200)}`);
+  const shown = api.reports.all.length;
+  check(await report({ type: "pair", kind: "hex", left: file("one.bin").toString(), right: file("two.bin").toString() }, ["html-color"], "browser") === "", "View in Browser");
+  await until("the report tab", () => api.reports.all.length > shown);
+  for (const tab of api.reports.all) tab.dispose();
   panel.panel.dispose();
 
   const views = { hex: ["one.bin", "two.bin", "hex_align"], table: ["one.csv", "two.csv", "compare_tables"], picture: ["one.png", "two.png", "pix_compare"] } as const;
@@ -100,6 +113,12 @@ export async function run(): Promise<void> {
   check(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(right, "only-left.txt"))) === "x\n", "the copy is in the right folder");
   const items = await folderInvoke("compare_items", { left: left.toString(), right: right.toString(), rels: ["only-left.txt"], options: { criteria: "rules" } }) as ({ status: string } | null)[];
   check(items[0]?.status === "same", `refreshed item ${JSON.stringify(items)}`);
+  const tree = (await folderInvoke("compare_folders", { left: left.toString(), right: right.toString(), options: { criteria: "rules" } }) as { root: Tree }).root;
+  const folderReport = await folderInvoke("make_report", {
+    request: { type: "folder", root: tree, leftBase: left.toString(), rightBase: right.toString(), options: { criteria: "rules" }, expanded: ["", "sub"] },
+    spec: { layout: "side-by-side", options: ["display-all"], title: null, outputOptions: [], css: null }, target: "content"
+  }) as string;
+  check(folderReport.includes(left.toString()) && folderReport.includes("changed.txt") && folderReport.includes("only-right.txt"), `folder report ${folderReport.slice(0, 400)}`);
   const plan = await folderInvoke("plan_sync", { left: left.toString(), right: right.toString(), mode: "update-left", options: { criteria: "rules" } }) as { op: string; to: string }[];
   check(plan.some(action => action.op === "copy" && action.to === at(left, "sub/only-right.txt")), `sync plan ${JSON.stringify(plan)}`);
   // Browsers have no recycle bin: deleting asks first.
@@ -127,5 +146,5 @@ export async function run(): Promise<void> {
   const snapshot = await api.embedded.snapshot(left.toString(), true, true, null);
   const parsed = JSON.parse(snapshot.text) as { root: string; entries: { rel: string; crc?: number }[] };
   check(parsed.root === left.toString() && parsed.entries.some(entry => entry.rel === "same.txt" && typeof entry.crc === "number"), `snapshot ${snapshot.text.slice(0, 300)}`);
-  console.log("PASS: browser VS Code activates the web extension, compares, merges and saves text, opens hex/table/picture views, and compares, copies, syncs, merges, snapshots and deletes folders with the WebAssembly engine; desktop and Git features are unavailable.");
+  console.log("PASS: browser VS Code activates the web extension, compares, merges and saves text, opens hex/table/picture views, and compares, copies, syncs, merges, snapshots, deletes and reports on files and folders with the WebAssembly engine; desktop and Git features are unavailable.");
 }

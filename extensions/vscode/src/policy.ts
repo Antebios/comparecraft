@@ -24,7 +24,7 @@ export interface HostState {
  * - `tools`: run the user's external tools (Open With) on compared files.
  * - `revealInOS`: show a file in the operating system's file manager.
  * - `openInOS`: open a file in this computer's default application (otherwise VS Code opens it).
- * - `reports`: make comparison reports (saving one is `files`).
+ * - `reports`: make comparison reports (saving one is `files`); the helper or else the WebAssembly engine makes them.
  */
 export type Operation = "desktop" | "save" | "git" | "folder" | "files" | "tools" | "revealInOS" | "openInOS" | "reports";
 
@@ -91,7 +91,6 @@ export function denial(state: HostState, operation: Operation, paths: readonly s
       if (virtual) return { reason: `External tools need files on disk; "${virtual}" resources aren't.` };
       return undefined;
     case "reports":
-      if (state.kind === "web") return { reason: "Reports need the CompareCraft helper, which can't run in VS Code in a browser." };
       return undefined;
     case "revealInOS":
       if (state.kind !== "desktop") return { reason: "The file manager of this computer can't show files of this window." };

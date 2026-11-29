@@ -8,6 +8,8 @@
 use crate::{diff, fileio, hex, merge, pix, quick, table};
 #[cfg(feature = "folders")]
 use crate::{folder, folder_merge, snapshot};
+#[cfg(feature = "reports")]
+use crate::report;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -38,11 +40,19 @@ pub const MEMORY_METHODS: [&str; 10] = [
 #[cfg(feature = "folders")]
 pub const TREE_METHODS: [&str; 5] = ["folder.compareTrees", "folder.compareTreeItems", "folder.planSyncTree", "folder.mergeTrees", "folder.snapshotTree"];
 
+/// Reports from file contents the client supplies (`reports` builds).
+#[cfg(feature = "reports")]
+pub const REPORT_METHODS: [&str; 1] = ["report.makeData"];
+/// Largest total of the file contents one `report.makeData` request supplies.
+pub const MAX_REPORT_DATA_BYTES: u64 = 256 << 20;
+
 /// Every method of the in-memory engine.
 pub fn memory_methods() -> Vec<&'static str> {
     let mut methods = MEMORY_METHODS.to_vec();
     #[cfg(feature = "folders")]
     methods.extend(TREE_METHODS);
+    #[cfg(feature = "reports")]
+    methods.extend(REPORT_METHODS);
     methods
 }
 
@@ -272,8 +282,57 @@ pub fn call_memory(method: &str, value: Value, a: &[u8], b: &[u8]) -> Result<Val
         }
         #[cfg(feature = "folders")]
         "folder.compareTrees" | "folder.compareTreeItems" | "folder.planSyncTree" | "folder.mergeTrees" | "folder.snapshotTree" => tree_method(method, value),
+        #[cfg(feature = "reports")]
+        "report.makeData" => {
+            let p: ReportDataParams = params(value)?;
+            limit_bytes("the report's files", a.len(), MAX_REPORT_DATA_BYTES)?;
+            let mut files = std::collections::HashMap::new();
+            let mut at = 0usize;
+            for file in p.files {
+                let end = at.checked_add(file.length).filter(|&end| end <= a.len());
+                let end = end.ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "the file contents are shorter than the files' lengths"))?;
+                files.insert(file.path, report::SuppliedFile { data: a[at..end].to_vec(), modified: file.modified });
+                at = end;
+            }
+            if at != a.len() {
+                return Err(RpcError::new(code::INVALID_PARAMS, "the file contents are longer than the files' lengths"));
+            }
+            report::with_files(files, || make_report(p.request, p.spec))
+        }
         _ => Err(RpcError::new(code::METHOD_NOT_FOUND, format!("unknown method: {method}"))),
     }
+}
+
+/// `report.makeData`: a report of the files the request names, whose contents follow each other in the first
+/// input in the order of `files`.
+#[cfg(feature = "reports")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ReportDataParams {
+    request: report::Request,
+    spec: report::DialogSpec,
+    #[serde(default)]
+    files: Vec<ReportDataFile>,
+}
+
+#[cfg(feature = "reports")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ReportDataFile {
+    path: String,
+    length: usize,
+    #[serde(default)]
+    modified: Option<i64>,
+}
+
+/// A report's content as the client shows or saves it (`report.make`, `report.makeData`): HTML reports carry
+/// their pictures and style sheets inline.
+#[cfg(feature = "reports")]
+pub fn make_report(request: report::Request, spec: report::DialogSpec) -> Result<Value, RpcError> {
+    let spec = spec.into_spec();
+    let html = spec.html();
+    let out = report::make(request, &spec).map_err(|e| RpcError::new(code::IO, e))?;
+    Ok(json!({ "content": if html { report::inline_files(&out) } else { out.content }, "html": html }))
 }
 
 /// Paths of `folder.planSyncTree` actions start with these, standing for the two compared folders.
@@ -561,5 +620,39 @@ mod tests {
         assert_eq!(call("text.decode", json!({ "name": "a", "extra": 1 }), &[], &[]).unwrap_err().code, code::INVALID_PARAMS);
         let info = call("engine.info", Value::Null, &[], &[]).unwrap();
         assert_eq!(info["methods"].as_array().unwrap().len(), memory_methods().len());
+    }
+
+    #[cfg(feature = "reports")]
+    #[test]
+    fn reports_from_supplied_contents() {
+        let spec = json!({ "layout": "side-by-side", "options": ["display-all"], "title": "Web", "outputOptions": [], "css": null });
+        let pair = json!({ "type": "pair", "kind": "text", "left": "vscode-vfs://github/o/r/a.txt", "right": "vscode-vfs://github/o/r/b.txt" });
+        let files = json!([{ "path": "vscode-vfs://github/o/r/a.txt", "length": 8 }, { "path": "vscode-vfs://github/o/r/b.txt", "length": 10, "modified": 0 }]);
+        let data = b"one\ntwo\none\nthree\n";
+        let got = call("report.makeData", json!({ "request": pair, "spec": spec, "files": files }), data, &[]).unwrap();
+        let content = got["content"].as_str().unwrap();
+        assert_eq!(got["html"], json!(false));
+        // The report names the files as the client does (here, virtual workspace URIs).
+        assert!(content.starts_with("Web\n") && content.contains("vscode-vfs://github/o/r/a.txt") && content.contains("three"), "{content}");
+        // HTML reports carry their pictures and style sheets inline.
+        let html = json!({ "layout": "side-by-side", "options": ["display-all"], "title": null, "outputOptions": ["html-color"], "css": null });
+        let got = call("report.makeData", json!({ "request": pair, "spec": html, "files": files }), data, &[]).unwrap();
+        assert!(got["content"].as_str().unwrap().contains("<html") && got["html"] == json!(true));
+        // Folder reports need no file contents.
+        let root = json!({ "name": "", "rel": "", "dir": true, "status": "diff", "children": [
+            { "name": "x.txt", "rel": "x.txt", "dir": false, "status": "diff", "newer": "right",
+              "left": { "name": "x.txt", "size": 1, "modified": 0 }, "right": { "name": "x.txt", "size": 2, "modified": 1000 } }
+        ] });
+        let folder = json!({ "type": "folder", "root": root, "leftBase": "/@l", "rightBase": "/@r", "options": {}, "expanded": [""] });
+        let got = call("report.makeData", json!({ "request": folder, "spec": spec, "files": [] }), &[], &[]).unwrap();
+        assert!(got["content"].as_str().unwrap().contains("x.txt"), "{got}");
+        // The contents must match the lengths, and every file the request names must be supplied.
+        let short = call("report.makeData", json!({ "request": pair, "spec": spec, "files": files }), &data[..12], &[]).unwrap_err();
+        assert_eq!(short.code, code::INVALID_PARAMS);
+        let long = call("report.makeData", json!({ "request": pair, "spec": spec, "files": [files[0]] }), data, &[]).unwrap_err();
+        assert_eq!(long.code, code::INVALID_PARAMS);
+        let missing = call("report.makeData", json!({ "request": pair, "spec": spec, "files": [files[0]] }), &data[..8], &[]).unwrap_err();
+        assert_eq!(missing.code, code::IO);
+        assert!(missing.message.contains("b.txt"), "{}", missing.message);
     }
 }

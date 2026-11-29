@@ -22,6 +22,14 @@ export interface WasmInfo {
 
 const EMPTY = new Uint8Array(0);
 
+/** What the module imports: report times use the host's clock and time zone (`src-tauri/src/report.rs`). */
+const IMPORTS = {
+  comparecraft: {
+    cc_now: () => Date.now(),
+    cc_local_offset: (ms: number) => -new Date(ms).getTimezoneOffset() || 0
+  }
+};
+
 export class WasmEngine {
   private exports: Exports | undefined;
   private engineInfo: WasmInfo | undefined;
@@ -45,7 +53,7 @@ export class WasmEngine {
   }
 
   private instance(): Exports {
-    this.exports ??= new WebAssembly.Instance(this.module, {}).exports as unknown as Exports;
+    this.exports ??= new WebAssembly.Instance(this.module, IMPORTS).exports as unknown as Exports;
     return this.exports;
   }
 

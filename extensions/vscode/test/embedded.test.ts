@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   ConflictError, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, readExternalTools,
-  reportPage, specFromInputs, splitLines, textFileFromBuffer, titleOf, toolCommand, unsupportedCommand
+  reportFiles, reportOmissions, reportPage, specFromInputs, splitLines, textFileFromBuffer, titleOf, toolCommand, unsupportedCommand
 } from "../src/embeddedCore";
 import { desktopViewArguments } from "../src/process";
 import { NodeFiles } from "../src/nodeFiles";
@@ -69,6 +69,18 @@ test("reports in VS Code tabs run no scripts and show plain text as text", () =>
   assert.match(text, csp);
   assert.match(text, /<title>&#60;T&#62;<\/title>/);
   assert.match(text, /<pre[^>]*>a &#60; b &#38; &#34;c&#34;\n<\/pre>/);
+});
+
+test("reports without the helper read the files their request names", () => {
+  // A pair side held only by the viewer is "", and a selected file's missing side is null.
+  assert.deepEqual(reportFiles({ type: "pair", kind: "text", left: "/a", right: "" }), ["/a"]);
+  assert.deepEqual(reportFiles({ type: "files", files: [["x", "/l/x", "/r/x"], ["y", null, "/r/y"], "bad"] }), ["/l/x", "/r/x", "/r/y"]);
+  assert.deepEqual(reportFiles({ type: "folder", root: {}, leftBase: "/l", rightBase: "/r" }), []);
+  // Folder reports can't show what only the disk knows.
+  const folder = { type: "folder" };
+  assert.deepEqual(reportOmissions(folder, { options: ["display-all", "column-crc", "include-file-links"] }), ["links to file reports", "CRCs"]);
+  assert.deepEqual(reportOmissions(folder, { options: ["column-size", "column-timestamp"] }), []);
+  assert.deepEqual(reportOmissions({ type: "pair" }, { options: ["column-crc"] }), []);
 });
 
 test("external tools take the desktop's Open With placeholders and quoting", () => {

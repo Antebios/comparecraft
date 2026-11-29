@@ -445,10 +445,7 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
                 }
                 report::Request::Folder { .. } => {}
             }
-            let spec = p.spec.into_spec();
-            let html = spec.html();
-            let out = report::make(p.request, &spec).map_err(|e| RpcError::new(code::IO, e))?;
-            Ok(json!({ "content": if html { report::inline_files(&out) } else { out.content }, "html": html }))
+            protocol::make_report(p.request, p.spec)
         }
         "text.diff" => protocol::text_diff(value),
         "text.merge" => protocol::text_merge(value),

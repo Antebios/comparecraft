@@ -58,8 +58,11 @@ desktop = [
 ]
 # The folder comparison engine (also built for WebAssembly, on in-memory folder trees).
 folders = ["dep:unicode-normalization"]
+# Comparison reports (also built for WebAssembly, from file contents the caller supplies).
+reports = ["folders", "dep:chrono"]
 native = [
     "folders",
+    "reports",
     "dep:comparecraft-menu",
     "dep:dirs",
     "dep:trash",
@@ -90,10 +93,17 @@ filetime = { version = "0.2", optional = true }
 regex = "1"
 tauri-plugin-clipboard-manager = { version = "2", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "webp", "ico", "tga", "pnm", "qoi"] }
-chrono = { version = "0.4.45", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
 font-kit = { version = "0.14", optional = true }
 ignore = { version = "0.4.35", optional = true }
+
+# WebAssembly builds use chrono only to format times: the module's host supplies the clock and time zone (report.rs),
+# so neither chrono's clock nor its wasm-bindgen imports are built.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chrono = { version = "0.4.45", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4.45", optional = true, default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 tempfile = "3"

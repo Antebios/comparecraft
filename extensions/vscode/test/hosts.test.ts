@@ -65,8 +65,8 @@ test("file URLs convert like Node's fileURLToPath", () => {
 test("policy: what each host and trust state allows", () => {
   // Folders are compared everywhere: by the helper, or by the WebAssembly engine on listed folders.
   for (const state of [desktop, restricted, ssh, web]) assert.equal(denial(state, "folder"), undefined);
-  // Reports are read-only (saving one is a file change); browser VS Code has no helper to make them.
-  for (const state of [desktop, restricted, ssh, web]) assert.equal(Boolean(denial(state, "reports")), state === web);
+  // Reports are read-only (saving one is a file change); without a helper the WebAssembly engine makes them.
+  for (const state of [desktop, restricted, ssh, web]) assert.equal(denial(state, "reports"), undefined);
   assert.equal(denial(desktop, "desktop"), undefined);
   assert.equal(denial(desktop, "save"), undefined);
   assert.equal(denial(desktop, "git"), undefined);
@@ -86,7 +86,7 @@ test("policy: what each host and trust state allows", () => {
   assert.ok(denial(desktop, "revealInOS", [VFS]));
   assert.equal(denial(desktop, "save", [VFS]), undefined);
   // Browser VS Code: comparisons only.
-  for (const operation of ["desktop", "git", "revealInOS", "reports"] as const) assert.ok(denial(web, operation), operation);
+  for (const operation of ["desktop", "git", "revealInOS"] as const) assert.ok(denial(web, operation), operation);
   assert.equal(denial(web, "save", ["file:///x"]), undefined);
   // Changing files from folder comparisons: everywhere once the workspace is trusted, through the provider
   // for virtual workspaces and in the browser.

@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import {
   backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, isSnapshotPath, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
   requireAbsolute, requireLines, requireObject, requireString, deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, SYNC_MODES, textFileFromBuffer,
-  titleOf, toolCommand, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
+  reportFiles, reportOmissions, titleOf, toolCommand, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
   type EmbeddedSessionRecord, type EmbeddedSpec, type ExternalTool, type FolderAction, type PlannedAction, type TextFileResult
 } from "./embeddedCore";
 import type { ComparisonEngine } from "./engine";
@@ -75,7 +75,7 @@ export interface WebviewCapabilities {
   readonly desktop: boolean;
   readonly revealInOS: boolean;
   readonly restricted: boolean;
-  /** Comparison reports (the helper makes them). */
+  /** Comparison reports (the helper or the WebAssembly engine makes them). */
   readonly reports: boolean;
   readonly folderOps: FolderOpsCapabilities;
   /** Names of the external tools (Open With) this panel may run, in `comparecraft.externalTools` order. */
@@ -125,6 +125,9 @@ export interface EmbeddedHost {
   /** Opens a file of this computer in its default application; false when nothing opened it. */
   openInOS(file: string): Promise<boolean>;
 }
+
+/** Most file contents a report made by the WebAssembly engine reads (`report.makeData`). */
+const MAX_REPORT_BYTES = 256 * 2 ** 20;
 
 const assertAllowed = (denial: Denial | undefined): void => {
   if (denial) throw new UnavailableError(denial.reason, denial.fix);
@@ -1163,24 +1166,49 @@ export class EmbeddedPanel {
       if (!this.saveTargets.has(pathKey(file))) throw new Error("Choose where to save the report in the Save As dialog.");
     }
     const helper = await this.owner.engine.helper();
-    if (!helper) {
-      throw new UnavailableError("Reports need the CompareCraft helper (comparecraft-backend), which isn't installed here. Install the CompareCraft desktop app, or set comparecraft.backendPath.");
-    }
-    if (!helper.supports("report.make")) throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't make reports.`);
-    const { request: local, names } = await this.localReportRequest(request);
-    const made = await this.backendRequest<{ content: string; html: boolean }>("report.make", { request: local, spec });
-    const content = names.reduce((text, [copy, original]) => made.html
-      ? htmlForms(copy).reduce((html, form) => html.split(form).join(escapeHtml(original)), text)
-      : text.split(copy).join(original), made.content);
+    const { content, html } = helper?.supports("report.make") ? await this.helperReport(request, spec) : await this.engineReport(request, spec);
     if (file !== undefined) {
       await vscode.workspace.fs.writeFile(toUri(file), utf8(content));
       return file;
     }
     if (target === "browser") {
-      await host.showReport({ content, html: made.html, title: typeof spec.title === "string" && spec.title.trim() ? spec.title.trim() : "CompareCraft Report" });
+      await host.showReport({ content, html, title: typeof spec.title === "string" && spec.title.trim() ? spec.title.trim() : "CompareCraft Report" });
       return "";
     }
     return content;
+  }
+
+  /** A report from the helper; virtual files are reported from local copies under their own names. */
+  private async helperReport(request: Record<string, unknown>, spec: Record<string, unknown>): Promise<{ content: string; html: boolean }> {
+    const { request: local, names } = await this.localReportRequest(request);
+    const made = await this.backendRequest<{ content: string; html: boolean }>("report.make", { request: local, spec });
+    const content = names.reduce((text, [copy, original]) => made.html
+      ? htmlForms(copy).reduce((html, form) => html.split(form).join(escapeHtml(original)), text)
+      : text.split(copy).join(original), made.content);
+    return { content, html: made.html };
+  }
+
+  /** A report from the WebAssembly engine (no helper here, as in VS Code for the Web) of file contents read here. */
+  private async engineReport(request: Record<string, unknown>, spec: Record<string, unknown>): Promise<{ content: string; html: boolean }> {
+    const wasm = await this.owner.engine.wasm();
+    if (!wasm.supports("report.makeData")) throw new UnavailableError("Reports need the CompareCraft helper (comparecraft-backend), which isn't installed here.");
+    const files: { path: string; length: number; modified?: number }[] = [];
+    const contents: Uint8Array[] = [];
+    let total = 0;
+    for (const file of new Set(reportFiles(request))) {
+      const data = await this.owner.files.readFile(file);
+      total += data.length;
+      if (total > MAX_REPORT_BYTES) throw new Error(`These files are too large to report on here (${MAX_REPORT_BYTES / 2 ** 20} MB in all at most).`);
+      const modified = (await this.owner.files.stat(file).catch(() => undefined))?.mtime;
+      files.push({ path: file, length: data.length, ...(typeof modified === "number" ? { modified } : {}) });
+      contents.push(data);
+    }
+    const data = new Uint8Array(total);
+    contents.reduce((at, bytes) => (data.set(bytes, at), at + bytes.length), 0);
+    const made = wasm.call<{ content: string; html: boolean }>("report.makeData", { request, spec, files }, data);
+    const omitted = reportOmissions(request, spec);
+    if (omitted.length) void vscode.window.showInformationMessage(`CompareCraft: without the helper, folder reports can't show ${omitted.join(" or ")}.`);
+    return made;
   }
 
   /** The request with local copies of virtual files, and the copies' original names. */

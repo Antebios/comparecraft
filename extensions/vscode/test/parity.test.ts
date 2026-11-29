@@ -162,3 +162,43 @@ test("table and quick comparisons of in-memory data match the helper's file meth
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("report.makeData matches report.make, local times included", { skip }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "cc-parity-"));
+  try {
+    const inputs: Record<string, string | Buffer> = {
+      "a.txt": "one\ntwo\nthree\n", "b.txt": "one\n2\nthree\nfour\n", "a.bin": Buffer.from([0, 1, 2, 3, 4, 5]), "b.bin": Buffer.from([0, 1, 9, 3, 5]),
+      "a.csv": "k,v\n1,x\n2,y\n", "b.csv": "k,v\n1,x\n2,z\n",
+    };
+    for (const [file, content] of Object.entries(inputs)) await writeFile(path.join(dir, file), content);
+    const at = (file: string) => path.join(dir, file);
+    // Only the time a report was made may differ.
+    const timeless = (text: string) => text.replace(/Produced: [\d/]+ [\d:]+ [AP]M/g, "Produced:");
+    const spec = (layout: string, options: string[], outputOptions: string[] = []) => ({ layout, options, title: null, outputOptions, css: null });
+    const report = async (request: Record<string, unknown>, files: string[], reportSpec: ReturnType<typeof spec>) => {
+      const native = await helper.request<{ content: string; html: boolean }>("report.make", { request, spec: reportSpec });
+      const supplied = files.map(file => ({ path: file, length: statSync(file).size, modified: Math.floor(statSync(file).mtimeMs) }));
+      const web = wasm.call<{ content: string; html: boolean }>("report.makeData", { request, spec: reportSpec, files: supplied }, Buffer.concat(files.map(file => readFileSync(file))));
+      assert.equal(web.html, native.html);
+      assert.equal(timeless(web.content), timeless(native.content), `${JSON.stringify(request).slice(0, 120)} ${reportSpec.layout}`);
+      return web.content;
+    };
+    const pair = (kind: string, ext: string) => ({ type: "pair", kind, left: at(`a.${ext}`), right: at(`b.${ext}`) });
+    const patch = await report(pair("text", "txt"), [at("a.txt"), at("b.txt")], spec("patch", ["patch-unified"]));
+    assert.match(patch, /^--- .*a\.txt\t\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{9} $/m);
+    await report(pair("text", "txt"), [at("a.txt"), at("b.txt")], spec("side-by-side", ["display-all"], ["html-color"]));
+    await report(pair("hex", "bin"), [at("a.bin"), at("b.bin")], spec("side-by-side", ["display-all"]));
+    await report(pair("table", "csv"), [at("a.csv"), at("b.csv")], spec("side-by-side", ["display-all"]));
+    const files = { type: "files", files: [["a.txt", at("a.txt"), at("b.txt")], ["a.csv", at("a.csv"), null]], leftBase: dir, rightBase: dir, forced: null };
+    await report(files, [at("a.txt"), at("b.txt"), at("a.csv")], spec("side-by-side", ["display-all"]));
+    // Folder reports format the items' times in local time (here across a daylight saving change in many zones).
+    const side = (size: number, modified: number) => ({ name: "x.txt", size, modified });
+    const root = { name: "", rel: "", dir: true, status: "diff", children: [
+      { name: "x.txt", rel: "x.txt", dir: false, status: "diff", newer: "right", left: side(1, 1_710_050_400_000), right: side(2, 1_730_613_600_000) }
+    ] };
+    const folder = await report({ type: "folder", root, leftBase: at("l"), rightBase: at("r"), options: {}, expanded: [""] }, [], spec("side-by-side", ["display-all"]));
+    assert.match(folder, /x\.txt/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
