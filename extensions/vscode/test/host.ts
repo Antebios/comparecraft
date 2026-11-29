@@ -233,7 +233,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   const SESSIONS = "comparecraft.embeddedSessions";
   const stored = panels.context.globalState.get<{ id: string; machine?: unknown }[]>(SESSIONS) ?? [];
   assert.deepEqual(stored.find(session => session.id === textSession.id)?.machine, { host: hostname() });
-  const remote = { ...textSession, id: "ssh-session", paths: ["/srv/a.txt", "/srv/b.txt"], machine: { remote: "ssh-remote", authority: "ssh-remote+build-box" } };
+  const remote = { ...textSession, id: "ssh-session", paths: ["/srv/a.txt", "/srv/b.txt"], machine: { remote: "ssh-remote", host: "build-box" } };
   await panels.context.globalState.update(SESSIONS, [...stored, remote]);
   const listed = await invoke("list_sessions", {}) as { id: string; savedOn?: string }[];
   assert.deepEqual(listed.filter(session => [textSession.id, remote.id].includes(session.id)).map(session => [session.id, session.savedOn]),

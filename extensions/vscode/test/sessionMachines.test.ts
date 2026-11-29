@@ -4,23 +4,22 @@ import type { EmbeddedSessionRecord } from "../src/embeddedCore";
 import { listForMachine, machineLabel, sameMachine, upsertForMachine, type SessionMachine } from "../src/sessionMachines";
 
 const local: SessionMachine = { host: "laptop" };
-const ssh: SessionMachine = { remote: "ssh-remote", authority: "ssh-remote+build-box", host: "build-box" };
-const hex = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("hex");
+const ssh: SessionMachine = { remote: "ssh-remote", host: "build-box" };
 
 test("sessions belong to the machine whose paths they name", () => {
-  // This computer's windows share their sessions; remotes are told apart by authority, else by host.
+  // This computer's windows share their sessions; remotes are told apart by name, else by host name.
   assert.equal(sameMachine({ host: "laptop" }, { host: "renamed" }), true);
   assert.equal(sameMachine(local, ssh), false);
-  assert.equal(sameMachine(ssh, { ...ssh, host: "other name" }), true);
-  assert.equal(sameMachine(ssh, { ...ssh, authority: "ssh-remote+db-box" }), false);
-  assert.equal(sameMachine({ remote: "wsl", host: "pc" }, { remote: "wsl", authority: "wsl+Ubuntu", host: "pc" }), true);
+  assert.equal(sameMachine(ssh, { ...ssh, host: "db-box" }), false);
+  // WSL distributions share Windows' host name; a rebuilt dev container gets a new one.
+  assert.equal(sameMachine({ remote: "wsl", name: "Ubuntu", host: "pc" }, { remote: "wsl", name: "Debian", host: "pc" }), false);
+  assert.equal(sameMachine({ remote: "dev-container", name: "/workspaces/api", host: "3f2a1c" }, { remote: "dev-container", name: "/workspaces/api", host: "9b8e7d" }), true);
   // Sessions saved before machines were recorded belong to every machine.
   assert.equal(sameMachine(undefined, ssh), true);
 
   assert.equal(machineLabel(ssh), "SSH: build-box");
-  assert.equal(machineLabel({ remote: "ssh-remote", authority: `ssh-remote+${hex({ hostName: "10.0.0.5", user: "me" })}` }), "SSH: 10.0.0.5");
-  assert.equal(machineLabel({ remote: "dev-container", authority: `dev-container+${hex({ hostPath: "/home/me/api" })}`, host: "3f2a1c" }), "Dev Container: api");
-  assert.equal(machineLabel({ remote: "wsl", authority: "wsl+Ubuntu-24.04" }), "WSL: Ubuntu-24.04");
+  assert.equal(machineLabel({ remote: "dev-container", name: "/workspaces/api", host: "3f2a1c" }), "Dev Container: api");
+  assert.equal(machineLabel({ remote: "wsl", name: "Ubuntu-24.04", host: "pc" }), "WSL: Ubuntu-24.04");
   assert.equal(machineLabel(local), "Local: laptop");
   assert.equal(machineLabel({ remote: "exotic" }), "exotic");
 });

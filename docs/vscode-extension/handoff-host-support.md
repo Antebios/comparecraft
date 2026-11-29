@@ -62,7 +62,7 @@ when its evidence is recorded. Planning is not implementation evidence.
 | H016 | H6 | done | Unit, parity, Electron, Restricted Mode, browser, VSIX and remote suites; CI workflow (first run: H020) |
 | H017 | H6 | done | README, manual page (screenshots refreshed), DEVELOPMENT, CHANGELOG, decisions, backend protocol, plan, folder roadmap. No new screenshots: environments differ only in available actions and messages |
 | H018 | H6 | done | This handoff |
-| H019 | H2 | pending | WSL on Windows: install the `linux-x64` package in a WSL window and repeat the remote checks (`test/remote.ts` expects `remoteName` `wsl`) |
+| H019 | H2 | pending | WSL on Windows: the [WSL checklist](#wsl-h019) (`test/remote.ts` expects `remoteName` `wsl` if run there) |
 | H020 | H6 | done | First run on PR #22 (run 46169716620): every job passed except Test (darwin-arm64), whose Restricted Mode launch hit macOS's socket path limit; the run on `5887af0` with the fix (run 46178272998) passed every job |
 | H021 | H6 | pending | Host tests of `linux-arm64`, `win32-arm64`, `darwin-x64` and Alpine packages on matching hardware (CI only builds them and checks the helpers) |
 | H022 | Folder B/E | done (automated); manual pending | Copy to Right/Left in folder panels ([folder roadmap](folder-comparison-roadmap.md#copy-to-rightleft-delivered)): requested after a Remote-SSH window offered no way to copy an item to the other side. Unit, integration (actual webview row menu), Restricted Mode, virtual workspace, browser, packaged, Remote-SSH and Dev Containers evidence below |
@@ -191,6 +191,62 @@ manual evidence. Redact hostnames and private paths.
 - **Release workflow trigger (pre-existing):** `release: created` doesn't fire for
   releases created with `GITHUB_TOKEN` (for example by the desktop build's
   `tauri-action` draft); create the release directly as DEVELOPMENT.md says.
+
+## Manual checklists
+
+The remote smoke test covers Remote-SSH and Dev Containers on Linux hosts. These
+environments need hardware or accounts CI doesn't have; record results in the
+evidence log. `extensions/vscode/scripts/create-test-folders.sh` creates sample
+folders in any of them.
+
+### WSL (H019)
+
+On Windows with a WSL distribution, install the `linux-x64` VSIX in a WSL window
+(**Extensions: Install from VSIX...** while connected), then:
+
+1. **CompareCraft: Check Embedded Backend** reports the bundled helper and "a
+   window connected to WSL".
+2. Compare folders under `~` and under `/mnt/c/...`; Copy to Right, Move,
+   Rename, New Folder and Touch work in both.
+3. Delete an item under `/mnt/c/...`: it is in the Windows Recycle Bin, with its
+   `C:\...` original location. Delete an item under `~`: it is in
+   `~/.local/share/Trash/files` with a `.trashinfo` record. Neither asks.
+4. Delete a symbolic link under `/mnt/c/...`: the link (not its target) goes to
+   the distribution's trash, or CompareCraft asks before deleting it permanently.
+5. With interop off (`[interop] enabled=false` in `/etc/wsl.conf`, then
+   `wsl --shutdown`), deleting an item under `/mnt/c/...` asks, then deletes it
+   permanently.
+6. Attributes on `/mnt/c/...`: changing the mode succeeds where the drive is
+   mounted with `metadata`, and otherwise reports the error per item.
+7. An external tool set in the WSL window's remote settings
+   (`comparecraft.externalTools`) runs inside the distribution.
+8. A session saved in the WSL window is listed as "WSL: <distribution>" in a
+   local window, and the local window's sessions as "Local: <computer>" in WSL.
+
+### Remote-SSH to a Windows host
+
+Install the `win32-x64` VSIX on the remote (VS Code installs a workspace
+extension on the SSH host), then: comparisons use the bundled helper; deleting
+puts items in the host's Recycle Bin without asking (PowerShell and
+`IFileOperation`; the first delete compiles a helper type, about a second);
+Attributes offers only read-only. Where PowerShell is in Constrained Language
+Mode or blocked (AppLocker), deleting asks, then deletes permanently.
+
+### openvscode-server or code-server
+
+Run a server (for example `docker run -p 127.0.0.1:3000:3000
+gitpod/openvscode-server`), open it in a browser, install the `linux-x64` VSIX
+and open a folder:
+
+1. The extension runs in the server's extension host (`vscode.env.remoteName`
+   is the server's `host:port`): **Check Embedded Backend** reports the bundled
+   helper and a remote window.
+2. Folder comparisons copy, move and delete on the server (its user's XDG trash),
+   Folder Sync and Merge, snapshots and reports work; View in Browser opens a
+   report tab; Reveal shows the Explorer view.
+3. External tools from the server's settings run on the server.
+4. Browser-only VS Code without a server (vscode.dev, github.dev) is covered by
+   `npm run test:web`.
 
 ## Environment on the Linux laptop
 

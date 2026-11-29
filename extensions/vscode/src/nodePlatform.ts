@@ -85,6 +85,7 @@ export function createNodePlatform(context: vscode.ExtensionContext, log: (line:
   return {
     kind: "node",
     hostName: os.hostname(),
+    ...(process.env.WSL_DISTRO_NAME ? { wslDistribution: process.env.WSL_DISTRO_NAME } : {}),
     files,
     helper,
     desktop,

@@ -9,8 +9,11 @@ import { upsertEmbeddedSession, type EmbeddedSessionRecord } from "./embeddedCor
 export interface SessionMachine {
   /** `vscode.env.remoteName`; absent in this computer's own windows. */
   readonly remote?: string;
-  /** Authority of the remote window's workspace folders (for example "ssh-remote+build-box"). */
-  readonly authority?: string;
+  /**
+   * What tells remotes of a kind apart where the host name can't: the WSL distribution (distributions share
+   * Windows' host name), a dev container's workspace folder (a rebuilt container gets a new host name).
+   */
+  readonly name?: string;
   /** Host name of the computer the extension ran on. */
   readonly host?: string;
 }
@@ -24,51 +27,27 @@ export function readMachine(value: unknown): SessionMachine | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const v = value as Record<string, unknown>;
   const field = (key: keyof SessionMachine) => (typeof v[key] === "string" && v[key] !== "" ? { [key]: v[key] as string } : {});
-  return { ...field("remote"), ...field("authority"), ...field("host") };
+  return { ...field("remote"), ...field("name"), ...field("host") };
 }
 
 /**
- * Whether a session saved on `saved` belongs to `current`: this computer's windows share their sessions; a remote
- * is the same remote authority, else the same kind of remote on the same host. A session of unknown machine
- * belongs to every machine.
+ * Whether a session saved on `saved` belongs to `current`: this computer's windows share their sessions; remotes
+ * of a kind are told apart by name, else by host name. A session of unknown machine belongs to every machine.
  */
 export function sameMachine(saved: SessionMachine | undefined, current: SessionMachine): boolean {
   if (!saved) return true;
   if ((saved.remote ?? "") !== (current.remote ?? "")) return false;
   if (!current.remote) return true;
-  if (saved.authority && current.authority) return saved.authority === current.authority;
+  if (saved.name && current.name) return saved.name === current.name;
   return (saved.host ?? "") === (current.host ?? "");
 }
 
-/** The name of a session's machine in lists: "SSH: build-box", "WSL: Ubuntu", "Local: laptop". */
+/** The name of a session's machine in lists: "SSH: build-box", "WSL: Ubuntu", "Dev Container: api", "Local: laptop". */
 export function machineLabel(machine: SessionMachine): string {
   if (!machine.remote) return machine.host ? `Local: ${machine.host}` : "Local";
   const kind = KINDS[machine.remote] ?? machine.remote;
-  const name = authorityName(machine.authority) ?? machine.host;
+  const name = machine.name?.split(/[\\/]/).filter(Boolean).pop() ?? machine.host;
   return name ? `${kind}: ${name}` : kind;
-}
-
-/** The readable part of a remote authority; some (containers, some SSH hosts) are hex-encoded JSON. */
-function authorityName(authority: string | undefined): string | undefined {
-  const plus = authority?.indexOf("+") ?? -1;
-  const part = plus >= 0 ? authority!.slice(plus + 1) : "";
-  if (!part) return undefined;
-  if (/^(?:[0-9a-f]{2}){8,}$/i.test(part)) {
-    try {
-      const json = JSON.parse(new TextDecoder().decode(Uint8Array.from(part.match(/../g)!, byte => parseInt(byte, 16)))) as Record<string, unknown>;
-      if (typeof json.hostName === "string") return json.hostName;
-      // Dev containers: the folder the container was opened from.
-      if (typeof json.hostPath === "string") return json.hostPath.split(/[\\/]/).filter(Boolean).pop();
-      return undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  try {
-    return decodeURIComponent(part);
-  } catch {
-    return part;
-  }
 }
 
 /** A stored session as lists show it: without its machine, and labeled `savedOn` when another machine saved it. */

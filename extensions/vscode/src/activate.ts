@@ -365,11 +365,12 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
     },
     spawnTool: platform.spawnTool,
     machine() {
-      // Remote windows' workspace folders name the remote ("ssh-remote+build-box", "wsl+Ubuntu", ...).
-      const authority = vscode.env.remoteName ? vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === "vscode-remote")?.uri.authority : undefined;
+      // Remote extension hosts don't see the remote authority (their workspace URIs are file URIs).
+      const remote = vscode.env.remoteName;
+      const name = remote === "wsl" ? platform.wslDistribution : remote === "dev-container" ? vscode.workspace.workspaceFolders?.[0]?.uri.path : undefined;
       return {
-        ...(vscode.env.remoteName ? { remote: vscode.env.remoteName } : {}),
-        ...(authority ? { authority } : {}),
+        ...(remote ? { remote } : {}),
+        ...(name ? { name } : {}),
         ...(platform.hostName ? { host: platform.hostName } : {})
       };
     },
