@@ -645,7 +645,7 @@ async function snapshots(api: TestApi, directory: string): Promise<void> {
     // Compare Selected treats a snapshot and a folder as a folder comparison; the snapshot is never changed.
     await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", vscode.Uri.file(snap), [vscode.Uri.file(snap), vscode.Uri.file(folder)]);
     const compared = await until("the snapshot comparison", () => panels.all.find(item => !opened.has(item)));
-    assert.deepEqual([compared.state.spec.kind, compared.state.spec.paths], ["folder", [snap, folder]]);
+    assert.deepEqual([compared.state.spec.kind, compared.state.spec.paths.map(pathKey)], ["folder", [snap, folder].map(pathKey)]);
     type Tree = { rel: string; status: string; children?: Tree[] };
     const flat = (node: Tree): string[] => (node.children ?? []).flatMap(child => [`${child.rel} ${child.status}`, ...flat(child)]);
     const compareInvoke = (cmd: string, args: Record<string, unknown>) => compared.handle("invoke", { cmd, args });
@@ -783,7 +783,9 @@ async function folderMerge(panels: EmbeddedPanels, directory: string): Promise<v
   const panel = await until("the merge panel", () => panels.all.find(item => !before.has(item)));
   const opened = new Set(panels.all);
   try {
-    assert.deepEqual([panel.state.spec.kind, panel.state.spec.paths], ["fmerge", [left, right, "", left]]);
+    // Explorer URIs become paths as VS Code spells them (a lower-case drive letter on Windows).
+    const key = (file: string) => file && pathKey(file);
+    assert.deepEqual([panel.state.spec.kind, panel.state.spec.paths.map(key)], ["fmerge", [left, right, "", left].map(key)]);
     assert.equal(panel.panel.title, "Folder Merge: merge-left ↔ merge-right");
     assert.equal((await panel.handle("capabilities", {}) as { folderOps: { merge: boolean } }).folderOps.merge, true);
     const invoke = (cmd: string, args: Record<string, unknown>) => panel.handle("invoke", { cmd, args });

@@ -4,7 +4,7 @@ import { UnavailableError } from "../src/errors";
 import type { EntryType, FileAccess, FileInfo } from "../src/fileAccess";
 import { crc32, listTree, pairVerdicts, placePlan, refreshTree, type FolderTree } from "../src/folderTrees";
 
-/** Files and folders in memory, under URI-style roots; counts reads. */
+/** Files and folders in memory under `mem:` URIs (a one-letter scheme would be a drive letter on Windows); counts reads. */
 function memory(items: Record<string, string | null>, mtime = 1000) {
   const reads: string[] = [];
   const files = new Map(Object.entries(items).map(([path, text]) => [path, text]));
@@ -36,31 +36,31 @@ function memory(items: Record<string, string | null>, mtime = 1000) {
 const quiet = { report: () => undefined, cancelled: () => false };
 
 test("folders are listed as snapshot trees, within limits", async () => {
-  const { access } = memory({ "m:/l": null, "m:/l/a.txt": "aa", "m:/l/sub": null, "m:/l/sub/b.txt": "b", "m:/l/sub/deep": null });
-  const tree = await listTree(access, "m:/l", quiet, 42, { crc: true });
-  assert.deepEqual([tree.format, tree.root, tree.created], ["comparecraft-snapshot", "m:/l", 42]);
+  const { access } = memory({ "mem:/l": null, "mem:/l/a.txt": "aa", "mem:/l/sub": null, "mem:/l/sub/b.txt": "b", "mem:/l/sub/deep": null });
+  const tree = await listTree(access, "mem:/l", quiet, 42, { crc: true });
+  assert.deepEqual([tree.format, tree.root, tree.created], ["comparecraft-snapshot", "mem:/l", 42]);
   assert.deepEqual(tree.entries.map(entry => [entry.rel, entry.dir, entry.size]).sort(), [["a.txt", false, 2], ["sub", true, 0], ["sub/b.txt", false, 1], ["sub/deep", true, 0]]);
   assert.equal(tree.entries.find(entry => entry.rel === "a.txt")?.crc, crc32(new TextEncoder().encode("aa")));
-  await assert.rejects(listTree(access, "m:/l", quiet, 0, { limits: { maxFiles: 1, maxDepth: 64 } }), (error: unknown) => error instanceof UnavailableError && /more than 1 files/.test(error.message));
-  await assert.rejects(listTree(access, "m:/l", quiet, 0, { limits: { maxFiles: 10, maxDepth: 1 } }), /levels deep/);
-  await assert.rejects(listTree(access, "m:/l", { report: () => undefined, cancelled: () => true }, 0), /cancelled/);
+  await assert.rejects(listTree(access, "mem:/l", quiet, 0, { limits: { maxFiles: 1, maxDepth: 64 } }), (error: unknown) => error instanceof UnavailableError && /more than 1 files/.test(error.message));
+  await assert.rejects(listTree(access, "mem:/l", quiet, 0, { limits: { maxFiles: 10, maxDepth: 1 } }), /levels deep/);
+  await assert.rejects(listTree(access, "mem:/l", { report: () => undefined, cancelled: () => true }, 0), /cancelled/);
   // Refreshing items lists them again.
-  access.stat = (original => async (path: string) => (path === "m:/l/sub/b.txt" ? { type: "file", size: 9, mtime: 5, readOnly: false } : original(path)))(access.stat.bind(access));
+  access.stat = (original => async (path: string) => (path === "mem:/l/sub/b.txt" ? { type: "file", size: 9, mtime: 5, readOnly: false } : original(path)))(access.stat.bind(access));
   const refreshed = await refreshTree(access, tree, ["sub"], quiet);
   assert.deepEqual(refreshed.entries.filter(entry => entry.rel.startsWith("sub")).map(entry => [entry.rel, entry.size]).sort(), [["sub", 0], ["sub/b.txt", 9], ["sub/deep", 0]]);
 });
 
 test("contents are compared per pair: bytes for CRC and binary criteria, the rules verdict for rules", async () => {
   const { access, reads } = memory({
-    "m:/l": null, "m:/r": null, "m:/l/x": null, "m:/r/y": null,
-    "m:/l/same.txt": "same", "m:/r/same.txt": "same",
-    "m:/l/size.txt": "short", "m:/r/size.txt": "longer text",
-    "m:/l/ws.txt": "a  b", "m:/r/ws.txt": "a b",
-    "m:/l/Case.TXT": "c", "m:/r/case.txt": "c",
-    "m:/l/x/moved.txt": "m", "m:/r/y/moved.txt": "m",
-    "m:/l/only.txt": "o"
+    "mem:/l": null, "mem:/r": null, "mem:/l/x": null, "mem:/r/y": null,
+    "mem:/l/same.txt": "same", "mem:/r/same.txt": "same",
+    "mem:/l/size.txt": "short", "mem:/r/size.txt": "longer text",
+    "mem:/l/ws.txt": "a  b", "mem:/r/ws.txt": "a b",
+    "mem:/l/Case.TXT": "c", "mem:/r/case.txt": "c",
+    "mem:/l/x/moved.txt": "m", "mem:/r/y/moved.txt": "m",
+    "mem:/l/only.txt": "o"
   });
-  const [l, r] = [await listTree(access, "m:/l", quiet, 0), await listTree(access, "m:/r", quiet, 0)];
+  const [l, r] = [await listTree(access, "mem:/l", quiet, 0), await listTree(access, "mem:/r", quiet, 0)];
   const rules = (a: Uint8Array, b: Uint8Array) => (new TextDecoder().decode(a).replace(/\s+/g, " ") === new TextDecoder().decode(b).replace(/\s+/g, " ") ? 12 : 13);
   assert.deepEqual(await pairVerdicts(access, l, r, "timesize", {}, rules, quiet), {});
   const binary = await pairVerdicts(access, l, r, "binary", {}, rules, quiet);
