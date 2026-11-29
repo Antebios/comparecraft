@@ -10,13 +10,14 @@ the Web. See [Where CompareCraft works](#where-comparecraft-works).
 
 Prefer a separate window? Open comparisons in the optional
 [CompareCraft desktop app](https://github.com/Antebios/comparecraft/releases).
-Folder panels inside VS Code are comparison-only; use the desktop app for folder operations.
+Folder panels inside VS Code compare folders and copy files and folders to the other
+side; use the desktop app for other folder operations.
 
 ### Folder comparison roadmap
 
 The
 [folder comparison roadmap](../../docs/vscode-extension/folder-comparison-roadmap.md)
-documents the comparison-only folder panels and future full folder workflows.
+documents the folder panels and future full folder workflows.
 
 ## Screenshots
 
@@ -38,8 +39,10 @@ documents the comparison-only folder panels and future full folder workflows.
 
 Folder results come from saved disk contents. Folders are colored separately on
 each side by what they contain, files moved or renamed between the sides are
-marked **⇌**, and items your `.gitignore` files ignore are left out. Use
-**Open in Desktop App** for folder operations.
+marked **⇌**, and items your `.gitignore` files ignore are left out. Right-click
+a row and choose **Copy to Right** or **Copy to Left** (or use **Copy ⇒** and
+**⇐ Copy** on the toolbar) to copy files and folders to the other side. Use
+**Open in Desktop App** for other folder operations.
 
 ### Choose a comparison method and scope
 
@@ -92,17 +95,19 @@ currently visible lines.
 | Virtual workspaces (for example a GitHub repository opened without cloning) | Yes; saved where the provider allows it | Yes, from a temporary copy | No | No |
 | VS Code for the Web (vscode.dev, github.dev) | Yes, with a built-in WebAssembly engine | No | No | No |
 
-- **Restricted Mode:** CompareCraft compares read-only. Saving, Git commands (a
-  repository's Git configuration can run programs) and the desktop app wait until
-  you trust the folder (**Workspaces: Manage Workspace Trust**); open CompareCraft
-  tabs update when you do.
+- **Restricted Mode:** CompareCraft compares read-only. Saving, copying between
+  compared folders, Git commands (a repository's Git configuration can run
+  programs) and the desktop app wait until you trust the folder
+  (**Workspaces: Manage Workspace Trust**); open CompareCraft tabs update when you do.
 - **Remote windows:** CompareCraft runs on the remote computer, next to your files,
-  with the helper for that computer's platform. The desktop app runs on your local
+  with the helper for that computer's platform; folder panels compare and copy files
+  there. The desktop app runs on your local
   computer and can't open remote files, so comparisons always open in VS Code.
   **Show in File Manager** becomes **Reveal in Explorer View**.
 - **Virtual workspaces:** files are read and saved through VS Code. To compare two
   folders, CompareCraft first copies them to a temporary local folder (up to 20,000
   files and 512 MB in total) and compares the copies; refreshing copies them again.
+  Copying files between the two folders isn't available there.
   Git commands need a working tree on disk: clone the repository.
 - **VS Code for the Web:** text, binary (Hex), CSV/TSV (Table) and picture
   comparisons run in your browser with CompareCraft's WebAssembly engine. Folder
@@ -196,8 +201,15 @@ before comparing their folders in the desktop app.
   **CompareCraft: Open Saved Folder Session...**. Presets and sessions are stored
   separately from the desktop app. Window reload restores paths and options and
   recomputes the tree, rather than restoring stale comparison results.
-- Copy, move, delete, rename, touch, synchronization, folder merge, snapshots,
-  reports and external Open With are not available in folder panels. Use
+- **Copy to Right** and **Copy to Left** (row menu, **Copy ⇒** and **⇐ Copy** on
+  the toolbar, Ctrl+R and Ctrl+L) copy the selected files and folders to the other
+  side, as in the desktop app: a copied folder merges into an existing one, copies
+  keep their modification times, and replacing a newer file asks first. An item
+  with unsaved changes in VS Code isn't copied until you save or revert them. Copies stay
+  inside the compared folders, never write through symbolic links, and never
+  replace a file with a folder or a folder with a file.
+- Move, delete, rename, touch, synchronization, folder merge, snapshots, reports
+  and external Open With are not available in folder panels. Use
   **Open Folder Comparison in Desktop App** explicitly for full folder workflows.
 
 The helper must advertise protocol-v1 `folder.compare`, `folder.compareItems`
@@ -303,7 +315,7 @@ start-up, and errors.
 | A view offers to open in the desktop app | Your installed app does not support that view inside VS Code yet. Update CompareCraft. |
 | **Respect .gitignore files** or **Detect moved and renamed files** is disabled | The installed desktop app is older than the extension. Update CompareCraft to use these options. |
 | A CompareCraft shortcut runs a VS Code command too, or a VS Code shortcut does nothing in a CompareCraft tab | CompareCraft handles the keys its current view uses (see [Keyboard shortcuts](#keyboard-shortcuts)). Click outside the tab, or use the Command Palette (`Ctrl+Shift+P`). |
-| A command says it isn't available here | See [Where CompareCraft works](#where-comparecraft-works). In Restricted Mode, trust the folder to save, use Git or open the desktop app. |
+| A command says it isn't available here | See [Where CompareCraft works](#where-comparecraft-works). In Restricted Mode, trust the folder to save, copy between folders, use Git or open the desktop app. |
 | Save in a CompareCraft tab is refused | The file changed in an editor or on disk after the tab loaded it, or (merge tabs) the result file has unsaved edits elsewhere. Save or revert, click **Refresh**, then save. |
 | Resolve Conflict is refused | Binary, symbolic link, submodule, and modify/delete conflicts must be resolved with Git directly. |
 | Git's terminal tools do not use CompareCraft | Run **Configure as Git Merge/Diff Tool...** for the repository, and rerun it if you move the desktop app. |
@@ -313,7 +325,8 @@ start-up, and errors.
 - The desktop app can't be used from remote windows, virtual workspaces or
   VS Code for the Web; comparisons open in VS Code there. See
   [Where CompareCraft works](#where-comparecraft-works).
-- Folder sync and folder merge require the desktop app; embedded folders are comparison-only.
+- Folder panels copy files and folders to the other side but don't move, delete,
+  rename or synchronize them; folder sync and folder merge require the desktop app.
 - Binary (Hex), CSV/TSV (Table), Picture, and Patch views are read-only inside
   VS Code. Table and Picture views support files up to 64 MB.
 - Unsaved files, Git revisions, and clipboard content are always compared as text.

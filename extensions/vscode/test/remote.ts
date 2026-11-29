@@ -64,7 +64,7 @@ async function checks(folder: string, log: (line: string) => Promise<void>): Pro
 
   assert.match(api.denial("desktop")?.reason ?? "", /connected to/);
   assert.ok(api.denial("revealInOS"), "the local file manager can't show remote files");
-  for (const operation of ["save", "git", "folder"] as const) assert.equal(api.denial(operation), undefined, operation);
+  for (const operation of ["save", "git", "folder", "copy"] as const) assert.equal(api.denial(operation), undefined, operation);
 
   const opened = (before: Set<EmbeddedPanel>) => until("a new panel", () => api.embedded.all.find(panel => !before.has(panel)));
   const work = path.join(folder, "compare");
@@ -86,7 +86,7 @@ async function checks(folder: string, log: (line: string) => Promise<void>): Pro
   assert.equal(loaded.readOnly, false);
   await invoke(text, "save_text", { path: a, lines: ["one", "saved"], finalNewline: true });
   assert.equal(await readFile(a, "utf8"), "one\nsaved\n");
-  assert.deepEqual(await text.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false });
+  assert.deepEqual(await text.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderCopy: false });
   // Explorer drops arrive as vscode-remote URIs and become paths on the remote host.
   assert.deepEqual(await text.handle("dropPaths", { uris: [`vscode-remote://${expected.authority}${b}`] }), [b]);
   text.panel.dispose();
@@ -102,8 +102,17 @@ async function checks(folder: string, log: (line: string) => Promise<void>): Pro
   const scan = await invoke(folderPanel, "compare_folders", { left, right, options }) as { summary: { files: number; diff: number; leftOnly: number } };
   assert.equal(scan.summary.diff, 1);
   assert.equal(scan.summary.leftOnly, 1);
+  // Copy to Right, as from the folder view's row menu, writes on the remote host.
+  assert.equal((await folderPanel.handle("capabilities", {}) as { folderCopy: boolean }).folderCopy, true);
+  const copied = await invoke(folderPanel, "execute_actions", {
+    actions: [{ op: "copy", from: path.join(left, "only.txt"), to: path.join(right, "only.txt"), rel: "only.txt", dir: false, size: 5 }], useTrash: true, backup: null
+  });
+  assert.deepEqual(copied, [{ rel: "only.txt", op: "copy", ok: true }]);
+  assert.equal(await readFile(path.join(right, "only.txt"), "utf8"), "left\n");
+  const rescan = await invoke(folderPanel, "compare_folders", { left, right, options }) as { summary: { leftOnly: number } };
+  assert.equal(rescan.summary.leftOnly, 0);
   folderPanel.panel.dispose();
-  await log("PASS: embedded folder comparison scans remote folders with the bundled helper.");
+  await log("PASS: embedded folder comparison scans remote folders with the bundled helper and copies files to the other side on the remote host.");
 
   const git = promisify(execFile);
   const repo = path.join(folder, "repo");

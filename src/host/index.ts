@@ -36,6 +36,8 @@ export interface HostCapabilities {
   readonly revealInOS: boolean;
   /** VS Code Restricted Mode: comparisons are read-only. */
   readonly restricted: boolean;
+  /** Copy to Right/Left in folder views that are otherwise comparison-only (`folderComparisonOnly`). */
+  readonly folderCopy: boolean;
 }
 
 export interface Host {
@@ -81,6 +83,7 @@ export const isEmbedded = () => current?.name === "vscode";
 export const canOpenDesktop = () => current?.capabilities?.().desktop ?? true;
 export const revealsInOS = () => current?.capabilities?.().revealInOS ?? true;
 export const folderComparisonOnly = () => current?.folderComparisonOnly === true;
+export const canCopyFolderItems = () => current?.capabilities?.().folderCopy ?? true;
 export const openDesktopFolder = (): Promise<void> => {
   const action = host().openDesktopFolder;
   if (!action) return Promise.reject(new Error("Desktop folder launch is unavailable."));

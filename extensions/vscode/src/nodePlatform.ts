@@ -7,6 +7,7 @@ import type { LocalResource } from "./contracts";
 import { desktopViewArguments } from "./desktopArgs";
 import { discoverDesktop, locateBackend } from "./discovery";
 import { errorText } from "./errors";
+import { copyItem } from "./folderCopy";
 import { executableSetting, registerGitCommands } from "./gitCommands";
 import { NodeHelper } from "./helper";
 import { NodeFiles } from "./nodeFiles";
@@ -84,6 +85,7 @@ export function createNodePlatform(context: vscode.ExtensionContext, log: (line:
     helper,
     desktop,
     folderCopies,
+    folderWriter: { copy: copyItem },
     wasmBytes: () => readFile(path.join(context.extensionPath, "media", "engine", "comparecraft-engine.wasm")).catch(error => {
       throw new Error(`The CompareCraft WebAssembly engine is missing from this extension (${errorText(error)}). Run npm run build:engine in extensions/vscode.`);
     }),

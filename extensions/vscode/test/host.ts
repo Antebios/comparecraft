@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import assert from "node:assert/strict";
-import { mkdir, writeFile, readFile, realpath } from "node:fs/promises";
+import { mkdir, writeFile, readFile, realpath, stat, utimes } from "node:fs/promises";
 import path from "node:path";
 import type { TestApi } from "../src/activate";
 import type { EmbeddedPanel, EmbeddedPanels } from "../src/embedded";
@@ -262,6 +262,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await invoke("save_text", { path: created, lines: ["new"], finalNewline: true });
   assert.equal(await readText(created), "new\n");
   await assert.rejects(invoke("compare_folders", {}), /Invalid left folder/);
+  await assert.rejects(invoke("execute_actions", { actions: [] }), /not available/);
   await assert.rejects(panel.handle("openUrl", { url: "file:///etc/passwd" }), /Refusing/);
   console.log("PASS: embedded saves go through VS Code documents, keep CRLF, use unsaved buffers, and reject stale writes after editor or disk changes.");
 
@@ -300,6 +301,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await fileViews(panels, directory);
   await folderViews(panels, directory);
   await folderUi(panels, directory);
+  await folderCopy(panels, directory);
   await virtualWorkspace(api);
   // A bundled helper can't be taken away; the universal package covers the WebAssembly fallback.
   if (bundled) console.log("SKIP: WebAssembly fallback (this package bundles the helper).");
@@ -382,7 +384,7 @@ async function folderViews(panels: EmbeddedPanels, directory: string): Promise<v
   assert.equal(orphan.received.includes("compare_folders"), false, "an empty side is a chooser, not a scan of an empty path");
   orphan.panel.dispose();
   await assert.rejects(parent.handle("openTab", { kind: "folder", paths: [a, right], options: {} }), /Not a folder/);
-  for (const command of ["execute_actions", "plan_sync", "compare_folder_merge", "make_report", "save_snapshot", "rename_item", "touch_items", "save_text"]) {
+  for (const command of ["plan_sync", "compare_folder_merge", "make_report", "save_snapshot", "rename_item", "touch_items", "save_text"]) {
     await assert.rejects(invoke(command, {}), /not available/);
   }
   const session = { id: `test-${Date.now()}`, name: "Integration folder", kind: "folder", paths: [left, right],
@@ -445,7 +447,8 @@ async function folderViews(panels: EmbeddedPanels, directory: string): Promise<v
 }
 
 function folderProbe(panel: EmbeddedPanel) {
-  const replies = new Map<number, { gutter: string; notice: boolean; summary: string; theme: string; body: string }>();
+  type Reply = { gutter: string; notice: boolean; summary: string; theme: string; menu: string[]; toolbar: string[]; modal: string; width: number; layout: string; body: string };
+  const replies = new Map<number, Reply>();
   let id = 0;
   const listener = panel.panel.webview.onDidReceiveMessage(message => {
     if (message?.type === "folder-test-result") replies.set(message.id, message.value);
@@ -457,26 +460,42 @@ function folderProbe(panel: EmbeddedPanel) {
   const script = `<script nonce="${nonce}">
     const acquire = window.acquireVsCodeApi;
     let testApi;
+    const handled = new Set();
     window.acquireVsCodeApi = () => (testApi = acquire());
     window.addEventListener("message", event => {
       const m = event.data;
       if (m?.type !== "folder-test-probe" || !testApi) return;
-      const row = [...document.querySelectorAll(".frow")].find(r => r.textContent.includes("item.txt"));
-      if (m.action === "open" && row) {
+      const row = [...document.querySelectorAll(".frow")].find(r => r.textContent.includes(m.name || "item.txt"));
+      // The runner repeats a request until it gets an answer; act only once per request.
+      const act = !handled.has(m.id);
+      handled.add(m.id);
+      if (act && m.action === "open" && row) {
         row.dispatchEvent(new MouseEvent("mousedown", {bubbles:true,button:0}));
         row.dispatchEvent(new MouseEvent("click", {bubbles:true,button:0}));
         row.dispatchEvent(new MouseEvent("dblclick", {bubbles:true,button:0}));
       }
-      if (m.action === "compare") document.querySelector(".preset-run-wrap button")?.click();
-      if (m.action === "selectAll") document.body.dispatchEvent(new KeyboardEvent("keydown", {key:"a",code:"KeyA",ctrlKey:${process.platform !== "darwin"},metaKey:${process.platform === "darwin"},bubbles:true}));
-      if (m.action === "refresh") {
+      if (act && m.action === "compare") document.querySelector(".preset-run-wrap button")?.click();
+      if (act && m.action === "selectAll") document.body.dispatchEvent(new KeyboardEvent("keydown", {key:"a",code:"KeyA",ctrlKey:${process.platform !== "darwin"},metaKey:${process.platform === "darwin"},bubbles:true}));
+      if (act && m.action === "refresh") {
         [...document.querySelectorAll("button")].find(b => /Refresh/i.test(b.title + " " + b.getAttribute("aria-label")))?.click();
       }
+      if (act && m.action === "menu" && row) {
+        const r = row.getBoundingClientRect(), at = {bubbles:true,button:2,clientX:r.left + 4,clientY:r.top + 4};
+        row.dispatchEvent(new MouseEvent("mousedown", at));
+        row.dispatchEvent(new MouseEvent("contextmenu", at));
+      }
+      if (act && m.action === "choose") [...document.querySelectorAll(".ctx-menu .menu-item")].find(item => item.querySelector(".mi-label")?.textContent === m.label)?.click();
+      if (act && m.action === "start") document.querySelector(".modal button[type=submit]")?.click();
       testApi.postMessage({type:"folder-test-result",id:m.id,value:{
         gutter:row?.querySelector(".fstatus")?.textContent?.trim() ?? "",
         notice:document.body.textContent.includes("Folder comparison reads saved files on disk."),
         summary:document.querySelector(".statusbar")?.textContent ?? "",
         theme:document.body.className,
+        menu:[...document.querySelectorAll(".ctx-menu .mi-label")].map(label => label.textContent),
+        toolbar:[...document.querySelectorAll(".toolbar button")].map(button => button.title),
+        modal:document.querySelector(".modal")?.textContent ?? "",
+        width:innerWidth,
+        layout:innerWidth + "x" + innerHeight + " " + document.visibilityState + " row " + JSON.stringify(row?.getBoundingClientRect() ?? null),
         body:document.body.innerText.slice(0, 2000)
       }});
     });
@@ -484,11 +503,11 @@ function folderProbe(panel: EmbeddedPanel) {
   const instrumented = html.replace("</head>", `${script}</head>`);
   panel.panel.webview.html = instrumented;
   return {
-    async request(action = "snapshot") {
+    async request(action = "snapshot", extra: Record<string, string> = {}) {
       const token = ++id;
       return until(`folder UI probe ${action}`, async () => {
         if (replies.has(token)) return replies.get(token);
-        await panel.panel.webview.postMessage({ type: "folder-test-probe", id: token, action });
+        await panel.panel.webview.postMessage({ type: "folder-test-probe", id: token, action, ...extra });
         return replies.get(token);
       }, 30000);
     },
@@ -576,5 +595,103 @@ async function folderUi(panels: EmbeddedPanels, directory: string): Promise<void
     await workbench.update("colorTheme", theme, vscode.ConfigurationTarget.Global);
     probe.dispose();
     parent.panel.dispose();
+  }
+}
+
+/** Copy to Right/Left: the host's checks, copies the helper then sees as the same, and the actual folder UI. */
+async function folderCopy(panels: EmbeddedPanels, directory: string): Promise<void> {
+  const left = path.join(directory, "copy-left"), right = path.join(directory, "copy-right");
+  await mkdir(path.join(left, "tree", "sub"), { recursive: true });
+  await mkdir(path.join(right, "tree"), { recursive: true });
+  // Mid-millisecond times are stored exactly by every Node version (see folderCopy.ts).
+  const when = Date.UTC(2021, 4, 6, 7, 8, 9, 1);
+  const write = async (file: string, text: string, ms = when) => {
+    await writeFile(file, text);
+    await utimes(file, (ms + 0.5) / 1000, (ms + 0.5) / 1000);
+  };
+  await write(path.join(left, "new.txt"), "new\n");
+  await write(path.join(left, "tree", "a.txt"), "a\n", when + 1000);
+  await write(path.join(left, "tree", "sub", "b.txt"), "b\n", when + 2000);
+  await write(path.join(right, "tree", "keep.txt"), "keep\n");
+  await write(path.join(left, "edited.txt"), "left\n");
+  await write(path.join(right, "edited.txt"), "right\n");
+  const panel = panels.open({ kind: "folder", paths: [left, right], titles: [], readOnly: [true, true], options: {} });
+  const invoke = (cmd: string, args: Record<string, unknown>) => panel.handle("invoke", { cmd, args });
+  type Tree = { rel: string; status: string; children?: Tree[] };
+  const statuses = (node: Tree): Record<string, string> =>
+    Object.fromEntries((node.children ?? []).flatMap(child => [[child.rel, child.status], ...Object.entries(statuses(child))]));
+  // Zero tolerance: a copy that lost its modification time would show as different.
+  const compare = async () => statuses((await invoke("compare_folders", { left, right, options: { criteria: "timesize", timeToleranceSecs: 0 } }) as { root: Tree }).root);
+  const copy = (from: string, to: string, rel: string) => ({ op: "copy", from, to, rel, dir: false, size: 0 });
+  try {
+    assert.equal((await panel.handle("capabilities", {}) as { folderCopy: boolean }).folderCopy, true);
+    const before = await compare();
+    assert.deepEqual([before["new.txt"], before["tree/a.txt"], before["tree/keep.txt"]], ["left", "left", "right"]);
+    const info = await invoke("item_info", { paths: [path.join(left, "new.txt"), path.join(right, "new.txt")] }) as { exists: boolean; dir: boolean; size: number; modified: number | null }[];
+    assert.deepEqual(info.map(item => [item.exists, item.dir, item.size, item.modified]), [[true, false, 4, when], [false, false, 0, null]]);
+    await assert.rejects(invoke("item_info", { paths: [path.join(directory, "elsewhere.txt")] }), /not inside the compared folders/);
+
+    const results = await invoke("execute_actions", {
+      actions: [copy(path.join(left, "new.txt"), path.join(right, "new.txt"), "new.txt"), copy(path.join(left, "tree"), path.join(right, "tree"), "tree")],
+      useTrash: true, backup: null
+    });
+    assert.deepEqual(results, [{ rel: "new.txt", op: "copy", ok: true }, { rel: "tree", op: "copy", ok: true }]);
+    assert.equal(await readFile(path.join(right, "tree", "sub", "b.txt"), "utf8"), "b\n");
+    assert.equal(Math.floor((await stat(path.join(right, "new.txt"))).mtimeMs), when);
+    const after = await compare();
+    assert.deepEqual([after["new.txt"], after["tree/a.txt"], after["tree/sub/b.txt"], after["tree/keep.txt"], after["edited.txt"]], ["same", "same", "same", "right", "diff"],
+      "folders merge into the other side and copies keep their times");
+
+    await assert.rejects(invoke("execute_actions", { actions: [{ ...copy(path.join(left, "new.txt"), path.join(right, "new.txt"), "new.txt"), op: "delete" }] }), /"delete" isn't available/);
+    await assert.rejects(invoke("execute_actions", { actions: [copy(path.join(left, "new.txt"), path.join(directory, "elsewhere.txt"), "new.txt")] }), /from one compared folder into the other/);
+    await assert.rejects(invoke("execute_actions", { actions: [], backup: { kind: "bak", dir: null } }), /Backups/);
+    // Unsaved edits are never overwritten or copied from disk behind the editor's back.
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(right, "edited.txt")));
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(document.uri, new vscode.Position(0, 0), "unsaved ");
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    const refused = await invoke("execute_actions", { actions: [copy(path.join(left, "edited.txt"), path.join(right, "edited.txt"), "edited.txt")] }) as { ok: boolean; error?: string }[];
+    assert.equal(refused[0]?.ok, false);
+    assert.match(refused[0]?.error ?? "", /edited\.txt has unsaved changes in VS Code/);
+    assert.equal(await readFile(path.join(right, "edited.txt"), "utf8"), "right\n");
+    await vscode.window.showTextDocument(document);
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    await until("the unsaved edit to be reverted", () => !document.isDirty);
+    console.log("PASS: folder panels copy files and folders to the other side with their times, merge folders, and refuse other operations, other folders, backups and unsaved files.");
+  } finally {
+    panel.panel.dispose();
+  }
+
+  const uiLeft = path.join(directory, "ui-copy-left"), uiRight = path.join(directory, "ui-copy-right");
+  await mkdir(uiLeft);
+  await mkdir(uiRight);
+  await writeFile(path.join(uiLeft, "only.txt"), "copied by the folder view\n");
+  // Test windows are small; clicks must land on a side of a laid-out row, as a user's do.
+  for (const command of ["workbench.action.closeSidebar", "workbench.action.closeAuxiliaryBar", "workbench.action.closePanel"]) {
+    await Promise.resolve(vscode.commands.executeCommand(command)).catch(() => undefined);
+  }
+  const ui = panels.open({ kind: "folder", paths: [uiLeft, uiRight], titles: [], readOnly: [true, true], options: {} });
+  await until("folder panel HTML", () => ui.panel.webview.html.includes('nonce="'));
+  const probe = folderProbe(ui);
+  const row = { name: "only.txt" };
+  try {
+    await until("the left-only row", async () => (await probe.request("snapshot", row)).gutter === "◧");
+    await until("a panel wide enough to click a side", async () => (await probe.request("snapshot", row)).width >= 300);
+    const toolbar = (await probe.request("snapshot", row)).toolbar;
+    assert.ok(toolbar.some(title => title.startsWith("Copy to Right")), toolbar.join(", "));
+    assert.ok(!toolbar.some(title => /Delete|Synchronize/.test(title)), toolbar.join(", "));
+    const opened = await probe.request("menu", row);
+    const menu = opened.menu;
+    assert.ok(menu.includes("Copy to Right"), `${menu.join(", ")} (${opened.layout})`);
+    assert.ok(!menu.some(label => /^(Move to|Delete|Rename|Copy to Folder)/.test(label)), menu.join(", "));
+    await probe.request("choose", { label: "Copy to Right" });
+    await until("the Copy to Side dialog", async () => (await probe.request()).modal.includes("Copy to Side"));
+    await probe.request("start");
+    await until("the copy on disk", () => readFile(path.join(uiRight, "only.txt"), "utf8").then(text => text === "copied by the folder view\n", () => false));
+    await until("the refreshed row", async () => (await probe.request("snapshot", row)).gutter === "=");
+    console.log("PASS: the actual folder UI offers Copy to Right in the row menu and toolbar, confirms, copies the file, and then shows it as the same.");
+  } finally {
+    probe.dispose();
+    ui.panel.dispose();
   }
 }

@@ -68,5 +68,6 @@ export async function run(): Promise<void> {
     view.panel.dispose();
   }
   check(/browser/.test(await api.embedded.folderUnsupported([folder.toString(), folder.toString()]) ?? ""), "folder comparison explains it needs desktop VS Code");
+  check(/browser/.test(api.denial("copy")?.reason ?? ""), "copying between folders explains it needs desktop VS Code");
   console.log("PASS: browser VS Code activates the web extension, compares, merges and saves text, and opens hex/table/picture views with the WebAssembly engine; desktop, Git and folder features are unavailable.");
 }

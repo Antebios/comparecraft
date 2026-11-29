@@ -5,7 +5,7 @@
 import type * as vscode from "vscode";
 import type { ComparisonController, LaunchTracking } from "./controller";
 import type { LocalResource } from "./contracts";
-import type { FolderCopies } from "./embedded";
+import type { FolderCopies, FolderWriter } from "./embedded";
 import type { HelperAccess } from "./engine";
 import type { FileAccess } from "./fileAccess";
 import type { Operation } from "./policy";
@@ -63,6 +63,7 @@ export interface Platform {
   readonly helper?: PlatformHelper;
   readonly desktop?: DesktopApp;
   readonly folderCopies?: FolderCopies;
+  readonly folderWriter?: FolderWriter;
   /** The WebAssembly engine module (`media/engine/comparecraft-engine.wasm`). */
   wasmBytes(): Promise<Uint8Array>;
   /** Registers the Git commands; browser VS Code has none. */

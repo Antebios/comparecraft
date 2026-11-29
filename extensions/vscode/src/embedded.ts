@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import {
-  dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, joinLines, parseSpec, readBytes, readDataUrl, requireAbsolute, requireLines, requireObject, requireString,
+  dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, joinLines, parseCopyActions, parseSpec, readBytes, readDataUrl, requireAbsolute, requireLines, requireObject, requireString,
   deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, textFileFromBuffer, titleOf, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
   type EmbeddedSessionRecord, type EmbeddedSpec, type TextFileResult
 } from "./embeddedCore";
@@ -9,7 +9,7 @@ import { BackendError, errorText, UnavailableError } from "./errors";
 import { randomBase64, randomHex, utf8, type FileAccess } from "./fileAccess";
 import { FOLDER_SESSIONS_KEY, parseFolderSession, type FolderSession } from "./folderSessions";
 import { diskVerdict } from "./folderReceipts";
-import { basename, dirname, isAbsolutePath, joinPath, pathKey, withinFolder } from "./paths";
+import { basename, dirname, isAbsolutePath, joinPath, pathKey, samePath, withinFolder } from "./paths";
 import type { Denial, Operation } from "./policy";
 import { droppedPaths, pathOf, toUri } from "./uris";
 import type { CopyProgress } from "./virtualFolders";
@@ -28,12 +28,24 @@ export interface FolderCopies {
   release(owner: string): Promise<void>;
 }
 
+/** Writes to compared folders on the extension host's disk (see folderCopy.ts). */
+export interface FolderWriter {
+  /** Copies a file or folder into `to` inside the compared folder `targetRoot`. */
+  copy(from: string, to: string, targetRoot: string, progress: CopyProgress): Promise<void>;
+}
+
 /** What the webview may offer (see `capabilities` requests); enforcement stays in this host. */
 export interface WebviewCapabilities {
   readonly desktop: boolean;
   readonly revealInOS: boolean;
   readonly restricted: boolean;
+  /** Copy to Right/Left in folder panels. */
+  readonly folderCopy: boolean;
 }
+
+/** The desktop `item_info` and `execute_actions` results the shared folder view expects. */
+interface ItemInfo { exists: boolean; dir: boolean; size: number; modified: number | null; mode: number }
+interface ActionResult { rel: string; op: string; ok: boolean; error?: string }
 
 export interface EmbeddedHost {
   log(message: string): void;
@@ -45,6 +57,8 @@ export interface EmbeddedHost {
   afterMergeSaved(file: string): Promise<void>;
   /** Copies of virtual folders for the helper; undefined where no helper can run (browser VS Code). */
   readonly folderCopies?: FolderCopies;
+  /** Copies between compared folders on disk; undefined in browser VS Code. */
+  readonly folderWriter?: FolderWriter;
 }
 
 const assertAllowed = (denial: Denial | undefined): void => {
@@ -151,18 +165,20 @@ export class EmbeddedPanels implements vscode.Disposable {
     return !(await this.folderUnsupported());
   }
 
-  /** What the webview of a panel showing `paths` may offer. */
-  capabilities(paths: readonly string[]): WebviewCapabilities {
+  /** What the webview of a panel showing `spec` may offer. */
+  capabilities(spec: Pick<EmbeddedSpec, "kind" | "paths">): WebviewCapabilities {
+    const paths = spec.paths;
     return {
       desktop: !this.host.denial("desktop", paths),
       revealInOS: !this.host.denial("revealInOS", paths),
       restricted: Boolean(this.host.denial("save")),
+      folderCopy: spec.kind === "folder" && Boolean(this.host.folderWriter) && !this.host.denial("copy", paths),
     };
   }
 
   /** Tells every panel that trust or other capabilities changed. */
   broadcastCapabilities(): void {
-    for (const panel of this.panels) panel.notify("host-capabilities", this.capabilities(panel.state.spec.paths));
+    for (const panel of this.panels) panel.notify("host-capabilities", this.capabilities(panel.state.spec));
   }
 
   private warnedFolderOptions = false;
@@ -209,6 +225,19 @@ export class EmbeddedPanels implements vscode.Disposable {
 
   broadcastSettings(): void {
     for (const panel of this.panels) panel.notify("settings-changed", null);
+  }
+
+  /** Files whose current text isn't on disk: dirty VS Code documents and unsaved sides of embedded comparisons. */
+  unsavedPaths(): string[] {
+    const paths = vscode.workspace.textDocuments
+      .filter(document => document.isDirty && document.uri.scheme !== "untitled")
+      .map(document => pathOf(document.uri));
+    for (const panel of this.panels) {
+      const { spec, dirty } = panel.state;
+      dirty.forEach((changed, side) => { if (changed && spec.paths[side]) paths.push(spec.paths[side]!); });
+      if (spec.kind === "merge" && spec.output && spec.paths[3]) paths.push(spec.paths[3]);
+    }
+    return paths;
   }
 
   bindOrigin(parent: EmbeddedPanel, child: EmbeddedPanel): string {
@@ -320,6 +349,8 @@ export class EmbeddedPanel {
   private readonly deferred: (() => void)[] = [];
   /** Identifies this panel's copies of virtual folders. */
   private readonly copyOwner = randomHex(8);
+  /** The folders of the latest folder comparison; file operations stay inside them. */
+  private folderRoots: [string, string] | undefined;
 
   constructor(private readonly owner: EmbeddedPanels, readonly panel: vscode.WebviewPanel, spec: EmbeddedSpec) {
     this.spec = spec;
@@ -435,7 +466,7 @@ export class EmbeddedPanel {
       case "init":
         return this.spec;
       case "capabilities":
-        return this.owner.capabilities(this.spec.paths);
+        return this.owner.capabilities(this.spec);
       case "invoke":
         return this.invoke(requireString(p.cmd, "command"), isObject(p.args) ? p.args : {});
       case "ask": {
@@ -585,6 +616,7 @@ export class EmbeddedPanel {
         this.folderEpoch++;
         this.owner.releaseOrigins(this);
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
+        this.folderRoots = [left, right];
         const options = await this.owner.folderOptions(requireObject(args.options, "folder options"));
         const local = await this.localFolders(left, right, "copy");
         return mapFolderErrors(await this.backendRequest("folder.compare", { left: local[0], right: local[1], options }), local, [left, right]);
@@ -601,6 +633,17 @@ export class EmbeddedPanel {
         if (!["size", "crc", "binary", "rules"].includes(mode)) throw new Error("Invalid comparison mode.");
         return this.backendRequest("file.quickCompare", { left: requireAbsolute(args.left), right: requireAbsolute(args.right), mode });
       }
+      case "item_info": {
+        const roots = this.comparedFolders(command);
+        const paths = requireLines(args.paths, "paths");
+        const info: ItemInfo[] = [];
+        for (let start = 0; start < paths.length; start += 64) {
+          info.push(...await Promise.all(paths.slice(start, start + 64).map(file => this.itemInfo(file, roots))));
+        }
+        return info;
+      }
+      case "execute_actions":
+        return this.copyItems(this.comparedFolders(command), args);
       case "read_bytes":
         return readBytes(this.owner.files, requireAbsolute(args.path), requireCount(args.offset, "offset"), requireCount(args.len, "length"));
       case "read_data_url":
@@ -693,6 +736,83 @@ export class EmbeddedPanel {
       }
       return local as [string, string];
     });
+  }
+
+  private comparedFolders(command: string): [string, string] {
+    if (this.spec.kind !== "folder") throw unsupportedCommand(command);
+    if (!this.folderRoots) throw new Error("Compare the folders first.");
+    return this.folderRoots;
+  }
+
+  private async itemInfo(file: string, roots: readonly [string, string]): Promise<ItemInfo> {
+    if (!roots.some(root => withinFolder(root, requireAbsolute(file)))) throw new Error(`${file} is not inside the compared folders.`);
+    const info = await this.owner.files.stat(file);
+    if (!info) return { exists: false, dir: false, size: 0, modified: null, mode: 0 };
+    const dir = info.type === "folder";
+    // Only read-only is known here, as for the desktop app on Windows.
+    return { exists: true, dir, size: dir ? 0 : info.size, modified: info.mtime, mode: info.readOnly ? 0o444 : 0o666 };
+  }
+
+  /**
+   * Copy to Right/Left, the one folder file operation VS Code offers. Each item succeeds or fails on its
+   * own, as in the desktop app; items with unsaved changes in VS Code are refused rather than saved.
+   */
+  private async copyItems(roots: [string, string], args: Record<string, unknown>): Promise<ActionResult[]> {
+    assertAllowed(this.owner.host.denial("copy", roots));
+    const writer = this.owner.host.folderWriter;
+    if (!writer) throw new UnavailableError("Copying between folders isn't available here.");
+    if (args.backup !== undefined && args.backup !== null) throw new Error("Backups before copying aren't available in VS Code.");
+    const actions = parseCopyActions(args.actions, roots);
+    const unsaved = this.owner.unsavedPaths();
+    return this.withCopyProgress(async progress => {
+      const results: ActionResult[] = [];
+      const total = { files: 0, bytes: 0 };
+      for (const action of actions) {
+        const base = { ...total };
+        try {
+          if (progress.cancelled()) throw new Error("The copy was cancelled.");
+          const blocked = unsaved.find(file => [action.from, action.to].some(item => samePath(item, file) || withinFolder(item, file)));
+          if (blocked) throw new Error(`${basename(blocked)} has unsaved changes in VS Code. Save or revert them, then copy again.`);
+          await writer.copy(action.from, action.to, roots[action.side], {
+            report: (files, bytes) => {
+              Object.assign(total, { files: base.files + files, bytes: base.bytes + bytes });
+              progress.report(total.files, total.bytes);
+            },
+            cancelled: progress.cancelled
+          });
+          results.push({ rel: action.rel, op: "copy", ok: true });
+        } catch (error) {
+          results.push({ rel: action.rel, op: "copy", ok: false, error: errorText(error) });
+        }
+      }
+      const failed = results.filter(result => !result.ok).length;
+      this.owner.host.log(`Copied ${results.length - failed} of ${results.length} item(s) between ${roots[0]} and ${roots[1]}.`);
+      return results;
+    });
+  }
+
+  /** Shows a cancellable notification once a copy takes longer than a moment. */
+  private async withCopyProgress<T>(run: (progress: CopyProgress) => Promise<T>): Promise<T> {
+    let cancelled = false;
+    let show: ((message: string) => void) | undefined;
+    let finish = () => {};
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    const timer = setTimeout(() => void vscode.window.withProgress({
+      location: vscode.ProgressLocation.Notification, title: "CompareCraft: copying", cancellable: true
+    }, async (progress, token) => {
+      token.onCancellationRequested(() => { cancelled = true; });
+      show = message => progress.report({ message });
+      await finished;
+    }), 1000);
+    try {
+      return await run({
+        report: (files, bytes) => show?.(`${files} files (${Math.round(bytes / 1024)} KB)`),
+        cancelled: () => cancelled
+      });
+    } finally {
+      clearTimeout(timer);
+      finish();
+    }
   }
 
   private async loadText(file: string): Promise<TextFileResult> {

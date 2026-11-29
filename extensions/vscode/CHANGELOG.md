@@ -20,6 +20,11 @@ the same version numbers. Earlier changes are listed in the
 - The extension package for each platform includes the comparison helper, so
   the desktop app is now optional. Other platforms compare files with the
   WebAssembly engine.
+- Folder comparisons in VS Code copy files and folders to the other side:
+  right-click a row and choose **Copy to Right** or **Copy to Left**, click
+  **Copy ⇒** or **⇐ Copy**, or press Ctrl+R or Ctrl+L. Copies keep their
+  modification times and work in remote windows; they need a trusted folder and
+  aren't available in virtual workspaces.
 
 ### Changed
 

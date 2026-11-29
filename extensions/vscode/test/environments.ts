@@ -46,7 +46,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const created = memory.uri("/repo/new.txt").toString();
     await invoke("save_text", { path: created, lines: ["new"], finalNewline: true });
     assert.equal(memory.text("/repo/new.txt"), "new\n");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false });
+    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, folderCopy: false });
     assert.deepEqual(await panel.handle("dropPaths", { uris: [b.toString()] }), [b.toString()]);
     assert.equal(api.denial("git", [a.toString()])?.reason.includes("working tree on disk"), true);
     await assert.rejects(invoke("load_text", { path: memory.uri("/repo/missing.txt").toString() }), /not found/);
@@ -105,6 +105,11 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     memory.put("/right/changed.txt", "left\n");
     const items = await folder.handle("invoke", { cmd: "compare_items", args: { left: left.toString(), right: right.toString(), rels: ["changed.txt"], options: { criteria: "rules" } } }) as ({ status: string } | null)[];
     assert.equal(items[0]?.status, "same", "item refreshes copy the current provider contents");
+    // Copies would go to the provider, not to these read-only copies; they aren't offered for virtual folders.
+    assert.equal((await folder.handle("capabilities", {}) as { folderCopy: boolean }).folderCopy, false);
+    const copy = { op: "copy", from: memory.uri("/left/only-left.txt").toString(), to: memory.uri("/right/only-left.txt").toString(), rel: "only-left.txt", dir: false, size: 2 };
+    await assert.rejects(folder.handle("invoke", { cmd: "execute_actions", args: { actions: [copy] } }), /needs folders on disk/);
+    await assert.rejects(Promise.resolve(vscode.workspace.fs.stat(memory.uri("/right/only-left.txt"))));
     const child = await folder.handle("openTab", { kind: "text", paths: [memory.uri("/left/changed.txt").toString(), memory.uri("/right/changed.txt").toString()], titles: [], readOnly: [], options: {}, origin: true }) as { originToken: string };
     assert.ok(child.originToken);
     const copies = path.join(api.embedded.context.globalStorageUri.fsPath, "folder-copies");

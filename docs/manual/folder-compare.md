@@ -26,18 +26,19 @@ The counter includes one-sided files; folders themselves are not counted. It mea
 
 ### In the VS Code extension
 
-Use **CompareCraft: Compare Folder With...** or select two local folders and
+Use **CompareCraft: Compare Folder With...** or select two folders and
 choose **Compare Selected in VS Code**. Embedded folder panels reuse the tree,
-filters, presets, refresh and file drill-down, but do not provide folder
-copy/move/delete/rename/touch, synchronization, folder merge, snapshots or reports.
-Use **Open Folder Comparison in Desktop App** for full folder operations.
+filters, presets, refresh and file drill-down, and copy files and folders to the
+other side with **Copy to Right** and **Copy to Left**. They do not provide folder
+move/delete/rename/touch, synchronization, folder merge, snapshots or reports.
+Use **Open Folder Comparison in Desktop App** for those.
 
 Folder gutter results reflect saved disk contents, not unsaved editor buffers.
 Child text comparisons remain editable; saving or reloading can re-evaluate the
 originating disk pair. Presets and named folder sessions are stored separately
 from desktop settings. Use **CompareCraft: Open Saved Folder Session...** to
-reopen a named extension session. Remote SSH, WSL and Dev Containers are not
-supported. See the [extension guide](https://github.com/Antebios/comparecraft/blob/main/extensions/vscode/README.md) for
+reopen a named extension session. In Remote - SSH, WSL and Dev Containers windows,
+folders are compared and copied on the remote computer. See the [extension guide](https://github.com/Antebios/comparecraft/blob/main/extensions/vscode/README.md) for
 helper requirements and limitations.
 
 Embedded comparisons show an indeterminate progress indicator. The desktop
@@ -50,7 +51,7 @@ disabled until you update CompareCraft.
 
 ![Folder comparison in VS Code showing folders colored by their contents on each side, a moved file and a notice that comparisons read saved files on disk](images/vscode-folder-compare.png)
 
-*The comparison-only VS Code panel provides a desktop handoff for folder operations.*
+*The VS Code panel compares folders and copies items between them; other folder operations use the desktop app.*
 
 !!! tip "Snapshots"
     You can enter a snapshot file (`.ccsnap`) instead of a folder on either side. This compares a folder with the state it had when the snapshot was saved. See [Save Snapshot](options.md#save-snapshot).
@@ -276,6 +277,8 @@ To undo the pairing, select the aligned row and choose **Unalign**. All pairings
 - To copy or move items to another folder, choose **Copy to Folder…** or **Move to Folder…**.
 
 The **Copy to Side** and **Move to Side** dialogs show what is selected and let you choose the direction: **Left to right →** or **← Right to left**. Click **Start** to run the operation. In the Copy dialog, **Don't show again** skips the dialog the next time. Moving does not move folders that contain hidden items.
+
+In a VS Code folder panel you can copy items to the other side the same way; moving items and copying them to another folder need the desktop app. VS Code doesn't copy an item that has unsaved changes in an editor until you save or revert them.
 
 The **Copy to Folder** and **Move to Folder** dialogs ask:
 

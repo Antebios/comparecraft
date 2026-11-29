@@ -461,7 +461,7 @@ Remote-SSH, WSL, Dev Containers or Restricted Mode.
   **Reveal in Explorer View**.
 - For Restricted Mode, run **Workspaces: Manage Workspace Trust** and choose **Don't Trust**.
   Comparisons open read-only with a note, Git and desktop-app commands are hidden, and folder
-  comparisons still work. Trust the folder again and open tabs can save.
+  comparisons still work but can't copy. Trust the folder again and open tabs can save and copy.
 
 ## File pairs: `files/`
 
@@ -504,6 +504,11 @@ Select both folders and choose **CompareCraft > Compare Selected...**. With the 
 
 Open a file row (double-click) for its comparison: text, table (`data.csv`) or picture
 (`logo.png`). After you save a text comparison, its folder row updates from the saved file.
+
+To copy, right-click `only-left.txt` on the left and choose **Copy to Right** (or select it and
+press Ctrl+R): after **Start** it appears on the right and its row shows as the same. Copying
+`different.txt` to the right asks first, because the right file is newer. Run this script again
+with `--force` to start over.
 
 EOF
   if [ -n "$3" ]; then

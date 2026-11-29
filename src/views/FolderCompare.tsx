@@ -1,4 +1,4 @@
-import { canOpenDesktop, folderComparisonOnly, listen, message, openDesktopFolder, open as openDialog } from "../host";
+import { canCopyFolderItems, canOpenDesktop, folderComparisonOnly, listen, message, openDesktopFolder, open as openDialog } from "../host";
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import {
@@ -207,17 +207,21 @@ const ROW_MENU: MenuRef[] = [
 ];
 const BACKGROUND_MENU: MenuRef[] = ["cto-cancel", "-", "refresh", "full-refresh", "-", "new-folder", "-", "select-all", "expand", "collapse", "-", "legend"];
 
-/** Remove commands entirely so context menus and custom/remapped shortcuts cannot expose them. */
+/**
+ * Remove commands entirely so context menus and custom/remapped shortcuts cannot expose them. Copy to
+ * Right/Left is kept and shown only while the host allows it (`canCopyFolderItems`).
+ */
 const COMPARISON_ONLY_UNSUPPORTED = new Set([
   "session-report", "merge-bases", "sync-bases", "ow-sync", "open-default", "reveal",
-  "copy-side", "move-side", "copy-folder", "move-folder", "delete", "rename", "attributes", "touch", "new-folder",
+  "move-side", "copy-folder", "move-folder", "delete", "rename", "attributes", "touch", "new-folder",
   "report", "sync-menu", "update-right", "update-left", "update-both", "mirror-right", "mirror-left",
-  "copy-right", "copy-left", "move-right", "move-left", "delete-perm",
+  "move-right", "move-left", "delete-perm",
 ]);
 
 export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   const tab = () => props.tab;
   const comparisonOnly = folderComparisonOnly();
+  const copyAllowed = () => !comparisonOnly || canCopyFolderItems();
   const [opts, setOpts] = createStore<FolderOptions>({
     ...defaultOptions(),
     ...((tab().options.folder as Partial<FolderOptions> | undefined) ?? {}),
@@ -1623,7 +1627,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     { id: "run-comparison-preset", menu: "Actions", group: "ops", label: "Run Comparison Preset", caption: () => `Run ${activePreset().name}`,
       enabled: () => !presetDisabledReason(activePreset()), run: () => runPreset(activePreset()) },
     { id: "manage-comparison-presets", menu: "Actions", group: "ops", label: "Manage Comparison Presets…", run: managePresets },
-    { id: "copy-side", menu: "Actions", group: "ops", label: "Copy to Side…", caption: () => sideCaption(false), enabled: () => idle() && basesDiffer() && anySide(), run: () => sideDialog(false, sideDirection()) },
+    { id: "copy-side", menu: "Actions", group: "ops", label: "Copy to Side…", caption: () => sideCaption(false), visible: copyAllowed, enabled: () => idle() && basesDiffer() && anySide(), run: () => sideDialog(false, sideDirection()) },
     { id: "move-side", menu: "Actions", group: "ops", label: "Move to Side…", caption: () => sideCaption(true), enabled: () => idle() && basesDiffer() && anySide(), run: () => sideDialog(true, sideDirection()) },
     { id: "copy-folder", menu: "Actions", group: "ops", label: "Copy to Folder…", enabled: () => idle() && anySide(), run: () => folderDialog(false) },
     { id: "move-folder", menu: "Actions", group: "ops", label: "Move to Folder…", enabled: () => idle() && anySide(), run: () => folderDialog(true) },
@@ -1648,8 +1652,8 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     syncCmd("mirror-right", "Mirror to Right…", "Shift+Ctrl+R"),
     syncCmd("mirror-left", "Mirror to Left…", "Shift+Ctrl+L"),
     // Shortcut-only actions (MenuAllowed = False in the reference).
-    { id: "copy-right", menu: "Actions", hidden: true, label: "Copy to Right", keys: "Ctrl+R", enabled: () => canCopyTo("right"), run: () => sideDialog(false, "right") },
-    { id: "copy-left", menu: "Actions", hidden: true, label: "Copy to Left", keys: "Ctrl+L", enabled: () => canCopyTo("left"), run: () => sideDialog(false, "left") },
+    { id: "copy-right", menu: "Actions", hidden: true, label: "Copy to Right", keys: "Ctrl+R", visible: copyAllowed, enabled: () => canCopyTo("right"), run: () => sideDialog(false, "right") },
+    { id: "copy-left", menu: "Actions", hidden: true, label: "Copy to Left", keys: "Ctrl+L", visible: copyAllowed, enabled: () => canCopyTo("left"), run: () => sideDialog(false, "left") },
     { id: "move-right", menu: "Actions", hidden: true, label: "Move to Right", enabled: () => canCopyTo("right"), run: () => sideDialog(true, "right") },
     { id: "move-left", menu: "Actions", hidden: true, label: "Move to Left", enabled: () => canCopyTo("left"), run: () => sideDialog(true, "left") },
     { id: "delete-perm", menu: "Actions", hidden: true, label: "Delete Permanently", keys: "Shift+Del", enabled: () => idle() && anySide(), run: () => deleteDialog(true) },
@@ -1831,11 +1835,15 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
           onRun={(preset) => void runPreset(preset)} onManage={managePresets}
           onDialog={() => runCmd("compare-contents")} dialogEnabled={cmdOn("compare-contents")} />
         <span class="sep" />
-        <Show when={!comparisonOnly}>
+        <Show when={copyAllowed()}>
         <Btn title="Copy to Left" kbd={displayKeys("Ctrl+L")} onClick={() => runCmd("copy-left")} disabled={!cmdOn("copy-left")}>⇐ Copy</Btn>
         <Btn title="Copy to Right" kbd={displayKeys("Ctrl+R")} onClick={() => runCmd("copy-right")} disabled={!cmdOn("copy-right")}>Copy ⇒</Btn>
+        <Show when={!comparisonOnly}>
         <Btn title="Delete…" kbd={displayKeys("Del")} onClick={() => runCmd("delete")} disabled={!cmdOn("delete")}>🗑 Delete</Btn>
+        </Show>
         <span class="sep" />
+        </Show>
+        <Show when={!comparisonOnly}>
         <Btn title="Synchronize folders" onClick={() => openSync()} disabled={!result()}>⇆ Sync…</Btn>
         </Show>
         <Btn title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>⚖ Rules</Btn>

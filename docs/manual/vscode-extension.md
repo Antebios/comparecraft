@@ -50,18 +50,19 @@ see which comparison engine is used and where it runs.
 | Virtual workspaces (for example a GitHub repository opened without cloning) | Yes; saved where the provider allows it | Yes, from a temporary copy | No | No |
 | VS Code for the Web (vscode.dev, github.dev) | Yes, with a built-in WebAssembly engine | No | No | No |
 
-- **Restricted Mode:** comparisons are read-only. Saving, Git commands (a
-  repository's Git configuration can run programs) and the desktop app wait until
-  you trust the folder with **Workspaces: Manage Workspace Trust**. Open
-  CompareCraft tabs update when you do.
+- **Restricted Mode:** comparisons are read-only. Saving, copying between compared
+  folders, Git commands (a repository's Git configuration can run programs) and the
+  desktop app wait until you trust the folder with **Workspaces: Manage Workspace
+  Trust**. Open CompareCraft tabs update when you do.
 - **Remote windows:** CompareCraft runs on the remote computer, next to your
   files. The desktop app runs on your local computer and can't open remote files,
   so comparisons open in VS Code. **Show in File Manager** becomes **Reveal in
   Explorer View**.
 - **Virtual workspaces:** files are read and saved through VS Code. To compare
   two folders, CompareCraft first copies them to a temporary local folder (up to
-  20,000 files and 512 MB in total) and compares the copies. Git commands need a
-  working tree on disk: clone the repository.
+  20,000 files and 512 MB in total) and compares the copies; copying files between
+  the two folders isn't available there. Git commands need a working tree on disk:
+  clone the repository.
 - **VS Code for the Web:** text, binary (Hex), CSV/TSV (Table) and picture
   comparisons run in your browser. Folder comparisons, Git commands and the
   desktop app need VS Code desktop.
@@ -89,10 +90,12 @@ Other useful commands are available from the Explorer or Command Palette:
 
 ![Embedded folder comparison with expanded trees, folders colored by their contents on each side, a moved file, presets and the saved-disk notice](images/vscode-folder-compare.png)
 
-Folder tabs in VS Code compare saved files on disk and are comparison-only:
-open file pairs, filter, choose comparison presets and save sessions there, and
-use **Open in Desktop App** for copying, synchronizing and merging folders. See
-[Folder Compare](folder-compare.md) and [Sessions](sessions.md).
+Folder tabs in VS Code compare saved files on disk: open file pairs, filter,
+choose comparison presets and save sessions there. Right-click a row and choose
+**Copy to Right** or **Copy to Left** (or press Ctrl+R or Ctrl+L) to copy files
+and folders to the other side; this works in remote windows too, once the folder
+is trusted. Use **Open in Desktop App** for moving, deleting, synchronizing and
+merging folders. See [Folder Compare](folder-compare.md) and [Sessions](sessions.md).
 
 ## Compare editor text
 
@@ -163,7 +166,7 @@ errors.
 | The desktop app is not detected | Only commands that open the desktop app need it. Install it, or run **CompareCraft: Locate Desktop Executable…**. |
 | An embedded comparison fails to open | Run **CompareCraft: Check Embedded Backend** from the Command Palette. It reports which engine compares, where it runs, and any problem. |
 | Folder comparison says it needs the helper | Install the extension package for your platform, install the desktop app, or set `comparecraft.backendPath`. VS Code for the Web can't compare folders. |
-| A command says it isn't available here | See [Where CompareCraft works](#where-comparecraft-works). In Restricted Mode, trust the folder to save, use Git or open the desktop app. |
+| A command says it isn't available here | See [Where CompareCraft works](#where-comparecraft-works). In Restricted Mode, trust the folder to save, copy between folders, use Git or open the desktop app. |
 | Saving is refused | Reload after external file changes. For a merge result, save or revert edits in the normal editor and refresh the merge tab. |
 | Git commands do not use CompareCraft in a terminal | Run **Configure as Git Merge/Diff Tool…** and confirm the setup. Use **Remove Git Tool Configuration…** before uninstalling to restore prior Git settings. |
 

@@ -1,6 +1,6 @@
 import type { SideInput } from "./contracts";
 import { toBase64, type FileAccess } from "./fileAccess";
-import { basename, extname, fileUrlToPath, isAbsolutePath, pathKey } from "./paths";
+import { basename, extname, fileUrlToPath, isAbsolutePath, pathKey, samePath, withinFolder } from "./paths";
 
 export { pathKey } from "./paths";
 
@@ -312,6 +312,33 @@ export class DocumentGuard {
 /** Desktop commands the embedded comparison deliberately does not provide. */
 export function unsupportedCommand(command: string): Error {
   return new Error(`"${command}" is not available in the embedded comparison. Use CompareCraft: Open Desktop App for this feature.`);
+}
+
+/** One Copy to Right or Copy to Left item of a folder panel (a desktop `execute_actions` copy). */
+export interface CopyAction {
+  readonly from: string;
+  readonly to: string;
+  readonly rel: string;
+  /** The compared folder that receives the copy: 0 left, 1 right. */
+  readonly side: 0 | 1;
+}
+
+/**
+ * Validates a folder panel's file operations: only copies, each from inside one compared folder to
+ * inside the other, never between overlapping items. Other operations stay desktop-only.
+ */
+export function parseCopyActions(value: unknown, roots: readonly [string, string]): CopyAction[] {
+  if (!Array.isArray(value)) throw new Error("Invalid file operations.");
+  return value.map(item => {
+    const action = requireObject(item, "file operation");
+    if (action.op !== "copy") throw new Error(`"${String(action.op)}" isn't available in VS Code folder comparisons; only copying between the two folders is.`);
+    const rel = requireString(action.rel, "relative path");
+    const from = requireAbsolute(action.from, "copy source"), to = requireAbsolute(action.to, "copy target");
+    const side = withinFolder(roots[0], from) && withinFolder(roots[1], to) ? 1 : withinFolder(roots[1], from) && withinFolder(roots[0], to) ? 0 : undefined;
+    if (side === undefined) throw new Error(`${rel || from}: copies go from one compared folder into the other.`);
+    if (samePath(from, to) || withinFolder(from, to) || withinFolder(to, from)) throw new Error(`${rel}: the source and target overlap.`);
+    return { from, to, rel, side };
+  });
 }
 
 /** Converts Tauri dialog filters to VS Code's `{ name: extensions }` form. */

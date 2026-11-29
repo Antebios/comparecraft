@@ -248,7 +248,8 @@ in a disposable container on 127.0.0.1 with a throwaway key) or a dev container
 window from an isolated VS Code profile with the Remote-SSH or Dev Containers
 extension. It runs `test/remote.ts` in the remote extension host with the
 extension unpacked from the VSIX: the bundled helper must run on the remote
-host, text, folder and Git comparisons must work on remote files, Explorer drops
+host, text, folder and Git comparisons must work on remote files, a folder panel
+must copy a file on the remote host, Explorer drops
 must become remote paths, the desktop app and the local file manager must be
 refused, and the helper must end with the remote extension host. The remote
 host doesn't inherit the runner's environment, so expectations and results go
@@ -539,6 +540,14 @@ Hidden tabs retain their state. Extensions cannot cancel closing an unsaved
 webview tab; a notification offers **Restore Comparison** or **Open as Untitled**.
 Window reload restores open tabs, including unsaved text.
 
+Folder panels copy items to the other side (Copy to Right/Left) in the extension
+host with Node file APIs (`src/folderCopy.ts`); the helper stays read-only. The
+host accepts only copies between the two folders of the panel's latest comparison
+and refuses items with unsaved VS Code changes, targets reached through symbolic
+links, and replacing a file with a folder or the reverse. Copies keep their
+modification times to the millisecond the engines compare, which needs the
+rounding explained in `folderCopy.ts` on Node 20.
+
 Git comparisons offer the file's last 50 commits when choosing a revision.
 Missing Git sides are empty documents labeled with their absence; add/add
 conflicts use an empty base. Current, Base, and Incoming come read-only from
@@ -549,7 +558,8 @@ Git's index stages, and only the result can be saved.
 The extension doesn't need the desktop app: platform packages bundle the
 windowless helper (stdin/stdout, protocol version 1) and every package includes
 the WebAssembly engine. `src/policy.ts` decides what each environment allows
-(desktop app, Git, saving, folders, revealing files) for commands, menus and
+(desktop app, Git, saving, folders, copying between compared folders, revealing
+files) for commands, menus and
 webview requests alike; `src/engine.ts` routes requests to the helper or the
 WebAssembly engine. See the
 [backend protocol](../../docs/vscode-extension/backend-protocol.md) for contracts,

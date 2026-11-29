@@ -338,6 +338,7 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
     log,
     denial: denialFor,
     folderCopies: platform.folderCopies,
+    folderWriter: platform.folderWriter,
     async openInDesktop(kind, paths, reason) {
       require("desktop", paths);
       const app = desktop();

@@ -26,7 +26,8 @@ export class NodeFiles implements FileAccess {
     return {
       type: info.isDirectory() ? "folder" : info.isFile() ? "file" : "other",
       size: info.size,
-      mtime: Math.round(info.mtimeMs),
+      // Truncated like the helper's times, which the folder view compares with these.
+      mtime: Math.floor(info.mtimeMs),
       readOnly: !writable
     };
   }

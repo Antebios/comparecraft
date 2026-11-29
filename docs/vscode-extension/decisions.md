@@ -49,9 +49,10 @@ implemented on `feature/vscode-workspaces`:
   configured `backendPath` or `desktopPath` still fails visibly instead of
   falling back.
 - **One policy:** `extensions/vscode/src/policy.ts` decides what each
-  environment allows (desktop app, Git, saving, folders, revealing files in the
-  OS). Commands, menus (context keys) and webview requests all consult it; hiding
-  UI is never the only guard, and each refusal explains why.
+  environment allows (desktop app, Git, saving, folders, copying between compared
+  folders, revealing files in the OS). Commands, menus (context keys) and webview
+  requests all consult it; hiding UI is never the only guard, and each refusal
+  explains why.
 - **Restricted Mode:** comparisons are read-only. Saving, all Git commands (a
   repository's configuration can run programs) and the desktop app need trust,
   with a Manage Workspace Trust action. The bundled helper, or one from user
@@ -89,6 +90,14 @@ implemented on `feature/vscode-workspaces`:
 - Preserve read-only, format/backup behavior, and confirmation for destructive
   folder actions. Keep extension settings/session storage separate from desktop
   preferences unless deliberate sharing is specified.
+- **Folder panels copy, nothing more:** Copy to Right/Left (and Copy to Side) is
+  the only folder file operation in VS Code, with the desktop app's confirmations.
+  The extension host performs it with Node file APIs on the disk it runs on
+  (locally or on the remote computer), never through the helper. It needs a trusted
+  workspace and folders on disk, stays inside the compared folders, refuses items
+  with unsaved VS Code changes, never writes through symbolic links, and never
+  deletes: no file/folder replacement and no backups. Copies keep their
+  modification times.
 
 ## Git behavior
 
@@ -126,7 +135,7 @@ implemented on `feature/vscode-workspaces`:
   `comparecraft_lib` and the helper is a third bin. Bounded protocol v1 (framing,
   IDs, payload limits, cancellation, capabilities, explicit failures) is in
   [backend-protocol.md](backend-protocol.md). The helper is read-only; writes stay
-  in VS Code document APIs.
+  in the extension (VS Code document APIs; Node file APIs for folder copies).
 - T004: snapshot ownership, lifetime and recovery based on observed process behavior.
 - T009 (decided): `src/host/` is the only module that touches platform services.
   `tauriHost` is set by the desktop entry point and `vscodeHost` by the webview

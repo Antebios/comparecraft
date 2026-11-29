@@ -15,7 +15,7 @@ export const vscode = acquireVsCodeApi();
 
 type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
 // Until the extension answers, offer nothing it might refuse.
-const [capabilities, setCapabilities] = createSignal<HostCapabilities>({ desktop: false, revealInOS: false, restricted: false });
+const [capabilities, setCapabilities] = createSignal<HostCapabilities>({ desktop: false, revealInOS: false, restricted: false, folderCopy: false });
 const pending = new Map<number, Pending>();
 const listeners = new Map<string, Set<EventCallback<unknown>>>();
 let nextId = 1;
@@ -59,10 +59,10 @@ export function request<T>(method: string, params?: unknown): Promise<T> {
 function parseCapabilities(value: unknown): HostCapabilities | undefined {
   if (!value || typeof value !== "object") return undefined;
   const v = value as Record<string, unknown>;
-  return { desktop: v.desktop === true, revealInOS: v.revealInOS === true, restricted: v.restricted === true };
+  return { desktop: v.desktop === true, revealInOS: v.revealInOS === true, restricted: v.restricted === true, folderCopy: v.folderCopy === true };
 }
 
-/** Asks the extension what this panel may offer (desktop app, file manager, Restricted Mode). */
+/** Asks the extension what this panel may offer (desktop app, file manager, folder copies, Restricted Mode). */
 export async function loadCapabilities(): Promise<void> {
   // Without a usable answer the panel keeps offering nothing the extension might refuse.
   const next = parseCapabilities(await request<unknown>("capabilities").catch(() => undefined));

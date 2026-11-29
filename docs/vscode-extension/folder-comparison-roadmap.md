@@ -14,6 +14,13 @@ work in Remote-SSH and Dev Containers windows (verified), in Restricted Mode,
 and for virtual workspaces from bounded copies. What Phase D still needs is
 listed under that phase. Phases B and E (folder mutations) remain future work.
 
+**Update: Copy to Right/Left.** Folder panels now copy files and folders from one
+compared folder into the other, the first folder mutation (part of Phases B and E).
+The extension host performs it on the folders' own disk, locally and in remote
+windows; the helper stays read-only. See [Copy to Right/Left](#copy-to-rightleft-delivered)
+for the prerequisites it meets. Move, delete, rename, touch, synchronization and
+the other Phase B operations remain future work.
+
 This is the portable source of truth for continuing the planning session on
 another computer or in another agent session. It complements, rather than
 replaces, the existing extension [plan](plan.md), [handoff](handoff.md) and
@@ -47,7 +54,7 @@ comparison implementation or broaden the extension's current environment support
 | --- | --- |
 | REQ-001 | Open two local folders inside VS Code through existing compare, folder-picker, parent-folder and remembered-left commands in embedded mode. |
 | REQ-002 | Reuse folder tree/gutter, selection, filters, folder modes, navigation, comparison settings, refresh and CRC/Binary/Rules-based presets. |
-| REQ-003 | Folder panels are comparison-only: no copy/move/delete/rename/touch, synchronization, folder merge, reports, snapshots or external Open With commands. Explicit desktop launch remains available. |
+| REQ-003 | Folder panels are comparison-only: no copy/move/delete/rename/touch, synchronization, folder merge, reports, snapshots or external Open With commands. Explicit desktop launch remains available. *Since amended: Copy to Right/Left is available where the host allows it; see [Copy to Right/Left](#copy-to-rightleft-delivered).* |
 | REQ-004 | Open normal editable embedded file comparisons from folder rows; parent gutter results reflect saved disk contents, never unsaved editor text. |
 | REQ-005 | Persist presets/settings and named folder sessions in VS Code-specific storage, separate from desktop; restore panels after window reload. |
 | REQ-006 | Preserve local/trusted-workspace restrictions, read-only backend behavior, explicit errors, capability negotiation and bounded protocol messages. |
@@ -91,6 +98,45 @@ Prerequisites:
 
 **Exit gate:** isolated local runtime tests verify deliberate destructive
 operations, permissions, dirty/changed files, partial failures and recovery UX.
+
+### Copy to Right/Left (delivered)
+
+Folder panels offer **Copy to Right**, **Copy to Left** and **Copy to Side…** (row
+menu, toolbar, Ctrl+R/Ctrl+L) with the desktop app's dialogs: Copy to Side (with
+*Don't show again*) and Confirm File Replace for newer targets. How it meets the
+Phase B prerequisites:
+
+- **Capability:** policy operation `copy`, allowed for files on the extension
+  host's disk (VS Code desktop and remote windows) in a trusted workspace; refused
+  in Restricted Mode (trusting fixes it), for virtual resources and in browser VS
+  Code. Panels receive it as `folderCopy` (folder panels only) and the shared view
+  shows the copy commands only while it is true (`canCopyFolderItems`); otherwise
+  Ctrl+R and Ctrl+L still reach VS Code.
+- **Validated paths:** the host accepts only `copy` actions, each from inside one
+  folder of the panel's latest comparison into the other, never between
+  overlapping items; `item_info` answers only for paths inside those folders.
+  The copier ([folderCopy.ts](../../extensions/vscode/src/folderCopy.ts)) refuses
+  targets whose existing folders resolve outside the receiving folder, never
+  writes through a symbolic link, and refuses linked source folders.
+- **No deletion:** copies merge into existing folders and replace files, as in the
+  desktop app, but never replace a file with a folder or a folder with a file, so
+  trash and backups aren't needed; requested backups are refused.
+- **Dirty documents:** an item whose source or target contains unsaved VS Code
+  documents or unsaved CompareCraft sides is refused; nothing is saved implicitly.
+- **Fidelity:** copies keep permissions and modification times (set to the middle
+  of the source's millisecond, which Node 20 would otherwise lose about half the
+  time), so the next comparison shows them as the same.
+- **Partial success and cancellation:** each item succeeds or fails on its own and
+  the view reports failures and refreshes; copies that take longer than a second
+  show a cancellable notification.
+
+Evidence: extension unit tests (policy, validation, the copier on disk with
+symbolic links and Node 20 timestamps), integration tests in VS Code (copies the
+helper then compares as the same with zero time tolerance, refusals, unsaved
+files, and the actual webview's row menu copying a file), Restricted Mode and
+virtual workspace refusals, the remote smoke test (copies on the remote host) and
+shared UI tests. Not included: Copy to Folder (targets outside the compared
+folders), copies for virtual workspaces, backups, and every other Phase B operation.
 
 ### Phase C: authority-aware remote foundations (delivered by host support)
 
@@ -138,7 +184,8 @@ Proposed incremental rollout, with a real-environment gate for each:
 
 **Exit gate per environment:** actual remote extension-host tests prove folder
 comparison, filters/presets, saved-disk child verdicts, storage/restoration and
-reconnect UX. Keep mutations disabled for comparison-only authorities.
+reconnect UX. Keep mutations other than Copy to Right/Left disabled; copying is
+refused for virtual (non-disk) authorities.
 
 ### Phase E: full remote workflows (eventual target)
 
@@ -146,6 +193,12 @@ Combine validated Phase B operations with Phase D authorities. Enable
 copy/move/delete/rename/synchronization per environment only after verifying
 remote permissions, dirty files, stale sources/destinations, backup/trash,
 partial execution and interrupted connections.
+
+Delivered for **Copy to Right/Left**: the extension host runs on the remote
+computer, so a copy is an operation on that computer's own disk, never a transfer
+between computers. `npm run test:remote` copies a file in Remote-SSH and Dev
+Containers windows; WSL still needs a Windows check. Like an interrupted desktop
+copy, a connection lost mid-copy can leave a partial copy; a refresh shows it.
 
 Use explicit capabilities and confirmations. Local operation success is not
 evidence of remote safety. Cross-host copy/sync, remote external apps and desktop

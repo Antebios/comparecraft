@@ -5,7 +5,7 @@ const harness = (page: Page) => page.evaluate(() => (window as unknown as { harn
 test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
-type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean };
+type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; folderCopy?: boolean };
 async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities } = {}) {
   await page.addInitScript((config) => {
     const w = window as unknown as {
@@ -44,6 +44,9 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
           if (cmd === "save_session" && config.failSave && (args.session as { saved: boolean }).saved) error = "Storage unavailable";
           // Paths with an extension are files; others are folders.
           if (cmd === "path_info") result = { path: args.path, exists: true, isDir: !/\.\w+$/.test(String(args.path)), size: 5, modified: 1000, kind: "text" };
+          // Right-side files are newer, as in the comparison below.
+          if (cmd === "item_info") result = (args.paths as string[]).map((p) => ({ exists: true, dir: false, size: 5, modified: p.startsWith("/right") ? 2000 : 1000, mode: 0o644 }));
+          if (cmd === "execute_actions") result = (args.actions as { rel: string; op: string }[]).map((a) => ({ rel: a.rel, op: a.op, ok: true }));
           const file = (rel: string, status: string, right = 2000) => ({
             name: rel.split("/").pop(), rel, dir: false, status, ...(status === "diff" ? { newer: "right" } : {}),
             left: { name: rel.split("/").pop(), size: 5, modified: 1000 },
@@ -131,6 +134,7 @@ test("embedded drops take VS Code URIs, refuse files on a folder view and explai
 });
 
 test("embedded folder hides deferred commands, nested external apps, shortcuts and snapshot settings", async ({ page }) => {
+  // A host that doesn't allow copying (an older extension, or Restricted Mode).
   await openFolder(page);
   await expect(page.getByText("Folder comparison reads saved files on disk.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Copy|Delete|Synchronize/ })).toHaveCount(0);
@@ -148,6 +152,36 @@ test("embedded folder hides deferred commands, nested external apps, shortcuts a
   await expect(page.getByText(/Merge Base Folders|Sync Base Folders|Folder Compare Report/)).toHaveCount(0);
   await page.getByText("Session Settings…", { exact: true }).click();
   await expect(page.getByText(/snapshot file/)).toHaveCount(0);
+});
+
+test("Copy to Right/Left works like the desktop app where the host allows it; other file operations stay hidden", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderCopy: true } });
+  await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /Delete|Sync/ })).toHaveCount(0);
+  // Right-click the left side: the row popup copies its items to the right.
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  const menu = page.locator(".ctx-menu");
+  await expect(menu.getByText("Copy to Right", { exact: true })).toBeVisible();
+  await expect(menu.getByText(/Move to|Delete|Rename|Attributes|Touch|New Folder|Copy to Folder|Synchronize/)).toHaveCount(0);
+  await menu.getByText("Copy to Right", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Copy to Side");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  // The right file is newer, so replacing it needs confirmation.
+  await expect(page.locator(".modal")).toContainText("Confirm File Replace");
+  await page.getByRole("button", { name: "Yes", exact: true }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({
+    actions: [{ op: "copy", from: "/left/pair.txt", to: "/right/pair.txt", rel: "pair.txt" }], backup: null,
+  });
+  await expect.poll(async () => (await harness(page)).calls.filter((c) => c.params?.cmd === "compare_folders").length).toBe(2);
+  // Ctrl+R belongs to the panel here (VS Code would open Open Recent) and asks before copying.
+  await row.click({ position: { x: 10, y: box.height / 2 } });
+  await page.keyboard.press("Control+r");
+  await expect(page.locator(".modal")).toContainText("Copy to Side");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await harness(page)).forwarded).not.toContain("Ctrl+r");
+  expect((await harness(page)).calls.filter((c) => c.params?.cmd === "execute_actions")).toHaveLength(1);
 });
 
 test("folder reload state preserves identity/options/lock and desktop launch is explicit", async ({ page }) => {
@@ -169,19 +203,21 @@ test("folder reload state preserves identity/options/lock and desktop launch is 
   expect((await harness(page)).calls.some((c) => c.method === "desktopFolder")).toBe(true);
 });
 
-test("Restricted Mode is noted and the desktop app is only offered once the host allows it", async ({ page }) => {
-  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: true } });
+test("Restricted Mode is noted and the desktop app and copying are only offered once the host allows them", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: true, folderCopy: false } });
   await expect(page.getByRole("note").filter({ hasText: "Restricted Mode" })).toContainText("Trust the workspace to save changes");
   await expect(page.getByRole("button", { name: "Open in Desktop App" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Session", exact: true }).click();
   await expect(page.getByText("Session Settings…", { exact: true })).toBeVisible();
   await expect(page.getByText("Open Folder Comparison in Desktop App")).toHaveCount(0);
   await page.keyboard.press("Escape");
   // Trusting the workspace updates open panels.
   await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
-    data: { type: "event", event: "host-capabilities", payload: { desktop: true, revealInOS: true, restricted: false } },
+    data: { type: "event", event: "host-capabilities", payload: { desktop: true, revealInOS: true, restricted: false, folderCopy: true } },
   })));
   await expect(page.getByText("Restricted Mode")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(2);
   await page.getByRole("button", { name: "Open in Desktop App" }).click();
   expect((await harness(page)).calls.some((c) => c.method === "desktopFolder")).toBe(true);
 });
@@ -253,7 +289,7 @@ test("settings broadcasts reload the shared library without overwriting folder s
 test("chords the panel handles never reach VS Code's keybindings; other chords still do", async ({ page }) => {
   await openFolder(page);
   await page.locator(".frow").first().click();
-  // F5 refreshes and Ctrl+N/Ctrl+P find differences. Folder copy (Ctrl+R) isn't offered in VS Code, so
+  // F5 refreshes and Ctrl+N/Ctrl+P find differences. This host doesn't allow folder copy (Ctrl+R), so
   // Ctrl+R stays Open Recent, and Shift+Ctrl+P always opens the Command Palette.
   for (const chord of ["F5", "Control+n", "Control+p", "Control+r", "Control+k", "Control+Shift+p"]) await page.keyboard.press(chord);
   const forwarded = (await harness(page)).forwarded.filter((k) => !/(Control|Shift)$/.test(k));
