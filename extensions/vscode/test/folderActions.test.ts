@@ -227,6 +227,38 @@ test("operations never follow symbolic links out of the compared folder or write
     assert.equal(await readFile(path.join(approved, "a.txt"), "utf8"), "a");
     await copyItem(folderCtx, path.join(left, "a.txt"), path.join(right, "escape", "made", "a.txt"));
     assert.equal(await readFile(path.join(outside, "made", "a.txt"), "utf8"), "a", "an approved folder may be reached through a link of its own path");
+    // Moving a link to a folder onto a real folder neither merges into it nor throws it away.
+    await mkdir(path.join(right, "dir"));
+    await writeFile(path.join(right, "dir", "only-right.txt"), "kept");
+    await assert.rejects(moveItem(ctx, path.join(left, "dir-link"), path.join(right, "dir")), /symbolic link to a folder/);
+    assert.equal(await readFile(path.join(right, "dir", "only-right.txt"), "utf8"), "kept");
+    assert.equal((await lstat(path.join(left, "dir-link"))).isSymbolicLink(), true);
+  });
+});
+
+test("in WSL, links stay in the distro's trash: wslpath would name what they point to", { skip: windows }, async () => {
+  await scratch(async root => {
+    const target = path.join(root, "target"), link = path.join(root, "link");
+    await mkdir(target);
+    await writeFile(path.join(target, "keep.txt"), "keep");
+    await symlink(target, link);
+    const previous = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = path.join(root, "share");
+    const translated: string[] = [];
+    const wsl = createDiskTrash({ localWindow: false, platform: "linux", wsl: true }, async () => true, undefined, async file => {
+      translated.push(file);
+      return "C:\\target";
+    });
+    try {
+      assert.equal(await wsl.trash(link), true);
+      assert.deepEqual(translated, [], "a link is never translated to a Windows path");
+      assert.equal((await lstat(path.join(root, "share", "Trash", "files", "link"))).isSymbolicLink(), true);
+      assert.equal(await readFile(path.join(target, "keep.txt"), "utf8"), "keep");
+    } finally {
+      wsl.dispose();
+      if (previous === undefined) delete process.env.XDG_DATA_HOME;
+      else process.env.XDG_DATA_HOME = previous;
+    }
   });
 });
 

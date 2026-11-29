@@ -1,9 +1,9 @@
 import * as vscode from "vscode";
 import assert from "node:assert/strict";
-import { mkdir, writeFile, readFile, realpath, stat, utimes } from "node:fs/promises";
+import { mkdir, writeFile, readFile, realpath, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
 import type { TestApi } from "../src/activate";
-import type { EmbeddedPanel, EmbeddedPanels } from "../src/embedded";
+import type { EmbeddedPanel, EmbeddedPanels, FolderStorage } from "../src/embedded";
 import { pathKey, type PlannedAction } from "../src/embeddedCore";
 import { virtualWorkspace, withoutHelper } from "./environments";
 
@@ -726,8 +726,9 @@ async function folderOperations(panels: EmbeddedPanels, directory: string): Prom
   const action = (op: string, fields: Record<string, unknown>, rel = "x") => ({ op, rel, dir: false, size: 0, ...fields });
   const copy = (from: string, to: string, rel: string) => action("copy", { from, to }, rel);
   const run = (actions: unknown[], useTrash = true) => invoke("execute_actions", { actions, useTrash, backup: null }) as Promise<{ ok: boolean; error?: string }[]>;
-  const host = panels.host as { confirm: Confirm };
+  const host = panels.host as { confirm: Confirm; folderStorage: FolderStorage };
   const confirm = host.confirm;
+  const storage = host.folderStorage;
   const asked: string[] = [];
   let answer: string | undefined;
   host.confirm = async message => { asked.push(message); return answer; };
@@ -807,9 +808,24 @@ async function folderOperations(panels: EmbeddedPanels, directory: string): Prom
     assert.equal((await run([action("delete", { to: path.join(right, "moved.txt") })], false))[0]?.ok, true);
     await assert.rejects(stat(path.join(right, "moved.txt")));
     assert.deepEqual(asked, [], "deleting without the recycle bin was the user's choice in the Delete dialog");
+    // A recycle bin that takes an item ends its deletion, also for an item of the other kind in a copy's way.
+    const recycled: string[] = [];
+    host.folderStorage = { ...storage, disk: { ...storage.disk!, trash: async file => {
+      recycled.push(file);
+      await rm(file, { recursive: true });
+      return true;
+    } } };
+    await mkdir(path.join(right, "kind"));
+    await writeFile(path.join(left, "kind"), "now a file\n");
+    const trashed = await run([action("delete", { to: path.join(right, "edited.txt") }), copy(path.join(left, "kind"), path.join(right, "kind"), "kind")]);
+    assert.deepEqual(trashed, [{ rel: "x", op: "delete", ok: true }, { rel: "kind", op: "copy", ok: true }]);
+    assert.deepEqual(recycled, [path.join(right, "edited.txt"), path.join(right, "kind")]);
+    assert.equal(await readFile(path.join(right, "kind"), "utf8"), "now a file\n");
+    assert.deepEqual(asked, []);
     console.log("PASS: folder panels copy (keeping times), merge, move, rename, create, touch, change attributes and delete; outside targets need agreement; backups follow settings; unsaved files are refused.");
   } finally {
     host.confirm = confirm;
+    host.folderStorage = storage;
     await config.update("backups.enabled", undefined, vscode.ConfigurationTarget.Global);
     panel.panel.dispose();
   }

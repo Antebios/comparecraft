@@ -374,7 +374,10 @@ export interface DiskTrash {
 }
 
 /** The trash for this extension host. `vscodeTrash` is VS Code's own trash, used in local windows. */
-export function createDiskTrash(env: TrashEnvironment, vscodeTrash: (file: string) => Promise<boolean>, log: (line: string) => void = () => undefined): DiskTrash {
+export function createDiskTrash(
+  env: TrashEnvironment, vscodeTrash: (file: string) => Promise<boolean>, log: (line: string) => void = () => undefined,
+  windowsPathOf: (file: string) => Promise<string | undefined> = wslWindowsPath
+): DiskTrash {
   const method = trashMethod(env);
   let recycleBin: WindowsRecycleBin | undefined;
   const windows = () => (recycleBin ??= new WindowsRecycleBin(env.platform === "win32"
@@ -393,7 +396,9 @@ export function createDiskTrash(env: TrashEnvironment, vscodeTrash: (file: strin
         case "windows":
           return windows().recycle(path.resolve(file));
         case "wsl": {
-          const windowsPath = await wslWindowsPath(file);
+          // wslpath names what a symbolic link points to, which the Recycle Bin would take instead of the link.
+          if ((await lstat(file).catch(() => undefined))?.isSymbolicLink()) return xdg(file);
+          const windowsPath = await windowsPathOf(file);
           return windowsPath && isWindowsDrivePath(windowsPath) ? windows().recycle(windowsPath) : xdg(file);
         }
         case "xdg":

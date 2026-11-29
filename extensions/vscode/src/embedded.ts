@@ -934,7 +934,8 @@ export class EmbeddedPanel {
         },
         discard: async file => {
           const fs = this.fsFor(file);
-          if (useTrash && !(await fs.trash(file))) {
+          if (useTrash) {
+            if (await fs.trash(file)) return;
             if (permanently === undefined) {
               const all = actions.length > 1 ? ["Delete All Permanently"] : [];
               const answer = await host.confirm(`${basename(file)} can't be moved to a recycle bin here. Delete it permanently?`, file, ["Delete Permanently", ...all]);

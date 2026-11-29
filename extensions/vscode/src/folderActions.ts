@@ -153,6 +153,10 @@ async function moveTree(ctx: OpsContext, from: string, to: string, count: Counte
   if (!entry) throw new Error(`${from} doesn't exist anymore.`);
   const existing = await dst.lstat(to);
   if (existing?.type === "link") throw new Error(`${to} is a symbolic link, which CompareCraft doesn't move over.`);
+  // A link to a folder isn't merged into a folder (copyTree doesn't copy one either), nor does it replace one.
+  if (existing && isFolder(existing) && entry.type === "link" && entry.target === "folder") {
+    throw new Error(`${from} is a symbolic link to a folder, which CompareCraft doesn't move onto the folder ${to}.`);
+  }
   if (existing && isFolder(existing) !== isFolder(entry)) await ctx.discard(to);
   else if (existing && isFolder(entry)) {
     for (const name of await src.list(from)) await moveTree(ctx, joinPath(from, name), joinPath(to, name), count, false);
