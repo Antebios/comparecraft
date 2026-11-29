@@ -2,8 +2,9 @@
 
 ## Status
 
-**Implemented on `feature/vscode-workspaces` and verified on Linux, plus the
-first CI run on Linux, Windows and macOS (2026-11-28); not merged or released.**
+**Implemented on `feature/vscode-workspaces` and verified on Linux and in CI on
+Linux, Windows and macOS (2026-11-28); Copy to Right/Left in folder panels added
+2026-11-29. Not merged or released.**
 The branch was rebased onto `main` at `7ee0131` and is open as pull request #22.
 Its commits:
 
@@ -21,6 +22,9 @@ Its commits:
 | `3442b6c`, `ead3947` | Documentation and this handoff |
 | `e9e76cb` | `test:remote` removes its profile only after VS Code has exited |
 | `b5b66ed` | Shorter Restricted Mode test profile path, for macOS's socket path limit (CI evidence in the next commit) |
+| `04a66f1` | `scripts/create-test-folders.sh`: sample folders for manual testing in any environment |
+| `84eb982` | Copy to Right/Left in folder panels, locally and in remote windows (H022) |
+| `e5c10df` | Remote smoke test terminates a remote extension host VS Code left running, then checks the helper ended (H023) |
 
 The plan is [host-support-plan.md](host-support-plan.md); owner decisions are in
 [decisions.md](decisions.md#host-support). The local extension's own history and
@@ -28,9 +32,10 @@ evidence remain in [handoff.md](handoff.md). This file is repository-tracked so
 work can resume from a clean checkout on another computer; keep it current with
 code changes.
 
-What remains (see [Next actions](#next-actions)): a CI rerun to confirm the
-macOS fix, WSL, and host tests of the Arm64 Linux/Windows, Intel macOS and
-Alpine packages.
+What remains (see [Next actions](#next-actions)): a CI run that confirms the
+remote smoke test fix (H023), WSL, host tests of the Arm64 Linux/Windows, Intel
+macOS and Alpine packages, and a manual try of Copy to Right/Left in a Remote-SSH
+window.
 
 ## Task ledger
 
@@ -58,8 +63,10 @@ when its evidence is recorded. Planning is not implementation evidence.
 | H017 | H6 | done | README, manual page (screenshots refreshed), DEVELOPMENT, CHANGELOG, decisions, backend protocol, plan, folder roadmap. No new screenshots: environments differ only in available actions and messages |
 | H018 | H6 | done | This handoff |
 | H019 | H2 | pending | WSL on Windows: install the `linux-x64` package in a WSL window and repeat the remote checks (`test/remote.ts` expects `remoteName` `wsl`) |
-| H020 | H6 | in_progress | First run on PR #22 (run 46169716620): every job passed except Test (darwin-arm64), whose Restricted Mode launch hit macOS's socket path limit; fixed and verified locally, CI rerun pending |
+| H020 | H6 | done | First run on PR #22 (run 46169716620): every job passed except Test (darwin-arm64), whose Restricted Mode launch hit macOS's socket path limit; the run on `5887af0` with the fix (run 46178272998) passed every job |
 | H021 | H6 | pending | Host tests of `linux-arm64`, `win32-arm64`, `darwin-x64` and Alpine packages on matching hardware (CI only builds them and checks the helpers) |
+| H022 | Folder B/E | done (automated); manual pending | Copy to Right/Left in folder panels ([folder roadmap](folder-comparison-roadmap.md#copy-to-rightleft-delivered)): requested after a Remote-SSH window offered no way to copy an item to the other side. Unit, integration (actual webview row menu), Restricted Mode, virtual workspace, browser, packaged, Remote-SSH and Dev Containers evidence below |
+| H023 | H6 | in_progress | Remote smoke (ssh) failed on `04a66f1` (run 46237159968) after every remote check passed: the helper still ran 60 seconds later because VS Code left the remote extension host running. Fixed in `e5c10df` and verified locally; CI run pending |
 
 ## Evidence log
 
@@ -123,6 +130,28 @@ macOS) and `TMPDIR` set 4 characters longer than macOS's:
 | 2026-11-28 | H020 | packaged | Restricted Mode launch alone, after the fix | Pass |
 | 2026-11-28 | H020 | packaged | `node scripts/test-vsix.cjs comparecraft-0.1.0-linux-x64.vsix` under the same conditions | Pass: content check with the helper, every host check with the bundled helper, Restricted Mode, uninstall |
 
+Copy to Right/Left (H022), on the Linux laptop with VS Code 1.148.0 under Xvfb, at `84eb982`:
+
+| Date | Task | Kind | Command or journey | Result and evidence |
+|---|---|---|---|---|
+| 2026-11-29 | H022 | unit | `npm test` (extensions/vscode, Node 26) | Pass, 86/86: `copy` policy, request validation, the copier on disk (folder merge, missing parents, file/folder replacement refused, symbolic links, cancellation, times) |
+| 2026-11-29 | H022 | unit | The copier test under Node 20.18.0 (`npx node@20.18.0 --test`), then with plain `Date` times | Pass; with plain times it fails (`...001` stored as `...000`), as 496 of 1,000 milliseconds do on Node 20 |
+| 2026-11-29 | H022 | integration | `COMPARECRAFT_BACKEND=<debug helper> node scripts/test-integration.cjs` | Pass, 18 PASS lines: host copies the helper then compares as the same with zero time tolerance; other operations, other folders, backups and unsaved files refused; the actual webview's row menu shows Copy to Right (no move, delete or rename), confirms, copies and shows `=`; virtual workspace and Restricted Mode refuse copying |
+| 2026-11-29 | H022 | browser | `npm run test:web` | Pass, copying refused with an explanation |
+| 2026-11-29 | H022 | packaged | `node scripts/test-vsix.cjs comparecraft-0.1.0-linux-x64.vsix` | Pass with the bundled static helper, including both copy checks |
+| 2026-11-29 | H022 | remote | `node scripts/test-remote.cjs --vsix comparecraft-0.1.0-linux-x64.vsix --via ssh`, then `--via container` | Pass in both: the folder panel copies a file on the remote host and the rescan has no left-only items |
+| 2026-11-29 | H022 | unit | `npx playwright test` (shared UI) | Pass, 103/103: copy commands only where the host allows them, desktop dialogs and replace confirmation, request shape, Ctrl+R |
+
+CI on GitHub-hosted runners (pull request #22), and the remote smoke test fix (H023):
+
+| Date | Task | Kind | Command or journey | Result and evidence |
+|---|---|---|---|---|
+| 2026-11-28 | H020 | CI | vscode-extension workflow on `5887af0` (run 46178272998) | Pass, every job, including Test (darwin-arm64) with the shorter profile path |
+| 2026-11-29 | H023 | CI | vscode-extension workflow on `04a66f1` (run 46237159968) | Fail, Remote smoke (ssh) only: every remote check passed, then `comparecraft-backend is still running on the remote host` after 60 seconds; every other job passed |
+| 2026-11-29 | H023 | remote | Process table during `test-remote.cjs --via ssh` | The remote helper (`comparecraft-backend --stdio`) is a child of the VS Code server's `bootstrap-fork --type=extensionHost` process, which the runner now terminates when VS Code leaves it running |
+| 2026-11-29 | H023 | unit | The static helper started by a Node parent through a stdin pipe; the parent gets SIGTERM | Pass: the helper exits once its parent ends |
+| 2026-11-29 | H023 | remote | `test-remote.cjs --via ssh` with `COMPARECRAFT_REMOTE_HOST_EXIT_MS=0`, then `--via container` | Pass in both (VS Code ended the host itself in these runs; the hang wasn't reproduced locally) |
+
 Record further evidence the same way: date, task, host and versions, exact
 command, and whether it is unit, integration, browser, packaged, remote or
 manual evidence. Redact hostnames and private paths.
@@ -135,7 +164,10 @@ manual evidence. Redact hostnames and private paths.
 - **Playwright flake (pre-existing):** `tests/ui/comparison-lifecycle.spec.ts:35`
   (minimap viewport) failed 1 of 15 repeats on the code before these changes.
 - **VS Code 1.148 hangs on exit after tests:** the runners stop it once the
-  tests have recorded their result (`scripts/run-host-tests.cjs`).
+  tests have recorded their result (`scripts/run-host-tests.cjs`). In remote
+  windows it can also leave the remote extension host running;
+  `scripts/test-remote.cjs` terminates that host after 30 seconds and still
+  requires the helper to end with it (H023).
 - **Socket path limit for test profiles:** VS Code listens on
   `<profile>/<version>-main.sock` on macOS (and on Linux without
   `XDG_RUNTIME_DIR`); socket paths are limited to 103 characters on macOS, and
@@ -173,10 +205,14 @@ used or changed; remote tests used disposable containers bound to 127.0.0.1.
 
 ## Next actions
 
-1. Push the macOS fix and confirm Test (darwin-arm64) passes on the rerun (H020).
-2. On Windows with WSL: install the `linux-x64` VSIX in a WSL window and repeat
+1. Push `84eb982` and `e5c10df` and confirm the vscode-extension workflow passes,
+   including Remote smoke (ssh) (H023).
+2. Install the rebuilt `linux-x64` VSIX in the Remote-SSH window that showed no
+   copy commands and copy a file from the left to the right (H022 manual);
+   the sample folders' README describes the expected result.
+3. On Windows with WSL: install the `linux-x64` VSIX in a WSL window and repeat
    the remote checks (H019); `extensions/vscode/scripts/create-test-folders.sh`
    creates sample data there. CI now covers the `win32-x64` package.
-3. Where hardware exists, host-test the Arm64 and Intel macOS packages (H021).
-4. Consider scoping saved sessions by remote authority before advertising
+4. Where hardware exists, host-test the Arm64 and Intel macOS packages (H021).
+5. Consider scoping saved sessions by remote authority before advertising
    remote folder sessions (folder roadmap Phase C/D).
