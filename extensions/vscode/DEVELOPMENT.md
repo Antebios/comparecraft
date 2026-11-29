@@ -7,8 +7,8 @@ Marketplace page. This guide is excluded from the VSIX.
 ## Install, upgrade, and remove
 
 The extension is currently distributed as `.vsix` files; it is not published to
-the Visual Studio Marketplace or Open VSX. Update this distribution status when
-publishing.
+the Visual Studio Marketplace or Open VSX yet. Update this distribution status
+when publishing.
 
 Each platform has its own package, `comparecraft-<version>-<target>.vsix`, with
 the `comparecraft-backend` helper in `bin/` (targets `win32-x64`, `win32-arm64`,
@@ -315,7 +315,8 @@ created, the workflow uses the release's tagged source. The tag must use `vN.N.N
 or `vN.N.N-pre` (for example, `v1.2.3` or `v1.2.3-beta.1`, checked by
 `scripts/version.mjs`); CI sets the extension manifest and lockfile version to
 the tag's version before testing and packaging, without committing those changes.
-Only release creation publishes the tested packages, after every test job passes.
+Only release creation publishes the tested packages, after every test job passes:
+to the Visual Studio Marketplace, and to Open VSX when its token is set.
 Pre-release tags are tested and packaged but not published, because the
 Marketplace doesn't accept pre-release version numbers. Every release, pre-releases
 included, gets the VSIX files and helper-only Linux archives
@@ -395,13 +396,41 @@ resetting the view during capture. Validate with the root `npm run docs:build`,
 5. Verify the listing, icon, screenshots, changelog and installation from the
   Marketplace on at least one platform package and in VS Code for the Web.
   After the first successful publication, update the distribution status at the
-  top of this guide. This workflow does not publish to Open VSX; it attaches the
-  packages and Linux helper archives to the GitHub release.
+  top of this guide. The workflow also publishes to Open VSX (below) and attaches
+  the packages and Linux helper archives to the GitHub release.
 
 Publishing is serialized to avoid concurrent uploads, and the job only receives the Marketplace token
 after the platform checks and environment protection rules pass. If an upload
 fails, check the Marketplace before retrying: a version already accepted there
 cannot be overwritten.
+
+## Publish to Open VSX
+
+[Open VSX](https://open-vsx.org) is the extension registry of VSCodium,
+code-server, Gitpod, Eclipse Theia and other VS Code builds that can't use the
+Marketplace. The same release run publishes the same tested packages there.
+
+### One-time setup
+
+1. Sign in to open-vsx.org with a GitHub account, link an Eclipse account and
+  sign the Open VSX publisher agreement in the profile settings.
+2. Create an access token in the profile settings.
+3. Create the namespace named exactly like `publisher` in the extension manifest:
+  `npx ovsx create-namespace MacrossPlusInc -p <token>`. To show the namespace as
+  verified, claim its ownership as the Open VSX documentation describes.
+4. In the repository's **Settings > Environments**, create **open-vsx** with the
+  same tag rules and reviewers as **vscode-marketplace**, and add the token as
+  the environment secret **OVSX_PAT**.
+
+### Publishing
+
+After the test jobs pass, the **Publish to Open VSX** job publishes every
+platform package and the universal one with a pinned `ovsx` CLI
+(`ovsx publish --skip-duplicate --packagePath ...`). Without the **OVSX_PAT**
+secret the job leaves a notice and succeeds, so releases can go to the
+Marketplace alone. Versions already on Open VSX are skipped, so the job can be
+re-run after a partial upload. Verify the listing at
+`https://open-vsx.org/extension/MacrossPlusInc/comparecraft`.
 
 ## Documentation and screenshots
 

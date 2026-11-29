@@ -8,7 +8,8 @@ name: vscode-extension
 # hosted runner exists (Linux x64, Windows x64, macOS arm64), including Restricted Mode; the universal
 # package is tested without a helper, and the browser entry in VS Code for the Web.
 #
-# Only release creation publishes, after all checks pass, the exact files that were tested. Pre-release
+# Only release creation publishes, after all checks pass, the exact files that were tested: to the VS Code
+# Marketplace, and to Open VSX (VSCodium, code-server, Gitpod and others) when its token is set. Pre-release
 # tags (vN.N.N-pre) are tested and packaged but not published: the Marketplace doesn't accept pre-release
 # version numbers. Every release (pre-releases included) gets the tested VSIX files and helper-only Linux
 # archives for remote hosts as assets.
@@ -356,6 +357,34 @@ jobs:
             exit 1
           fi
           npx --no-install vsce publish --packagePath "$RUNNER_TEMP"/vsix/*.vsix
+
+  publish-open-vsx:
+    name: Publish to Open VSX
+    needs: [version, package, test]
+    if: github.event_name == 'release' && github.event.action == 'created' && needs.version.outputs.prerelease != 'true'
+    runs-on: ubuntu-22.04
+    environment: open-vsx
+    concurrency:
+      group: open-vsx-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: comparecraft-vscode-vsix
+          path: ${{ runner.temp }}/vsix
+      - name: Publish the tested platform and universal packages
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "::notice::Not published to Open VSX: set the OVSX_PAT secret in the open-vsx environment to publish there."
+            exit 0
+          fi
+          # A pinned CLI; --skip-duplicate lets a re-run finish packages an earlier attempt didn't publish.
+          npx --yes ovsx@1.4.0 publish --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/*.vsix
 
   release-assets:
     name: Attach VSIX packages and Linux helpers to the release
