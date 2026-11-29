@@ -33,7 +33,7 @@ async function runChecks(): Promise<void> {
     "compareSelected", "compareSelectedDesktop", "compareSelectedEmbedded",
     "selectLeft", "compareWithLeft", "clearLeft", "compareFileWith", "compareFolderWith",
     "compareParentFolderWith", "openDesktop", "locateDesktop",
-    "openSavedFolderSession", "syncFolders", "mergeFolders", "saveReport",
+    "openSavedFolderSession", "syncFolders", "mergeFolders", "saveReport", "saveFolderSnapshot",
     "compareWithSaved", "compareWithClipboard", "selectLeftText", "compareTextWithLeft", "compareActiveDiff",
     "gitCompareHead", "gitCompareIndex", "gitCompareHeadIndex", "gitCompareRevision",
     "gitResolveConflict", "gitResolveConflictEmbedded", "gitStageResolved", "configureGitTools", "removeGitTools", "checkBackend"
@@ -306,6 +306,7 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   await folderSync(panels, directory);
   await folderMerge(panels, directory);
   await reports(api, directory);
+  await snapshots(api, directory);
   await virtualWorkspace(api);
   // A bundled helper can't be taken away; the universal package covers the WebAssembly fallback.
   if (bundled) console.log("SKIP: WebAssembly fallback (this package bundles the helper).");
@@ -388,11 +389,12 @@ async function folderViews(panels: EmbeddedPanels, directory: string): Promise<v
   assert.equal(orphan.received.includes("compare_folders"), false, "an empty side is a chooser, not a scan of an empty path");
   orphan.panel.dispose();
   await assert.rejects(parent.handle("openTab", { kind: "folder", paths: [a, right], options: {} }), /Not a folder/);
-  for (const command of ["compare_folder_merge", "save_snapshot", "rename_item", "touch_items", "save_text"]) {
+  for (const command of ["compare_folder_merge", "rename_item", "touch_items", "save_text"]) {
     await assert.rejects(invoke(command, {}), /not available/);
   }
   await assert.rejects(invoke("plan_sync", {}), /Invalid left folder/);
   await assert.rejects(invoke("make_report", {}), /Invalid report request/);
+  await assert.rejects(invoke("save_snapshot", {}), /Invalid folder/);
   const session = { id: `test-${Date.now()}`, name: "Integration folder", kind: "folder", paths: [left, right],
     options: { comparisonPresets: { activePresetId: "builtin:all:binary", pinnedPresetIds: [] } }, modified: Date.now(), saved: true };
   await invoke("save_session", { session });
@@ -604,6 +606,50 @@ async function folderUi(panels: EmbeddedPanels, directory: string): Promise<void
   }
 }
 
+/** Snapshots: the helper takes them, the panel saves them, and they stand in for folders as panel sides. */
+async function snapshots(api: TestApi, directory: string): Promise<void> {
+  const panels = api.embedded;
+  const folder = path.join(directory, "snapshot-folder"), other = path.join(directory, "snapshot-other");
+  await mkdir(path.join(folder, "sub"), { recursive: true });
+  await mkdir(other, { recursive: true });
+  await writeFile(path.join(folder, "sub", "a.txt"), "a\n");
+  await writeFile(path.join(folder, "b.txt"), "b\n");
+  const panel = panels.open({ kind: "folder", paths: [folder, other], titles: [], readOnly: [true, true], options: {} });
+  const opened = new Set([...panels.all]);
+  try {
+    assert.equal((await panel.handle("capabilities", {}) as { folderOps: { snapshots: boolean } }).folderOps.snapshots, true);
+    const invoke = (cmd: string, args: Record<string, unknown>) => panel.handle("invoke", { cmd, args });
+    const snap = path.join(directory, "snapshot-folder.ccsnap");
+    const save = () => invoke("save_snapshot", { dir: folder, out: snap, crc: true, emptyDirs: true, options: null }) as Promise<number>;
+    await assert.rejects(save(), /Save dialog/);
+    (panel as unknown as { saveTargets: Set<string> }).saveTargets.add(pathKey(snap));
+    assert.equal(await save(), 3);
+    const saved = JSON.parse(await readFile(snap, "utf8")) as { format: string; root: string; entries: { rel: string; crc?: number }[] };
+    assert.deepEqual([saved.format, saved.root, saved.entries.map(entry => entry.rel).sort()], ["comparecraft-snapshot", folder, ["b.txt", "sub", "sub/a.txt"]]);
+    assert.ok(saved.entries.find(entry => entry.rel === "b.txt")?.crc, "CRCs were asked for");
+    // Compare Selected treats a snapshot and a folder as a folder comparison; the snapshot is never changed.
+    await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", vscode.Uri.file(snap), [vscode.Uri.file(snap), vscode.Uri.file(folder)]);
+    const compared = await until("the snapshot comparison", () => panels.all.find(item => !opened.has(item)));
+    assert.deepEqual([compared.state.spec.kind, compared.state.spec.paths], ["folder", [snap, folder]]);
+    type Tree = { rel: string; status: string; children?: Tree[] };
+    const flat = (node: Tree): string[] => (node.children ?? []).flatMap(child => [`${child.rel} ${child.status}`, ...flat(child)]);
+    const compareInvoke = (cmd: string, args: Record<string, unknown>) => compared.handle("invoke", { cmd, args });
+    const result = await compareInvoke("compare_folders", { left: snap, right: folder, options: { criteria: "crc" } }) as { root: Tree };
+    assert.deepEqual(flat(result.root).sort(), ["b.txt same", "sub same", "sub/a.txt same"]);
+    const refused = await compareInvoke("execute_actions", { actions: [
+      { op: "copy", from: path.join(snap, "b.txt"), to: path.join(folder, "c.txt"), rel: "b.txt", dir: false, size: 2 },
+      { op: "delete", to: path.join(snap, "b.txt"), rel: "b.txt", dir: false, size: 2 }
+    ], useTrash: false }) as { ok: boolean; error?: string }[];
+    assert.deepEqual(refused.map(item => item.ok), [false, false]);
+    assert.match(refused[0]?.error ?? "", /snapshot-folder\.ccsnap is a folder snapshot/);
+    await assert.rejects(stat(path.join(folder, "c.txt")));
+    console.log("PASS: folder snapshots are taken by the helper and saved by the panel, then compared like folders and never changed.");
+  } finally {
+    for (const item of panels.all.filter(candidate => !opened.has(candidate))) item.panel.dispose();
+    panel.panel.dispose();
+  }
+}
+
 /** Reports: the helper makes them; panels copy, show (a browser locally, else a tab) and save them. */
 async function reports(api: TestApi, directory: string): Promise<void> {
   const panels = api.embedded;
@@ -781,7 +827,7 @@ async function folderOperations(panels: EmbeddedPanels, directory: string): Prom
   const config = vscode.workspace.getConfiguration("comparecraft");
   try {
     assert.deepEqual((await panel.handle("capabilities", {}) as { folderOps: unknown }).folderOps,
-      { change: true, trash: true, times: true, attributes: true, windows: process.platform === "win32", sync: true, merge: true });
+      { change: true, trash: true, times: true, attributes: true, windows: process.platform === "win32", sync: true, merge: true, snapshots: true });
     const before = await compare();
     assert.deepEqual([before["new.txt"], before["tree/a.txt"], before["tree/keep.txt"]], ["left", "left", "right"]);
     const info = await invoke("item_info", { paths: [path.join(left, "new.txt"), path.join(right, "new.txt"), path.join(directory, "elsewhere.txt")] }) as { exists: boolean; dir: boolean; size: number; modified: number | null }[];

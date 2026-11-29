@@ -106,7 +106,7 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
          "path.info", "text.load", "text.diff", "text.merge", "hex.align",
          "table.compare", "pix.compare", "pix.image", "folder.compare",
          "folder.compareItems", "folder.planSync", "folder.merge",
-         "file.quickCompare", "report.make"
+         "folder.snapshot", "file.quickCompare", "report.make"
        ],
        "folderOptions": [
          "criteria", "timeToleranceSecs", "include", "exclude", "includeFolders",
@@ -182,6 +182,7 @@ for folder actions, sync, merge and saved reports.
 | `folder.compareItems` | `{ left, right, rels, options? }` (absolute existing directories; `rels` is an array of safe relative item paths) | `Array<Node | null>` with `null` for each item no longer present or filtered out; results retain the input order |
 | `folder.planSync` | `{ left, right, mode, options? }` (absolute existing directories; `mode` is `update-right`, `update-left`, `update-both`, `mirror-right` or `mirror-left`) | desktop sync plan: `Array<Action>` (see below); nothing is changed |
 | `folder.merge` | `{ left, right, base?, output?, options? }` (absolute existing directories; `base` is an existing directory or empty; `output` is an absolute path that may not exist yet, or empty) | desktop `FolderMergeResult`: `{ items, summary: { same, left, right, both, conflict } }`; nothing is changed |
+| `folder.snapshot` | `{ folder, crc?, emptyDirs?, options? }` (absolute existing directory; `crc` defaults to `false`, `emptyDirs` to `true`; `options` selects items with the folder masks and filters) | `{ snapshot, count }`: the snapshot file's JSON object (format `comparecraft-snapshot`) and its number of entries; nothing is written |
 | `file.quickCompare` | `{ left, right, mode }` (absolute existing files; `mode` is `rules`, `size`, `crc` or `binary`) | Integer verdict from the desktop quick engine |
 | `report.make` | `{ request, spec }`: the desktop report dialog's request and settings (see below) | `{ content, html }`: the report, with any attachments inlined as data URLs |
 
@@ -223,6 +224,12 @@ absolute. The client shows, copies or saves the content. Making a file-list
 report with a missing side creates one empty file in the temporary folder,
 which stands in for that side; this is the only file the helper creates.
 Helpers from v0.6.0 and earlier don't have this method.
+
+Folder sides of `folder.compare`, `folder.compareItems`, `folder.planSync`
+and `folder.merge` may also be snapshot files (`.ccsnap`, or JSON starting
+with the snapshot format), which stand in for the folder they record and are
+never changed: sync plans leave them out. Helpers from v0.6.0 and earlier
+accept directories only and don't have `folder.snapshot`.
 
 `folder.compare`, `folder.compareItems`, `folder.planSync` and `folder.merge`
 accept the desktop `FolderOptions` object. Its optional fields are `criteria` (`timesize`, `size`, `binary`,

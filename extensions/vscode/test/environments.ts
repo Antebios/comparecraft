@@ -47,7 +47,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const created = memory.uri("/repo/new.txt").toString();
     await invoke("save_text", { path: created, lines: ["new"], finalNewline: true });
     assert.equal(memory.text("/repo/new.txt"), "new\n");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, reports: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false } });
+    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: false, restricted: false, reports: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false } });
     assert.deepEqual(await panel.handle("dropPaths", { uris: [b.toString()] }), [b.toString()]);
     // Reports of virtual files come from local copies but name the originals.
     const report = await invoke("make_report", { request: { type: "pair", kind: "text", left: a.toString(), right: b.toString() },
@@ -112,7 +112,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const items = await folder.handle("invoke", { cmd: "compare_items", args: { left: left.toString(), right: right.toString(), rels: ["changed.txt"], options: { criteria: "rules" } } }) as ({ status: string } | null)[];
     assert.equal(items[0]?.status, "same", "item refreshes copy the current provider contents");
     // File operations go through the provider: no trash (VS Code asks first), no times or permissions.
-    assert.deepEqual((await folder.handle("capabilities", {}) as { folderOps: unknown }).folderOps, { change: true, trash: false, times: false, attributes: false, windows: false, sync: true, merge: true });
+    assert.deepEqual((await folder.handle("capabilities", {}) as { folderOps: unknown }).folderOps, { change: true, trash: false, times: false, attributes: false, windows: false, sync: true, merge: true, snapshots: true });
     memory.put("/left/tree/a.txt", "a\n");
     memory.put("/right/tree/keep.txt", "keep\n");
     memory.put("/left/move.txt", "move\n");
@@ -184,6 +184,11 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     assert.ok(item(merged, "same.txt")?.output, "the output is the right folder's copy");
     assert.ok((await compareMerge(memory.uri("/merged").toString())).items.every(entry => !entry.output), "a new output folder has no files");
     merge.panel.dispose();
+    // Snapshots of virtual folders are taken from a copy of their own and record the folder itself.
+    const snapshot = await api.embedded.snapshot(left.toString(), false, true, null);
+    const parsed = JSON.parse(snapshot.text) as { root: string; entries: { rel: string }[] };
+    assert.equal(parsed.root, left.toString());
+    assert.ok(parsed.entries.some(entry => entry.rel === "same.txt") && snapshot.count === parsed.entries.length);
     const child = await folder.handle("openTab", { kind: "text", paths: [memory.uri("/left/changed.txt").toString(), memory.uri("/right/changed.txt").toString()], titles: [], readOnly: [], options: {}, origin: true }) as { originToken: string };
     assert.ok(child.originToken);
     const copies = path.join(api.embedded.context.globalStorageUri.fsPath, "folder-copies");
@@ -191,7 +196,7 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     folder.panel.dispose();
     await until("folder copies to be released", async () => (await readdir(copies)).every(entry => !entry.startsWith(`${process.pid}-`)) || undefined);
     for (const panel of api.embedded.all.filter(item => !folderBefore.has(item))) panel.panel.dispose();
-    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, compare folders from released copies, and copy, move, rename, create, sync, merge and (after asking) delete through the provider.");
+    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, compare folders from released copies, copy, move, rename, create, sync, merge and snapshot them, and (after asking) delete through the provider.");
   } finally {
     for (const registration of registrations) registration.dispose();
   }

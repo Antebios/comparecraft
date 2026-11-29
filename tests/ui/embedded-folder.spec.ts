@@ -5,10 +5,10 @@ const harness = (page: Page) => page.evaluate(() => (window as unknown as { harn
 test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
-type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean; merge: boolean };
+type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean; merge: boolean; snapshots: boolean };
 type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; reports?: boolean; folderOps?: Partial<FolderOps> };
 /** A local or remote disk. */
-const DISK: Omit<FolderOps, "sync" | "merge"> = { change: true, trash: true, times: true, attributes: true, windows: false };
+const DISK: Omit<FolderOps, "sync" | "merge" | "snapshots"> = { change: true, trash: true, times: true, attributes: true, windows: false };
 async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities; merge?: boolean } = {}) {
   await page.addInitScript((config) => {
     const w = window as unknown as {
@@ -41,6 +41,7 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
             locked: !!config.locked, options: { folder: { criteria: "timesize" } },
           };
         if (m.method === "ask") result = true;
+        if (m.method === "save") result = "/out/left.ccsnap";
         if (m.method === "invoke") {
           const cmd = m.params?.cmd;
           const args = (m.params?.args ?? {}) as Record<string, unknown>;
@@ -53,6 +54,7 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
           // Right-side files are newer, as in the comparison below.
           if (cmd === "item_info") result = (args.paths as string[]).map((p) => ({ exists: true, dir: false, size: 5, modified: p.startsWith("/right") ? 2000 : 1000, mode: 0o644 }));
           if (cmd === "execute_actions") result = (args.actions as { rel: string; op: string }[]).map((a) => ({ rel: a.rel, op: a.op, ok: true }));
+          if (cmd === "save_snapshot") result = 3;
           if (cmd === "make_report") result = args.target === "browser" ? "" : "<html><body>report</body></html>";
           if (cmd === "compare_folder_merge") {
             const side = (size: number, modified: number) => ({ name: "x", size, modified });
@@ -154,7 +156,7 @@ test("embedded drops take VS Code URIs, refuse files on a folder view and explai
   await expect.poll(messages).toContainEqual(expect.stringMatching(/Hold Shift and drag files from the VS Code Explorer/));
 });
 
-test("embedded folder hides deferred commands, nested external apps, shortcuts and snapshot settings", async ({ page }) => {
+test("embedded folder hides deferred commands, nested external apps and shortcuts", async ({ page }) => {
   // A host that doesn't allow file operations (an older extension, or Restricted Mode).
   await openFolder(page);
   await expect(page.getByText("Folder comparison reads saved files on disk.")).toBeVisible();
@@ -173,8 +175,10 @@ test("embedded folder hides deferred commands, nested external apps, shortcuts a
   expect((await harness(page)).calls.filter((c) => c.method === "invoke").some((c) => /execute|sync|spawn|report/.test(String(c.params?.cmd)))).toBe(false);
   await page.getByRole("button", { name: "Session", exact: true }).click();
   await expect(page.getByText(/Merge Base Folders|Sync Base Folders|Folder Compare Report/)).toHaveCount(0);
+  await expect(page.getByText("Save Snapshot…", { exact: true })).toHaveCount(0);
   await page.getByText("Session Settings…", { exact: true }).click();
-  await expect(page.getByText(/snapshot file/)).toHaveCount(0);
+  // Snapshot files stand in for folders here too.
+  await expect(page.getByText("A snapshot file (.ccsnap) can be used in place of a folder.")).toBeVisible();
 });
 
 test("file operations work like the desktop app where the host allows them", async ({ page }) => {
@@ -341,6 +345,20 @@ test("folder reports are made by the host, which also shows them; VS Code has no
   expect(calls.some((c) => c.method === "openPath")).toBe(false);
   await page.getByRole("button", { name: "Copy to Clipboard" }).click();
   await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "clipboard.write")?.params?.text).toBe("<html><body>report</body></html>");
+});
+
+test("Save Snapshot saves a base folder's listing through the host", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { ...DISK, snapshots: true } } });
+  await page.getByRole("button", { name: "Session", exact: true }).click();
+  await page.getByText("Save Snapshot…", { exact: true }).click();
+  const modal = page.locator(".modal");
+  await expect(modal).toContainText("Left base folder");
+  await modal.getByText("CRCs (allows content comparison against the snapshot)").click();
+  await modal.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "save_snapshot")?.params?.args).toMatchObject({
+    dir: "/left", out: "/out/left.ccsnap", crc: true, emptyDirs: true,
+  });
+  await expect(page.locator(".modal")).toHaveCount(0);
 });
 
 test("folder reload state preserves identity/options/lock and desktop launch is explicit", async ({ page }) => {

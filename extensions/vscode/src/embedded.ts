@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import {
-  backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
+  backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, isSnapshotPath, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
   requireAbsolute, requireLines, requireObject, requireString, deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, SYNC_MODES, textFileFromBuffer,
   titleOf, unsupportedCommand, unsupportedFolderOptions, upsertEmbeddedSession,
   type EmbeddedSessionRecord, type EmbeddedSpec, type FolderAction, type PlannedAction, type TextFileResult
@@ -65,6 +65,8 @@ export interface FolderOpsCapabilities {
   readonly sync: boolean;
   /** Folder Merge into an output folder. */
   readonly merge: boolean;
+  /** Save Snapshot. */
+  readonly snapshots: boolean;
 }
 
 /** What the webview may offer (see `capabilities` requests); enforcement stays in this host. */
@@ -235,8 +237,10 @@ export class EmbeddedPanels implements vscode.Disposable {
     for (const [index, file] of spec.paths.entries()) {
       if (!file) continue;
       const type = (await this.files.stat(requireAbsolute(file)))?.type;
-      // A merge's output folder is created by merging into it.
-      if (spec.kind === "fmerge" && index === 3 ? type !== undefined && type !== "folder" : type !== "folder") throw new Error(`Not a folder: ${file}`);
+      const output = spec.kind === "fmerge" && index === 3;
+      // A merge's output folder is created by merging into it; a snapshot file stands in for a folder it reads.
+      const fits = output ? type === undefined || type === "folder" : type === "folder" || (type === "file" && isSnapshotPath(file));
+      if (!fits) throw new Error(`Not a folder${output ? "" : " or folder snapshot"}: ${file}`);
     }
   }
 
@@ -274,7 +278,35 @@ export class EmbeddedPanels implements vscode.Disposable {
     const change = isFolderKind(spec.kind) && !this.host.denial("files", folders);
     // Times, permissions and trashes are the disk's; providers have none of them.
     const disk = change && Boolean(storage.disk) && folders.every(file => !isUriString(file));
-    return { change, trash: disk && storage.diskTrash, times: disk, attributes: disk, windows: disk && storage.windows, sync: change, merge: change };
+    return { change, trash: disk && storage.diskTrash, times: disk, attributes: disk, windows: disk && storage.windows, sync: change, merge: change, snapshots: change };
+  }
+
+  /**
+   * A snapshot of `folder` (the desktop's Save Snapshot) as the text of a `.ccsnap` file. Virtual folders are
+   * read from a copy of their own.
+   */
+  async snapshot(folder: string, crc: boolean, emptyDirs: boolean, options: Record<string, unknown> | null): Promise<{ text: string; count: number }> {
+    const reason = await this.folderUnsupported([folder]);
+    if (reason) throw new UnavailableError(reason);
+    const helper = (await this.engine.helper())!;
+    if (!helper.supports("folder.snapshot")) throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} can't save folder snapshots.`);
+    const copies = this.host.folderCopies;
+    const owner = randomHex(8);
+    try {
+      const local = this.files.isLocal(folder) ? folder : await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification, title: "CompareCraft: reading the folder for its snapshot", cancellable: true
+      }, (progress, token) => copies!.copy(owner, "left", folder, {
+        report: (count, bytes) => progress.report({ message: `${count} files (${Math.round(bytes / 1024)} KB)` }),
+        cancelled: () => token.isCancellationRequested
+      }));
+      const made = await this.engine.request<{ snapshot: Record<string, unknown>; count: number }>("folder.snapshot", {
+        folder: local, crc, emptyDirs, options: options && (await this.folderOptions(options))
+      });
+      // The snapshot records the folder it was taken of, not the copy.
+      return { text: `${JSON.stringify({ ...made.snapshot, root: folder }, null, 2)}\n`, count: made.count };
+    } finally {
+      if (!this.files.isLocal(folder)) await copies?.release(owner).catch(error => this.host.log(`Could not remove folder copies: ${errorText(error)}`));
+    }
   }
 
   /** Tells every panel that trust or other capabilities changed. */
@@ -754,6 +786,16 @@ export class EmbeddedPanel {
       }
       case "make_report":
         return this.makeReport(args);
+      case "save_snapshot": {
+        if (!isFolderKind(this.spec.kind)) throw unsupportedCommand(command);
+        const folder = requireAbsolute(args.dir, "folder"), out = requireAbsolute(args.out, "snapshot file");
+        assertAllowed(this.owner.host.denial("files", [out]));
+        if (!this.saveTargets.has(pathKey(out))) throw new Error("Choose where to save the snapshot in the Save dialog.");
+        const options = args.options === null || args.options === undefined ? null : requireObject(args.options, "folder options");
+        const { text, count } = await this.owner.snapshot(folder, args.crc === true, args.emptyDirs !== false, options);
+        await vscode.workspace.fs.writeFile(toUri(out), utf8(text));
+        return count;
+      }
       case "compare_folder_merge": {
         if (this.spec.kind !== "fmerge") throw unsupportedCommand(command);
         const left = requireAbsolute(args.left, "left folder"), right = requireAbsolute(args.right, "right folder");
@@ -884,13 +926,15 @@ export class EmbeddedPanel {
         cancelled: () => token.isCancellationRequested
       };
       if (update !== "copy") {
-        // Folders on disk aren't copied; their (empty) copy folders stand in for them here.
-        await copies.refresh(this.copyOwner, folders.map((folder, index) => virtual(folder) ? folder : copies.side(this.copyOwner, COPY_SIDES[index]!)), update, report);
+        // Folders on disk and snapshots aren't refreshed; their (empty) copy folders stand in for them here.
+        await copies.refresh(this.copyOwner, folders.map((folder, index) => virtual(folder) && !isSnapshotPath(folder) ? folder : copies.side(this.copyOwner, COPY_SIDES[index]!)), update, report);
       }
       const local: string[] = [];
       for (const [index, folder] of folders.entries()) {
         const name = COPY_SIDES[index]!;
-        local.push(!virtual(folder) ? folder : update === "copy" ? await copies.copy(this.copyOwner, name, folder, report) : copies.side(this.copyOwner, name));
+        // A snapshot file is copied whole (it holds the listing the helper compares).
+        if (virtual(folder) && isSnapshotPath(folder)) local.push(await copies.file(this.copyOwner, `${name}-snapshot`, folder));
+        else local.push(!virtual(folder) ? folder : update === "copy" ? await copies.copy(this.copyOwner, name, folder, report) : copies.side(this.copyOwner, name));
       }
       return local;
     });
@@ -941,6 +985,7 @@ export class EmbeddedPanel {
     // Backups follow VS Code settings (comparecraft.backups.*), never the request.
     const backups = host.backups();
     const unsaved = this.owner.unsavedPaths();
+    const snapshots = roots.filter(isSnapshotPath);
     const areas = [...roots, ...this.approved];
     let permanently: boolean | undefined;
     return this.withProgress(progressTitle(actions), async progress => {
@@ -980,6 +1025,8 @@ export class EmbeddedPanel {
         try {
           if (progress.cancelled()) throw new CancelledError();
           const paths = "from" in action && action.from ? [action.from, action.to] : [action.to];
+          const snapshot = snapshots.find(file => paths.some(item => samePath(file, item) || withinFolder(file, item)));
+          if (snapshot) throw new Error(`${basename(snapshot)} is a folder snapshot: it has no files to copy and can't be changed.`);
           const blocked = action.op === "mkdir" ? undefined : unsaved.find(file => paths.some(item => samePath(item, file) || withinFolder(item, file)));
           if (blocked) throw new Error(`${basename(blocked)} has unsaved changes in VS Code. Save or revert them, then try again.`);
           await perform(ctx, action);

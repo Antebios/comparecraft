@@ -6,7 +6,7 @@
 //! temporary file `report.make` reads for a missing side (`report::empty_file`).
 
 use crate::protocol::{self, params, to_value};
-use crate::{fileio, folder, folder_merge, hex, pix, quick, report, table};
+use crate::{fileio, folder, folder_merge, hex, pix, quick, report, snapshot, table};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -23,7 +23,7 @@ pub const MAX_HEADER_BYTES: usize = 8 << 10;
 pub const MAX_CONCURRENT: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub use crate::protocol::{code, RpcError, MAX_LINES_PER_SIDE, MAX_PICTURE_FILE_BYTES, MAX_TABLE_FILE_BYTES};
-pub const METHODS: [&str; 14] = [
+pub const METHODS: [&str; 15] = [
     "path.info",
     "text.load",
     "text.diff",
@@ -36,6 +36,7 @@ pub const METHODS: [&str; 14] = [
     "folder.compareItems",
     "folder.planSync",
     "folder.merge",
+    "folder.snapshot",
     "file.quickCompare",
     "report.make",
 ];
@@ -211,6 +212,22 @@ struct MergeParams {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SnapshotParams {
+    folder: String,
+    #[serde(default)]
+    crc: bool,
+    #[serde(default = "yes")]
+    empty_dirs: bool,
+    #[serde(default)]
+    options: Option<Value>,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReportParams {
     request: report::Request,
@@ -243,6 +260,15 @@ fn require_path_kind(path: &str, directory: bool) -> Result<(), RpcError> {
         ));
     }
     Ok(())
+}
+
+/// A folder side: an existing directory, or a snapshot file standing in for one.
+fn require_folder_side(path: &str) -> Result<(), RpcError> {
+    absolute(path)?;
+    if snapshot::is_snapshot(Path::new(path)) {
+        return Ok(());
+    }
+    require_path_kind(path, true)
 }
 
 fn require_readable_directory(path: &str) -> Result<(), RpcError> {
@@ -437,8 +463,8 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
         }
         "folder.compare" => {
             let p: FolderParams = params(value)?;
-            require_path_kind(&p.left, true)?;
-            require_path_kind(&p.right, true)?;
+            require_folder_side(&p.left)?;
+            require_folder_side(&p.right)?;
             let options = folder_options(p.options)?;
             let result = folder::compare_folders(&p.left, &p.right, &options)
                 .map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
@@ -446,10 +472,12 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
         }
         "folder.compareItems" => {
             let p: FolderItemsParams = params(value)?;
-            require_path_kind(&p.left, true)?;
-            require_path_kind(&p.right, true)?;
-            require_readable_directory(&p.left)?;
-            require_readable_directory(&p.right)?;
+            for side in [&p.left, &p.right] {
+                require_folder_side(side)?;
+                if !snapshot::is_snapshot(Path::new(side)) {
+                    require_readable_directory(side)?;
+                }
+            }
             for rel in &p.rels {
                 if !safe_relative_path(rel, false) {
                     return Err(RpcError::new(code::INVALID_PARAMS, format!("item path must be a safe relative path: {rel:?}")));
@@ -461,8 +489,8 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
         "folder.planSync" => {
             // Only plans: the client performs (or not) the returned actions.
             let p: SyncParams = params(value)?;
-            require_path_kind(&p.left, true)?;
-            require_path_kind(&p.right, true)?;
+            require_folder_side(&p.left)?;
+            require_folder_side(&p.right)?;
             if !SYNC_MODES.contains(&p.mode.as_str()) {
                 return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid sync mode: {}", p.mode)));
             }
@@ -474,11 +502,11 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
         "folder.merge" => {
             // Classifies changes only; the client copies the chosen versions into the output folder.
             let p: MergeParams = params(value)?;
-            require_path_kind(&p.left, true)?;
-            require_path_kind(&p.right, true)?;
+            require_folder_side(&p.left)?;
+            require_folder_side(&p.right)?;
             let base = p.base.filter(|b| !b.is_empty());
             if let Some(base) = &base {
-                require_path_kind(base, true)?;
+                require_folder_side(base)?;
             }
             // The output folder may not exist yet; its files are only looked up.
             let output = p.output.filter(|o| !o.is_empty());
@@ -496,6 +524,18 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             require_path_kind(&p.right, false)?;
             let mode = quick_mode(&p.mode)?;
             Ok(json!(quick::quick_compare(Path::new(&p.left), Path::new(&p.right), mode)))
+        }
+        "folder.snapshot" => {
+            // The snapshot itself; the client writes the file.
+            let p: SnapshotParams = params(value)?;
+            require_path_kind(&p.folder, true)?;
+            let options = match p.options {
+                Some(options) if !options.is_null() => Some(folder_options(Some(options))?),
+                _ => None,
+            };
+            let file = snapshot::build(&p.folder, p.crc, p.empty_dirs, options.as_ref()).map_err(|e| io_error(&p.folder, &e))?;
+            let count = file.entries.len();
+            Ok(json!({ "snapshot": to_value(file)?, "count": count }))
         }
         "report.make" => {
             // The report's content only; the client shows or saves it.
@@ -946,8 +986,8 @@ mod tests {
             json!(METHODS),
             json!([
                 "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare", "pix.compare",
-                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "folder.merge", "file.quickCompare",
-                "report.make"
+                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "folder.merge", "folder.snapshot",
+                "file.quickCompare", "report.make"
             ])
         );
         assert_eq!(inits[1]["error"]["code"], json!(code::INVALID_REQUEST));
@@ -1145,6 +1185,41 @@ mod tests {
         assert!(!Path::new(&right).join("left-only.txt").exists());
         assert_eq!(std::fs::read(Path::new(&left).join("sub/a.txt")).unwrap(), left_contents);
         assert_eq!(std::fs::read(Path::new(&right).join("sub/a.txt")).unwrap(), right_contents);
+    }
+
+    #[test]
+    fn folder_snapshot_returns_the_snapshot_file_and_snapshots_stand_in_for_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let (left, right) = (temp.path().join("left"), temp.path().join("right"));
+        for folder in [&left, &right] {
+            std::fs::create_dir_all(folder.join("sub")).unwrap();
+            std::fs::create_dir_all(folder.join("empty")).unwrap();
+            std::fs::write(folder.join("sub/a.txt"), b"same\n").unwrap();
+        }
+        std::fs::write(left.join("only.txt"), b"left\n").unwrap();
+        let (left, right) = (left.to_string_lossy().to_string(), right.to_string_lossy().to_string());
+        let got = call("folder.snapshot", json!({ "folder": left, "crc": true })).unwrap();
+        let expected = snapshot::build(&left, true, true, None).unwrap();
+        assert_eq!(got["count"], json!(expected.entries.len()));
+        assert_eq!(got["snapshot"]["entries"], serde_json::to_value(&expected.entries).unwrap());
+        assert_eq!(got["snapshot"]["format"], json!(snapshot::FORMAT));
+        assert!(got["snapshot"]["entries"].as_array().unwrap().iter().any(|e| e["rel"] == "only.txt" && e["crc"].is_number()));
+        let filtered = call("folder.snapshot", json!({ "folder": left, "emptyDirs": false, "options": { "exclude": "only.txt" } })).unwrap();
+        let rels: Vec<&str> = filtered["snapshot"]["entries"].as_array().unwrap().iter().map(|e| e["rel"].as_str().unwrap()).collect();
+        assert_eq!(rels, ["sub", "sub/a.txt"]);
+        assert_eq!(call("folder.snapshot", json!({ "folder": "relative" })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("folder.snapshot", json!({ "folder": left, "extra": 1 })).unwrap_err().code, code::INVALID_PARAMS);
+        // A saved snapshot is compared like the folder it records.
+        let snap = temp.path().join("left.ccsnap");
+        std::fs::write(&snap, serde_json::to_vec(&got["snapshot"]).unwrap()).unwrap();
+        let snap = snap.to_string_lossy().to_string();
+        let compared = call("folder.compare", json!({ "left": snap, "right": right })).unwrap();
+        assert_eq!(compared["summary"]["leftOnly"], json!(1));
+        assert!(call("folder.compareItems", json!({ "left": snap, "right": right, "rels": ["sub/a.txt"] })).unwrap()[0].is_object());
+        assert_eq!(call("folder.planSync", json!({ "left": right, "right": snap, "mode": "mirror-right" })).unwrap(), json!([]), "a snapshot isn't changed");
+        let not_snapshot = temp.path().join("plain.txt");
+        std::fs::write(&not_snapshot, b"x").unwrap();
+        assert_eq!(call("folder.compare", json!({ "left": not_snapshot.to_string_lossy(), "right": right })).unwrap_err().code, code::INVALID_PARAMS);
     }
 
     #[test]

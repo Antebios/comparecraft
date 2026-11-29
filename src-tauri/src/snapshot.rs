@@ -104,9 +104,23 @@ pub fn load(p: &Path) -> io::Result<Snapshot> {
     Ok(Snapshot::from_file(f))
 }
 
-/// Writes a snapshot of `dir` to `out` and returns the number of entries. With `options`, its masks
-/// and filters select the items; folders without files are omitted unless `empty_dirs`.
+/// Writes a snapshot of `dir` to `out` and returns the number of entries (see `build`).
 pub fn save_snapshot(dir: &str, out: &str, crc: bool, empty_dirs: bool, options: Option<&FolderOptions>) -> io::Result<usize> {
+    let file = build(dir, crc, empty_dirs, options)?;
+    let count = file.entries.len();
+    let out = Path::new(out);
+    if let Some(p) = out.parent() {
+        if !p.as_os_str().is_empty() {
+            fs::create_dir_all(p)?;
+        }
+    }
+    fs::write(out, serde_json::to_vec_pretty(&file)?)?;
+    Ok(count)
+}
+
+/// A snapshot of `dir`. With `options`, its masks and filters select the items; folders without files
+/// are omitted unless `empty_dirs`.
+pub fn build(dir: &str, crc: bool, empty_dirs: bool, options: Option<&FolderOptions>) -> io::Result<SnapshotFile> {
     let root = PathBuf::from(dir);
     if !root.is_dir() {
         return Err(io::Error::other(format!("Folder not found: {dir}")));
@@ -138,14 +152,5 @@ pub fn save_snapshot(dir: &str, out: &str, crc: bool, empty_dirs: bool, options:
         entries.retain(|e| !e.dir || with_files.contains(&e.rel));
     }
     let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    let count = entries.len();
-    let file = SnapshotFile { format: FORMAT.into(), version: 1, root: dir.to_string(), created, entries };
-    let out = Path::new(out);
-    if let Some(p) = out.parent() {
-        if !p.as_os_str().is_empty() {
-            fs::create_dir_all(p)?;
-        }
-    }
-    fs::write(out, serde_json::to_vec_pretty(&file)?)?;
-    Ok(count)
+    Ok(SnapshotFile { format: FORMAT.into(), version: 1, root: dir.to_string(), created, entries })
 }

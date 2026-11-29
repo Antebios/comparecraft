@@ -62,7 +62,7 @@ async function runChecks(): Promise<void> {
     const loaded = await panel.handle("invoke", { cmd: "load_text", args: { path: a } }) as { readOnly: boolean; lines: string[] };
     assert.deepEqual(loaded.lines, ["one", "two"]);
     assert.equal(loaded.readOnly, true, "sides load read-only");
-    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: true, restricted: true, reports: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false } });
+    assert.deepEqual(await panel.handle("capabilities", {}), { desktop: false, revealInOS: true, restricted: true, reports: true, folderOps: { change: false, trash: false, times: false, attributes: false, windows: false, sync: false, merge: false, snapshots: false } });
     // Enforced in the extension, not only in the view: a direct write request is refused.
     await assert.rejects(panel.handle("invoke", { cmd: "save_text", args: { path: a, lines: ["changed"], finalNewline: true } }), /Restricted Mode/);
     assert.equal(await readFile(a, "utf8"), "one\ntwo\n");

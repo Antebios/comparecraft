@@ -119,6 +119,11 @@
         "category": "CompareCraft"
       },
       {
+        "command": "comparecraft.saveFolderSnapshot",
+        "title": "Save Folder Snapshot...",
+        "category": "CompareCraft"
+      },
+      {
         "command": "comparecraft.saveReport",
         "title": "Save Report As...",
         "category": "CompareCraft",
@@ -341,6 +346,10 @@
           "when": "comparecraft.folders && isWorkspaceTrusted"
         },
         {
+          "command": "comparecraft.saveFolderSnapshot",
+          "when": "comparecraft.folders && isWorkspaceTrusted"
+        },
+        {
           "command": "comparecraft.saveReport",
           "when": "activeWebviewPanelId == 'comparecraft.report'"
         },
@@ -456,6 +465,11 @@
           "command": "comparecraft.mergeFolders",
           "when": "resourceScheme in comparecraft.schemes && explorerResourceIsFolder && comparecraft.folders && isWorkspaceTrusted",
           "group": "4_picker@5"
+        },
+        {
+          "command": "comparecraft.saveFolderSnapshot",
+          "when": "resourceScheme in comparecraft.schemes && explorerResourceIsFolder && comparecraft.folders && isWorkspaceTrusted",
+          "group": "4_picker@6"
         },
         {
           "submenu": "comparecraft.git",

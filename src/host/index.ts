@@ -57,10 +57,12 @@ export interface FolderOps {
   readonly sync: boolean;
   /** Folder Merge into an output folder. */
   readonly merge: boolean;
+  /** Save Snapshot. */
+  readonly snapshots: boolean;
 }
 
 /** Everything allowed: the desktop app. */
-const ALL_FOLDER_OPS: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: navigator.userAgent.includes("Windows"), sync: true, merge: true };
+const ALL_FOLDER_OPS: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: navigator.userAgent.includes("Windows"), sync: true, merge: true, snapshots: true };
 
 export interface Host {
   readonly name: "tauri" | "vscode";

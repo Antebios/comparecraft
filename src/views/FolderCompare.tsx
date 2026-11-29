@@ -35,6 +35,7 @@ import ComparisonPresetsDialog from "../components/ComparisonPresetsDialog";
 import { openAuto, openTab, persistSession, setSessionsVersion, tabTitle, updateTab, type Tab } from "../store";
 import { folderInfo } from "../components/InfoDialog";
 import { ReportDialog, type ReportKind } from "../components/ReportDialog";
+import { SnapshotDialog } from "../components/ToolsDialogs";
 import { SessionSaveButton } from "../components/SessionTools";
 import { saveSession as saveNamedSession, sessionCommands } from "./sessionMenu";
 import FolderSettingsDialog, { defaultViewSettings, filterText, parseFilterText, type FolderViewSettings, type SettingsTab } from "./folderSettings";
@@ -1540,6 +1541,11 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
       : [{ id: "session-report", menu: "Session" as const, group: "report", label: "Folder Compare Report…", enabled: idle, run: folderReport }]),
     { id: "merge-bases", menu: "Session", group: "using", label: "Merge Base Folders", visible: () => !isSync, enabled: basesDiffer, run: () => openTab({ kind: "fmerge", paths: [left(), right(), "", left()] }) },
     { id: "sync-bases", menu: "Session", group: "using", label: isSync ? "Compare Base Folders" : "Sync Base Folders", enabled: () => !!left() && !!right(), run: () => openTab({ kind: isSync ? "folder" : "sync", paths: [left(), right()], options: JSON.parse(JSON.stringify(tab().options)) }) },
+    // The desktop app has Save Snapshot in its Tools menu.
+    {
+      id: "save-snapshot", menu: "Session", group: "using", label: "Save Snapshot…", visible: () => comparisonOnly && folderOps().snapshots,
+      run: () => show(() => <SnapshotDialog left={left() || undefined} right={right() || undefined} options={JSON.parse(JSON.stringify(opts))} onClose={closeDialog} onDone={setMessage} />),
+    },
     { id: "browse-base", menu: "Session", group: "nav", label: "Browse for Folder", submenu: () => ["browse-left", "browse-right"], run: () => {} },
     { id: "browse-left", menu: "Session", hidden: true, label: "Left Side…", run: () => browseBase(0) },
     { id: "browse-right", menu: "Session", hidden: true, label: "Right Side…", run: () => browseBase(1) },

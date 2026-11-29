@@ -75,6 +75,9 @@ export function unsupportedFolderOptions(advertised: readonly string[] | undefin
   return supportedFolderOptions(Object.fromEntries(WEBVIEW_FOLDER_OPTIONS.map(key => [key, true])), advertised).dropped;
 }
 
+/** Folder snapshots (`.ccsnap`) stand in for the folders they record as sides of folder panels. */
+export const isSnapshotPath = (file: string): boolean => /\.ccsnap$/i.test(basename(file));
+
 /** Panels of folders: comparisons, syncs and merges. */
 export type FolderKind = "folder" | "sync" | "fmerge";
 export const isFolderKind = (kind: unknown): kind is FolderKind => kind === "folder" || kind === "sync" || kind === "fmerge";

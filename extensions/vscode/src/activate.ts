@@ -7,15 +7,15 @@ import * as vscode from "vscode";
 import { ComparisonController, type ComparisonHost } from "./controller";
 import type { ContentInput, LaunchMode, PathInput, SideInput } from "./contracts";
 import { EmbeddedPanels, specFromInputs } from "./embedded";
-import { isFolderKind, pairViewKind, parseSpec, type EmbeddedSpec } from "./embeddedCore";
+import { isFolderKind, isSnapshotPath, pairViewKind, parseSpec, type EmbeddedSpec } from "./embeddedCore";
 import { ReportPanels } from "./reportPanels";
 import { ComparisonEngine } from "./engine";
 import { errorText, InstallationError, UnavailableError } from "./errors";
 import { sessionSpec } from "./folderSessions";
-import { basename, extname, pathKey } from "./paths";
+import { basename, dirname, extname, joinPath, pathKey } from "./paths";
 import type { Platform } from "./platform";
 import { contextKeys, denial, hostLabel, type HostState, type Operation } from "./policy";
-import { pathOf, setNativePaths } from "./uris";
+import { pathOf, setNativePaths, toUri } from "./uris";
 import { WasmEngine } from "./wasmEngine";
 
 const DOWNLOAD = vscode.Uri.parse("https://github.com/Antebios/comparecraft/releases");
@@ -158,7 +158,8 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
       const info = await platform.files.stat(resolved);
       if (!info) throw new Error(`Not found: ${value}`);
       if (info.type === "other") throw new Error(`Not a regular file or folder: ${value}`);
-      return { path: resolved, kind: info.type };
+      // Folder snapshots (.ccsnap) are compared like the folders they record.
+      return { path: resolved, kind: info.type === "file" && isSnapshotPath(resolved) ? "folder" : info.type };
     },
     async pick(kind, title) {
       const picked = await vscode.window.showOpenDialog({
@@ -179,9 +180,11 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
     },
     async openEmbedded(inputs) {
       const types = await Promise.all(inputs.map(async input => input.kind === "path" ? (await platform.files.stat(input.path))?.type : undefined));
-      if (types.some(type => type === "folder")) {
-        if (inputs.length !== 2 || !types.every(type => type === "folder") || !inputs.every(input => input.kind === "path")) {
-          throw new Error("Folder comparisons require two folders, not files or editor content.");
+      // Folder snapshots (.ccsnap) are compared like the folders they record.
+      const snapshots = inputs.map((input, index) => input.kind === "path" && types[index] === "file" && isSnapshotPath(input.path));
+      if (types.some(type => type === "folder") || (inputs.length === 2 && snapshots.every(Boolean))) {
+        if (inputs.length !== 2 || !types.every((type, index) => type === "folder" || snapshots[index]) || !inputs.every(input => input.kind === "path")) {
+          throw new Error("Folder comparisons require two folders (or folder snapshots), not files or editor content.");
         }
         const spec = parseSpec({ kind: "folder", paths: inputs.map(input => input.kind === "path" ? input.path : ""),
           titles: inputs.map(input => input.title ?? null) });
@@ -492,6 +495,26 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
     await embedded.validateFolder(spec);
     embedded.open(spec);
   }
+  register("saveFolderSnapshot", async (first, selected) => {
+    const chosen = first === undefined ? [] : paths(first, selected);
+    if (chosen.length > 1) throw new Error("Choose one folder to save a snapshot of.");
+    const folder = chosen[0] ?? await host.pick("folder", "Choose the Folder to Save a Snapshot Of");
+    if (!folder) return;
+    const choice = await vscode.window.showQuickPick([
+      { label: "Names, sizes and times", crc: false },
+      { label: "Names, sizes, times and CRCs", description: "Reads every file, so contents can be compared with the snapshot later.", crc: true }
+    ], { title: "Save Folder Snapshot" });
+    if (!choice) return;
+    const target = await vscode.window.showSaveDialog({
+      title: "Save Folder Snapshot", defaultUri: toUri(joinPath(dirname(folder), `${basename(folder) || "folder"}.ccsnap`)),
+      filters: { "CompareCraft snapshot": ["ccsnap"] }
+    });
+    if (!target) return;
+    require("files", [pathOf(target)]);
+    const { text, count } = await embedded.snapshot(folder, choice.crc, true, null);
+    await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(text));
+    void vscode.window.showInformationMessage(`CompareCraft: saved a snapshot of ${basename(folder)} (${count} items). Compare it with a folder like a folder.`);
+  });
   register("saveReport", async () => {
     const report = reports.active;
     if (!report) throw new Error("Open a CompareCraft report first.");
