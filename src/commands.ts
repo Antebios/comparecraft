@@ -186,8 +186,12 @@ const INPUT_NATIVE = new Set(["Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", 
 /** Finds and runs the command bound to the event; returns true if handled. */
 export function dispatchKey(e: KeyboardEvent, scope: string): boolean {
   if (e.defaultPrevented || e.isComposing) return false;
-  if (document.querySelector(".modal-backdrop")) return false;
   const chord = chordOf(e);
+  if (document.querySelector(".modal-backdrop")) {
+    // Dialogs take no view commands, but F5 or Ctrl+R behind one must still not reload the app.
+    if (WEBVIEW_RESERVED.has(chord)) e.preventDefault();
+    return false;
+  }
   const inInput = isTextInput(e.target);
   const plain = !/(^|\+)(Ctrl|Alt|MacCtrl)\+/.test(chord) && !/^(Shift\+)?F\d+$/.test(chord);
   for (const c of commandsFor(scope)) {
