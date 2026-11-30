@@ -16,29 +16,55 @@ offers and how they work together.
 - The extension package for your platform (Windows, macOS, Linux and Alpine
   Linux; x64 and Arm64). It includes CompareCraft's comparison helper. On other
   platforms, the universal package compares files and folders with CompareCraft's
-  WebAssembly engine.
+  WebAssembly engine. VS Code chooses the package for you when you install from
+  the Marketplace.
 - Optional: the CompareCraft desktop app, to open comparisons in its own window.
 - Git, for Git comparisons and conflict resolution.
 
 ## Install
 
-1. Download the package for your platform from the
-   [CompareCraft releases page](https://github.com/Antebios/comparecraft/releases):
-   `comparecraft-<version>-<platform>.vsix`, for example
-   `comparecraft-1.2.3-win32-x64.vsix`, `comparecraft-1.2.3-darwin-arm64.vsix`
-   or `comparecraft-1.2.3-linux-x64.vsix`. Other platforms use
-   `comparecraft-<version>.vsix`.
-2. In VS Code, open **Extensions** (`Ctrl+Shift+X`), select **…**, choose
-   **Install from VSIX…**, and select the downloaded file. In a remote window,
-   choose the package for the remote computer; VS Code installs it there.
-3. Optional: install the [CompareCraft desktop app](https://github.com/Antebios/comparecraft/releases).
+1. In VS Code, open **Extensions** (`Ctrl+Shift+X`), search for **CompareCraft**
+   (publisher Macross Plus Inc) and click **Install**. You can also install it
+   from its [Visual Studio Marketplace page](https://marketplace.visualstudio.com/items?itemName=MacrossPlusInc.comparecraft).
+   VS Code installs the package for the computer the extension runs on, so you
+   don't choose one:
+    - in VS Code on your computer, the package for your system, for example
+      Windows on Arm64 or Linux on x64;
+    - in a remote window (Remote - SSH, WSL, Dev Containers), the package for the
+      remote computer, where VS Code installs the extension;
+    - in VS Code for the Web, and on systems without their own package (for
+      example 32-bit Arm Linux), the universal package.
+2. Optional: install the [CompareCraft desktop app](https://github.com/Antebios/comparecraft/releases).
    If it is installed in a non-standard location, run
    **CompareCraft: Locate Desktop Executable…** from the Command Palette
    (`Ctrl+Shift+P`).
 
-The extension currently installs from a VSIX; it is not listed on the Visual
-Studio Marketplace or Open VSX. Run **CompareCraft: Check Embedded Backend** to
-see which comparison engine is used and where it runs.
+Run **CompareCraft: Check Embedded Backend** to see which comparison engine is
+used and where it runs.
+
+### Install from a VSIX file
+
+If you can't use the Marketplace, for example on a computer without internet
+access or in a VS Code build that uses another extension registry (VSCodium,
+code-server), download the package from the
+[CompareCraft releases page](https://github.com/Antebios/comparecraft/releases).
+Then you choose the package yourself:
+
+| Where the extension runs | Package |
+| --- | --- |
+| Windows on x64 or Arm64 | `comparecraft-<version>-win32-x64.vsix` or `comparecraft-<version>-win32-arm64.vsix` |
+| macOS on Intel or Apple silicon | `comparecraft-<version>-darwin-x64.vsix` or `comparecraft-<version>-darwin-arm64.vsix` |
+| Linux on x64 or Arm64 | `comparecraft-<version>-linux-x64.vsix` or `comparecraft-<version>-linux-arm64.vsix` |
+| Alpine Linux on x64 or Arm64 | `comparecraft-<version>-alpine-x64.vsix` or `comparecraft-<version>-alpine-arm64.vsix` |
+| Any other system | `comparecraft-<version>.vsix` (universal) |
+
+In **Extensions**, select **…**, choose **Install from VSIX…**, and select the
+file. In a remote window, choose the package for the remote computer, not your
+own: VS Code installs the extension there. VS Code refuses a package made for
+another system. The universal package installs everywhere but has no helper: it
+uses the desktop app's helper when the desktop app is installed, and otherwise the
+WebAssembly engine, whose folder comparisons don't offer `.gitignore` handling or
+moved-file detection.
 
 ## Where CompareCraft works
 

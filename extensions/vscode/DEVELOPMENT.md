@@ -6,9 +6,17 @@ Marketplace page. This guide is excluded from the VSIX.
 
 ## Install, upgrade, and remove
 
-The extension is currently distributed as `.vsix` files; it is not published to
-the Visual Studio Marketplace or Open VSX yet. Update this distribution status
-when publishing.
+The extension is published to the Visual Studio Marketplace as
+[`MacrossPlusInc.comparecraft`](https://marketplace.visualstudio.com/items?itemName=MacrossPlusInc.comparecraft):
+up to 0.6.0 as one universal package, and from the first release with host
+support as the eight platform packages plus the universal one. VS Code then
+installs the package for the platform of the extension host (the remote computer
+in a remote window): an exact platform match wins over the universal package of
+the same version, which serves platforms without their own package (such as
+`linux-armhf`). VS Code for the Web also gets the universal package, because the
+`browser` entry point makes vsce tag every package `__web_extension`. It isn't on
+Open VSX yet (H032). Every GitHub release also carries the `.vsix` files for
+manual installation, described below; keep this status up to date.
 
 Each platform has its own package, `comparecraft-<version>-<target>.vsix`, with
 the `comparecraft-backend` helper in `bin/` (targets `win32-x64`, `win32-arm64`,
@@ -388,6 +396,16 @@ resetting the view during capture. Validate with the root `npm run docs:build`,
   to create a Personal Access Token with **Marketplace > Manage** scope and
   **All accessible organizations**. Use a limited lifetime and rotate it before
   expiry. A GitHub token cannot replace this Marketplace token.
+
+  > **Important:** Azure DevOps retires global Personal Access Tokens (those for
+  > **All accessible organizations**) on December 1, 2026, so after that date
+  > `VSCE_PAT` can't publish. Before the next release, switch the publish job to
+  > [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing):
+  > a Trusted Publishing policy on the publisher's management page for owner
+  > `Antebios`, repository `comparecraft`, workflow `vscode-extension.yml` and
+  > environment `vscode-marketplace`; `id-token: write` permission for the job;
+  > and `vsce publish --oidc`, which needs vsce 4 (the extension uses 3.9). See
+  > H037 in the [host support handoff](../../docs/vscode-extension/handoff-host-support.md).
 3. In the repository's **Settings > Environments**, create **vscode-marketplace**.
   Allow release tags matching **v*** in the deployment branch/tag rules and add
   required reviewers where your GitHub plan supports them.
@@ -411,9 +429,9 @@ resetting the view during capture. Validate with the root `npm run docs:build`,
   (`vsce publish --packagePath ...`) without rebuilding or changing their version.
 5. Verify the listing, icon, screenshots, changelog and installation from the
   Marketplace on at least one platform package and in VS Code for the Web.
-  After the first successful publication, update the distribution status at the
-  top of this guide. The workflow also publishes to Open VSX (below) and attaches
-  the packages and Linux helper archives to the GitHub release.
+  Update the distribution status at the top of this guide when it changes. The
+  workflow also publishes to Open VSX (below) and attaches the packages and Linux
+  helper archives to the GitHub release.
 
 Publishing is serialized to avoid concurrent uploads, and the job only receives the Marketplace token
 after the platform checks and environment protection rules pass. If an upload
@@ -474,8 +492,9 @@ re-run after a partial upload. Verify the listing at
   when the app branding changes.
 - After changing packaging rules or documentation, rebuild the VSIX and verify
   that the README and images are included and this guide is excluded.
-- Update the distribution status and manual installation instructions here when
-  Marketplace distribution becomes available; do not advertise an unpublished listing.
+- Keep the distribution status here and the installation instructions in the
+  manual's [VS Code Extension](../../docs/manual/vscode-extension.md#install) page
+  up to date; don't advertise an unpublished listing (Open VSX until H032 is done).
 
 ## Advanced Git tool configuration
 

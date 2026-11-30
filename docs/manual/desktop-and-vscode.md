@@ -150,10 +150,11 @@ Desktop App** in VS Code.
 
 ## Install and remove them separately
 
-Neither one needs the other. Both are published on the
-[CompareCraft releases page](https://github.com/Antebios/comparecraft/releases): see
-[Install CompareCraft](getting-started.md#install-comparecraft) for the desktop app and
-[Install](vscode-extension.md#install) for the extension.
+Neither one needs the other. The desktop app's installers are on the
+[CompareCraft releases page](https://github.com/Antebios/comparecraft/releases) (see
+[Install CompareCraft](getting-started.md#install-comparecraft)). Install the extension from
+VS Code's **Extensions** view, which picks the package for your system, or from a VSIX file on the
+same releases page (see [Install](vscode-extension.md#install)).
 
 - Removing the extension leaves the desktop app, its settings and your files as they are. If you
   used **Configure as Git Merge/Diff Tool…**, run **Remove Git Tool Configuration…** first.

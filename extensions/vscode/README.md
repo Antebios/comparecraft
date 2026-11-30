@@ -86,8 +86,10 @@ currently visible lines.
 - VS Code 1.95 or newer.
 - Nothing else for comparisons in VS Code: the extension package for your
   platform (Windows, macOS, Linux and Alpine Linux; x64 and Arm64) includes
-  CompareCraft's comparison helper. On other platforms, and in VS Code for the
-  Web, CompareCraft compares files and folders with its WebAssembly engine.
+  CompareCraft's comparison helper. VS Code installs the right package for you,
+  in a remote window the one for the remote computer. On other platforms, and in
+  VS Code for the Web, CompareCraft compares files and folders with its
+  WebAssembly engine.
 - Optional: the [CompareCraft desktop app](https://github.com/Antebios/comparecraft/releases)
   to open comparisons in their own window.
 - Git, for Git comparisons and conflict resolution.

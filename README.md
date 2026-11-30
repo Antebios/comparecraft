@@ -216,9 +216,11 @@ dark and auto themes are included.
 Installers for Linux (`.deb`, `.rpm`, AppImage), Windows (`.msi`, NSIS `.exe`) and macOS (`.dmg`, Apple Silicon
 and Intel) are published on the [releases page](https://github.com/Antebios/comparecraft/releases).
 
-The VS Code extension is on the same page: `comparecraft-<version>-<platform>.vsix` for Windows, macOS and Linux
-(x64 and Arm64) and `comparecraft-<version>.vsix` for other platforms. See
-[Install](docs/manual/vscode-extension.md#install).
+Install the VS Code extension from VS Code's Extensions view (search for **CompareCraft**) or its
+[Marketplace page](https://marketplace.visualstudio.com/items?itemName=MacrossPlusInc.comparecraft); VS Code picks the
+package for your platform, or for the remote computer in a remote window. The releases page also has the VSIX files:
+`comparecraft-<version>-<platform>.vsix` for Windows, macOS and Linux (x64 and Arm64) and `comparecraft-<version>.vsix`
+for other platforms. See [Install](docs/manual/vscode-extension.md#install).
 
 **Arch / Omarchy:** build and install the package from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
 (see [below](#linux-packages)). On Omarchy, CompareCraft then appears in the app launcher (Super+Space).
