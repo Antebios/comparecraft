@@ -40,4 +40,11 @@ cc_shell_refresh_done:
     Delete "$APPDATA\comparecraft\shell-executable.json"
     Delete "$APPDATA\comparecraft\shell-integration.json"
   ${EndIf}
+  ; Tauri's "Delete the application data" checkbox only clears the bundle-identifier folders;
+  ; settings, sessions and scripts live in sessions::config_dir().
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    SetShellVarContext current
+    RMDir /r "$APPDATA\comparecraft"
+  ${EndIf}
 !macroend
