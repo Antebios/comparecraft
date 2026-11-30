@@ -621,14 +621,21 @@ unimplemented and require separately approved scope.
    or absolute build paths.
 4. Rebuild the helper and webview/extension, then repeat relevant checks on that
    machine. Point development User settings to the new machine's helper.
-5. Preserve Phase A local/comparison-only boundaries during maintenance.
+5. Preserve the [host policy](host-support-plan.md) (`src/policy.ts`) during
+   maintenance: every folder mutation stays behind its capability, trust and
+   approval checks in each environment.
 6. Record new validation results, deviations and blockers here.
-7. Obtain independent approval before starting Phases B-E.
+7. Phases B, C and E are delivered and Phase D partly (see
+   [Phases B and E](#phases-b-and-e-delivered) and
+   [Phase D](#phase-d-remote-comparison-only-support-partly-delivered-by-host-support)).
+   Finish Phase D's real-environment checks, and obtain approval before starting
+   new folder scope.
 
 Suggested resume prompt:
 
-> Read docs/vscode-extension/folder-comparison-roadmap.md and inspect the branch.
-> Phase A is implemented. Preserve its local, comparison-only boundaries and
-> desktop preset/border work. Rebuild and verify on this machine, then propose
-> the next requested phase for approval. Do not enable remote or folder mutations
-> without separately approved scope.
+> Read docs/vscode-extension/folder-comparison-roadmap.md and
+> docs/vscode-extension/handoff-host-support.md, and inspect the branch. Folder
+> panels, folder operations, sync, merge, reports and snapshots work in every
+> environment the host policy allows; Phase D's real-environment checks remain.
+> Preserve the policy checks and the desktop preset/border work. Rebuild and
+> verify on this machine, then propose the next requested change for approval.

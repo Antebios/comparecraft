@@ -213,6 +213,9 @@ tools in VS Code), implemented on the same branch:
   Restore Comparison or Open as Untitled; reload restores from webview state,
   including unsaved text. Settings are separate from the desktop app
   (`globalState`); sessions, reports, backups, and Open With are desktop-only.
+  *Superseded by the desktop parity decisions under [Host support](#host-support):
+  VS Code has sessions, reports, backups (`comparecraft.backups.*`) and Open With
+  (`comparecraft.externalTools`); settings and sessions remain separate.*
 - Embedded conflict resolution (T011) reuses the shared `TextMerge` view in the
   same panel type. Git index stages are read-only content sides; only the
   result file may be written, through its VS Code document with the same stale

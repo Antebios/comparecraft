@@ -187,6 +187,8 @@ desktop text behavior. A rendered webview alone is not evidence of safe editing.
   `table.compare`, `pix.compare`, `pix.image`) and Patch in the embedded panel;
   Text Edit uses VS Code's editor; Folder Compare/Sync/Merge are explicit
   desktop-only release gaps. Capability matrix in `extensions/vscode/README.md`.
+  *(Superseded: Folder Compare, Sync and Merge are available in VS Code; see the
+  [folder comparison roadmap](folder-comparison-roadmap.md#phases-b-and-e-delivered).)*
   Automated: 51 unit tests, 13 helper tests, and the VS Code integration test
   (with a T012 helper, and the text fallback with an older one) pass.
   Follow-up (owner request): Table Compare matches Beyond Compare's defaults

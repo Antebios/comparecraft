@@ -71,6 +71,7 @@ nav:
       - Editing and patches: editing-and-patches.md
   - Integrations:
       - VS Code Extension: vscode-extension.md
+      - Desktop App and VS Code: desktop-and-vscode.md
   - Working with CompareCraft:
       - Sessions: sessions.md
       - Filters: filters.md

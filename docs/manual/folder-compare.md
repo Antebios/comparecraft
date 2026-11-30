@@ -47,9 +47,11 @@ Embedded comparisons show an indeterminate progress indicator. The desktop
 progress strip also provides the scanning and completed/total file counts
 described above. Folder colors, [moved and renamed files](#moved-and-renamed-files)
 and [.gitignore files](filters.md#gitignore-files) work as in the desktop app.
-With a desktop app from 0.5.0 or earlier installed, and in VS Code for the Web,
-the extension's **Respect .gitignore files** and **Detect moved and renamed
-files** options are disabled.
+The extension's **Respect .gitignore files** and **Detect moved and renamed
+files** options are disabled when it uses an older helper (from a desktop app
+from 0.5.0 or earlier, or one set in `comparecraft.backendPath`) and when it
+compares with its WebAssembly engine (VS Code for the Web, platforms without
+the helper). See [The comparison helper](desktop-and-vscode.md#the-comparison-helper).
 
 ![Folder comparison in VS Code showing folders colored by their contents on each side, a moved file and a notice that comparisons read saved files on disk](images/vscode-folder-compare.png)
 

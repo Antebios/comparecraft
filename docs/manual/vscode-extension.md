@@ -5,7 +5,8 @@ revisions in VS Code tabs, and resolves three-way Git conflicts. It works in
 VS Code on your computer, in remote windows (Remote - SSH, WSL, Dev Containers),
 in Restricted Mode, in virtual workspaces and in VS Code for the Web. The
 CompareCraft desktop app is optional; the extension can also open comparisons
-in it.
+in it. See [Desktop App and VS Code](desktop-and-vscode.md) for what each one
+offers and how they work together.
 
 ![Embedded text comparison with highlighted changes and copy controls](images/vscode-text-comparison.png)
 
@@ -183,8 +184,9 @@ Set these under **User** settings, not workspace settings:
 | `comparecraft.backups.kind` | `nameExtBak` | How backups are named (for `abc.txt`: `abc.txt.bak`, `~abc.txt`, `abc.bak` and others), or `folder` to put them in `comparecraft.backups.folder`. |
 | `comparecraft.backups.folder` | Empty | The backup folder: relative to each replaced file, or an absolute folder for files on disk. |
 
-The extension's comparison preferences are separate from the desktop app's
-settings.
+The extension's settings, sessions and comparison preferences are separate
+from the desktop app's: see [What they keep separately](desktop-and-vscode.md#what-they-keep-separately)
+and [where the extension keeps its data](settings-and-data.md#vs-code-extension).
 
 ## Troubleshooting
 

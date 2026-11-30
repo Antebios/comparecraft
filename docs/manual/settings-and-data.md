@@ -1,6 +1,6 @@
 # Settings and Data Locations
 
-CompareCraft keeps your options and sessions in a settings folder in your user profile. This page explains where that folder is and what it contains.
+The CompareCraft desktop app keeps your options and sessions in a settings folder in your user profile. This page explains where that folder is and what it contains, and [where the VS Code extension keeps its data](#vs-code-extension).
 
 ## The settings folder
 
@@ -79,3 +79,20 @@ System Settings before removing the app. See [Finder troubleshooting](troublesho
 The easiest way to copy your settings to another computer is **Tools > Export Settings…** and **Tools > Import Settings…**. See [Export and Import Settings](options.md#export-and-import-settings).
 
 You can also copy `settings.json` and `sessions.json` to the settings folder on the other computer while CompareCraft is closed.
+
+## VS Code extension
+
+The [VS Code extension](vscode-extension.md) doesn't use the settings folder, and exported desktop settings don't include its data. It keeps its data in VS Code:
+
+| What | Where |
+| --- | --- |
+| The `comparecraft.*` settings | Your VS Code **User** settings. The settings that name programs or folders (`comparecraft.desktopPath`, `comparecraft.backendPath`, `comparecraft.externalTools` and `comparecraft.backups.folder`) belong to one computer: for a remote window, set them in the remote computer's settings (**Preferences: Open Remote Settings**). |
+| Sessions, presets and the comparison preferences you change in CompareCraft tabs | The extension's storage in VS Code on your computer. It is shared by all your workspaces and by remote windows, so each session remembers the machine it was saved on. See [Sessions](sessions.md#in-the-vs-code-extension). |
+| What **Configure as Git Merge/Diff Tool…** changed | The extension's storage, so that **Remove Git Tool Configuration…** can restore your earlier Git settings. |
+| Temporary copies: unsaved text opened in the desktop app, and the folders of a virtual workspace being compared | The extension's storage folder on the computer where the extension runs. They are deleted when they are no longer needed. |
+
+VS Code's Settings Sync copies the `comparecraft.*` settings, except the ones that belong to one computer. It doesn't copy the extension's sessions and presets.
+
+Snapshots, reports and backups are saved where you choose, as in the desktop app. Uninstalling the extension leaves your `comparecraft.*` settings in place.
+
+See [Desktop App and VS Code](desktop-and-vscode.md#what-they-keep-separately) for how the extension's settings correspond to the desktop app's options.

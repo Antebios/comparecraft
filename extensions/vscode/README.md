@@ -1,6 +1,6 @@
 # CompareCraft for VS Code
 
-Compare files, local folders, selected text, and Git revisions side by side without leaving
+Compare files, folders, selected text, and Git revisions side by side without leaving
 VS Code. Edit text comparisons, explore CSV differences, and resolve three-way
 merge conflicts in a CompareCraft tab that follows your VS Code theme.
 
@@ -9,7 +9,8 @@ WSL, Dev Containers), in Restricted Mode, in virtual workspaces and in VS Code f
 the Web. See [Where CompareCraft works](#where-comparecraft-works).
 
 Prefer a separate window? Open comparisons in the optional
-[CompareCraft desktop app](https://github.com/Antebios/comparecraft/releases).
+[CompareCraft desktop app](https://github.com/Antebios/comparecraft/releases)
+(see [Using it with the desktop app](#using-it-with-the-desktop-app)).
 Folder panels inside VS Code offer the desktop app's folder operations: copy,
 move, delete, rename, synchronize and merge folders, make reports and snapshots,
 and open items with your own tools.
@@ -34,7 +35,7 @@ documents the folder panels and future full folder workflows.
 
 ![Read-only CSV comparison with keyed rows, highlighted cells, and selected-row details](media/screenshots/03-csv-comparison.png)
 
-### Compare local folders in a VS Code tab
+### Compare folders in a VS Code tab
 
 ![Embedded folder comparison with expanded trees, folders colored by their contents on each side, a moved file, presets and the saved-disk notice](media/screenshots/04-folder-comparison.png)
 
@@ -154,7 +155,7 @@ Right-click resources in Explorer, a text editor, or an editor tab and open the
 | Command | Behavior |
 | --- | --- |
 | Compare Selected... | Compares two selected files or folders. With one selected item, asks for the other. |
-| Compare Selected in VS Code | Opens a file or local folder comparison in a VS Code tab. |
+| Compare Selected in VS Code | Opens a file or folder comparison in a VS Code tab. |
 | Compare Selected in Desktop App | Opens a comparison in the desktop app. |
 | Select Left File or Folder | Remembers an item to compare later. |
 | Compare with Selected Left... | Compares the current item with your remembered selection of the same type. |
@@ -331,6 +332,31 @@ CompareCraft shortcuts is `Cmd`.
 - Closing an unsaved tab offers **Restore Comparison** or **Open as Untitled**
   so you can recover your edits. Reloading the window also restores open tabs.
 
+## Using it with the desktop app
+
+The extension and the [CompareCraft desktop app](https://github.com/Antebios/comparecraft/releases)
+share their comparison engine and views: they find the same differences, make the
+same reports and read each other's `.ccsnap` snapshots. Each works without the
+other, and both are released together with the same version number.
+
+- **Open comparisons in the desktop app:** **Compare Selected in Desktop App**,
+  **Open Active Diff in Desktop App**, **Resolve Conflict in Desktop App**, and
+  **Open in Desktop App** in folder tabs. Set `comparecraft.defaultMode` to
+  `desktop` to open every comparison there. This works in VS Code on your
+  computer, in a trusted folder.
+- **Git in a terminal:** **Configure as Git Merge/Diff Tool...** makes `git difftool`
+  and `git mergetool` open the desktop app.
+- **Separate settings:** the extension's sessions, presets and preferences are kept
+  in VS Code, apart from the desktop app's. Open With applications and backups have
+  their own settings (`comparecraft.externalTools`, `comparecraft.backups.*`), and
+  fonts, theme and word wrap follow VS Code.
+- **Desktop app only:** the Home view, file manager menus, the command line, `ccomp`
+  and scripts, workspaces, printing reports, the Options dialog, profiles and
+  settings export.
+
+See [Desktop App and VS Code](../../docs/manual/desktop-and-vscode.md) in the
+manual for the full comparison.
+
 ## Settings
 
 | Setting | Default | Meaning |
@@ -359,8 +385,8 @@ start-up, and errors.
 | Deleting asks before deleting permanently | There's no recycle bin CompareCraft can use for that item: see [Where CompareCraft works](#where-comparecraft-works). Choose **Delete Permanently**, or cancel. |
 | An external tool doesn't start | Check its `command` in your User (or remote) settings: the program must exist on the computer the extension runs on. Programs start without a shell, so on Windows name an `.exe` (batch files such as `code.cmd` can't start). The Output channel shows the command line. |
 | A saved session is listed with another machine's name | It was saved in another window, such as an SSH or WSL window, whose paths are that machine's. Open it there, or save a copy here with new paths. |
-| A view offers to open in the desktop app | Your installed app does not support that view inside VS Code yet. Update CompareCraft. |
-| **Respect .gitignore files** or **Detect moved and renamed files** is disabled | The installed desktop app is older than the extension (update CompareCraft), or folders are compared by the WebAssembly engine (VS Code for the Web, platforms without the helper), which doesn't offer them. |
+| A view offers to open in the desktop app | The helper the extension uses, from an older desktop app or set in `comparecraft.backendPath`, can't show it inside VS Code. Update CompareCraft, or clear `comparecraft.backendPath`. |
+| **Respect .gitignore files** or **Detect moved and renamed files** is disabled | The helper the extension uses is older than the extension: it comes from a desktop app from 0.5.0 or earlier, or is set in `comparecraft.backendPath`. Update CompareCraft. Otherwise folders are compared by the WebAssembly engine (VS Code for the Web, platforms without the helper), which doesn't offer them. |
 | A CompareCraft shortcut runs a VS Code command too, or a VS Code shortcut does nothing in a CompareCraft tab | CompareCraft handles the keys its current view uses (see [Keyboard shortcuts](#keyboard-shortcuts)). Click outside the tab, or use the Command Palette (`Ctrl+Shift+P`). |
 | A command says it isn't available here | See [Where CompareCraft works](#where-comparecraft-works). In Restricted Mode, trust the folder to save, change files, run external tools, use Git or open the desktop app. |
 | Save in a CompareCraft tab is refused | The file changed in an editor or on disk after the tab loaded it, or (merge tabs) the result file has unsaved edits elsewhere. Save or revert, click **Refresh**, then save. |

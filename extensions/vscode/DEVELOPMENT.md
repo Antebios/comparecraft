@@ -449,6 +449,12 @@ re-run after a partial upload. Verify the listing at
 
 - Keep [README.md](README.md) focused on getting started, commands, settings,
   screenshots, safety, limitations, and troubleshooting for users.
+- Keep the README's **Where CompareCraft works** table and **Using it with the
+  desktop app** section consistent with the manual's
+  [VS Code Extension](../../docs/manual/vscode-extension.md) and
+  [Desktop App and VS Code](../../docs/manual/desktop-and-vscode.md) pages, and
+  update the [settings and data](../../docs/manual/settings-and-data.md#vs-code-extension)
+  page when the extension stores something new.
 - Keep manual VSIX installation, upgrade/removal procedures, build, test, CI,
   release-process, and implementation details here.
 - Put Marketplace screenshots in [media/screenshots](media/screenshots) and use

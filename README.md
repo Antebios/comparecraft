@@ -8,7 +8,7 @@
 
 <p align="center">
   <b>A fast, open-source desktop tool for comparing text, folders, tables, binaries and images, built with Tauri 2, SolidJS and Rust.</b><br>
-  Native on Linux, Windows and macOS. Scriptable from the command line. Works as your git diff and merge tool.
+  Native on Linux, Windows and macOS, and inside VS Code. Scriptable from the command line. Works as your git diff and merge tool.
 </p>
 
 <p align="center">
@@ -23,6 +23,7 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
+  <a href="#vs-code-extension">VS Code</a> ·
   <a href="#download">Download</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="#command-line">Command line</a> ·
@@ -53,6 +54,14 @@ snapshots and external tools) along with content comparison presets, named
 sessions and editable file drill-down. The extension works locally, in remote
 windows (SSH, WSL, Dev Containers), in virtual workspaces and in VS Code for the
 Web; see [Where CompareCraft works](extensions/vscode/README.md#where-comparecraft-works).
+
+The extension doesn't need the desktop app: its platform packages include
+CompareCraft's comparison helper, and elsewhere it compares with CompareCraft's
+WebAssembly engine. Both use the same engine, report formats and `.ccsnap` snapshot
+files and are released together, while each keeps its own settings and sessions. When
+both are installed, the extension can open comparisons in the desktop app and set it up
+as Git's merge and diff tool for the terminal. See
+[Desktop App and VS Code](docs/manual/desktop-and-vscode.md).
 
 ![Folder comparison inside VS Code with expanded trees, content presets and a saved-disk notice](extensions/vscode/media/screenshots/04-folder-comparison.png)
 
@@ -207,6 +216,10 @@ dark and auto themes are included.
 Installers for Linux (`.deb`, `.rpm`, AppImage), Windows (`.msi`, NSIS `.exe`) and macOS (`.dmg`, Apple Silicon
 and Intel) are published on the [releases page](https://github.com/Antebios/comparecraft/releases).
 
+The VS Code extension is on the same page: `comparecraft-<version>-<platform>.vsix` for Windows, macOS and Linux
+(x64 and Arm64) and `comparecraft-<version>.vsix` for other platforms. See
+[Install](docs/manual/vscode-extension.md#install).
+
 **Arch / Omarchy:** build and install the package from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
 (see [below](#linux-packages)). On Omarchy, CompareCraft then appears in the app launcher (Super+Space).
 
@@ -303,8 +316,10 @@ not changed. Other builds show the checked-in version with `-dev` (for example `
 
 Tags must be `vN.N.N` or a pre-release such as `v1.2.3-beta.1`. For a pre-release, the MSI and macOS bundle
 versions use `1.2.3` (Windows and macOS only accept numbers there), and no `.rpm` is built because RPM versions
-cannot contain `-`. Pre-release tags also build and test the VS Code extension, but only `vN.N.N` tags publish it
-to the Marketplace, which doesn't accept pre-release versions.
+cannot contain `-`. The VS Code extension gets the same version. Creating a GitHub release builds and tests it and
+attaches its VSIX packages and helper-only Linux archives to the release; only `vN.N.N` releases also publish it to
+the Visual Studio Marketplace and Open VSX, which don't accept pre-release versions. See the extension's
+[development guide](extensions/vscode/DEVELOPMENT.md#publish-to-the-visual-studio-marketplace).
 
 ## Command line
 
@@ -534,7 +549,8 @@ git config --global mergetool.comparecraft.cmd 'ccomp "$LOCAL" "$REMOTE" "$BASE"
 git config --global mergetool.comparecraft.trustExitCode true
 ```
 
-Then use `git difftool` and `git mergetool` as usual.
+Then use `git difftool` and `git mergetool` as usual. In VS Code, **CompareCraft: Configure as Git Merge/Diff Tool…**
+writes this configuration for you (for one repository or globally), and **Remove Git Tool Configuration…** undoes it.
 
 ## Keyboard shortcuts
 
@@ -582,7 +598,8 @@ Sessions are stored in `sessions.json` and options in `settings.json` in:
 - macOS: `~/Library/Application Support/comparecraft/`
 - Windows: `%APPDATA%\comparecraft\`
 
-Set `COMPARECRAFT_CONFIG_DIR` to use a different folder.
+Set `COMPARECRAFT_CONFIG_DIR` to use a different folder. The VS Code extension keeps its own settings and sessions
+in VS Code; see [Settings and Data Locations](docs/manual/settings-and-data.md#vs-code-extension).
 
 ## Project layout
 
@@ -608,10 +625,17 @@ src-tauri/src/
   cli.rs             argument parsing, automerge
   script.rs          @script runner: commands, selection, file operations, logging
   report.rs          folder, file, text, hex, table and picture reports (text, HTML, XML), used by scripts and the GUI
-  lib.rs             Tauri commands, single-instance forwarding
+  lib.rs             engine modules, enabled by Cargo features (desktop, native, folders, reports)
+  desktop.rs         Tauri commands, single-instance forwarding, GUI entry
   main.rs            application entry point (comparecraft)
   console.rs         console version (ccomp): headless requests in the console, waits for GUI windows
+  backend.rs         comparecraft-backend: read-only helper for the VS Code extension (backend_main.rs)
+  protocol.rs        requests shared by the helper and the WebAssembly engine
+  wasm.rs            WebAssembly engine for the VS Code extension without the helper
 src/help/            in-app help: renders and searches docs/manual
+src/webview/         the shared views in a VS Code tab
+extensions/vscode/   VS Code extension (README, DEVELOPMENT guide, tests)
+docs/vscode-extension/  extension design notes, helper protocol and handoffs
 docs/manual/         user manual (Markdown) and its images, also used by this README
 mkdocs.yml           manual website configuration and navigation
 packaging/           Arch PKGBUILD, Linux .desktop file
@@ -628,8 +652,7 @@ covered by `scripts/parity.sh`.
 
 Not implemented yet:
 
-- folder merge and three-way folder compare
-- source-control integration
+- source-control integration in the desktop app (the VS Code extension compares Git versions and resolves conflicts)
 - media, registry and version-information compare; picture metadata compare
 - archives as folders; FTP/SFTP and cloud locations
 
