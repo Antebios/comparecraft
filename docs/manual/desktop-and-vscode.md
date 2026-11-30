@@ -64,9 +64,11 @@ With both installed, the extension can open comparisons in the desktop app:
   the desktop app.
 - In a folder comparison tab, **Open in Desktop App** (**Session > Open Folder Comparison in Desktop
   App**) opens the same two folders in the desktop app.
-- With the `comparecraft.defaultMode` setting set to `desktop`, every comparison opens in the
-  desktop app. Unsaved editor text opens there as a read-only copy labeled *(unsaved buffer)*; save
-  or revert unsaved files before comparing their folders there.
+- With the `comparecraft.defaultMode` setting set to `desktop`, comparisons open in the desktop
+  app, except those you start with a command named "in VS Code" and **Synchronize Folders…** and
+  **Merge Folders…**, which always open VS Code tabs. Unsaved editor text opens in the desktop app
+  as a read-only copy labeled *(unsaved buffer)*; save or revert unsaved files before comparing
+  their folders there.
 - **CompareCraft: Configure as Git Merge/Diff Tool…** sets up `git difftool` and `git mergetool`
   for one repository or for all of them, so that Git in a terminal opens the desktop app. It uses
   the desktop app's console program `ccomp`, which waits until you close the comparison. **Remove
