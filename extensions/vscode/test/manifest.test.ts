@@ -81,6 +81,55 @@ test("manifest runs beside the workspace, has a browser entry, and supports untr
   assert.ok(manifest.activationEvents.includes("onStartupFinished"));
 });
 
+test("platform package shortcuts stage and package the matching target", () => {
+  const targets = [
+    "win32-x64", "win32-arm64", "linux-x64", "linux-arm64",
+    "alpine-x64", "alpine-arm64", "darwin-x64", "darwin-arm64",
+  ];
+  const directory = mkdtempSync(path.join(tmpdir(), "comparecraft-package-shortcuts-"));
+  const log = path.join(directory, "calls.jsonl");
+  try {
+    const scripts = Object.fromEntries(
+      targets.map(target => [`package:${target}`, manifest.scripts[`package:${target}`]]),
+    );
+    scripts["stage:helper"] = "node record-arguments.cjs stage";
+    scripts["package:targets"] = "node record-arguments.cjs package";
+    writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: "package-shortcut-test", version: "1.0.0", private: true, scripts }));
+    writeFileSync(path.join(directory, "record-arguments.cjs"), [
+      'const { appendFileSync } = require("node:fs");',
+      'appendFileSync(process.env.SHORTCUT_TEST_LOG, JSON.stringify(process.argv.slice(2)) + "\\n");',
+      'if (process.argv[2] === "stage" && process.env.SHORTCUT_TEST_FAIL_STAGE === "1") process.exit(1);',
+    ].join("\n"));
+
+    const run = (target: string, failStage = false) => {
+      writeFileSync(log, "");
+      const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+      return childProcess.spawnSync(`${npm} run package:${target}`, {
+        cwd: directory,
+        encoding: "utf8",
+        shell: true,
+        env: { ...process.env, SHORTCUT_TEST_LOG: log, SHORTCUT_TEST_FAIL_STAGE: failStage ? "1" : "0" },
+      });
+    };
+    const calls = () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
+
+    for (const target of targets) {
+      const result = run(target);
+      assert.equal(result.status, 0, `${target}: ${result.error?.message ?? result.stderr}`);
+      assert.deepEqual(calls(), [
+        ["stage", "--target", target],
+        ["package", "--helpers", "helpers", "--targets", target, "--no-universal"],
+      ], target);
+    }
+
+    const failed = run("win32-x64", true);
+    assert.notEqual(failed.status, 0);
+    assert.deepEqual(calls(), [["stage", "--target", "win32-x64"]]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("all context menu commands exist and executable settings cannot be workspace settings", () => {
   const commands = new Set(manifest.contributes.commands.map((command: { command: string }) => command.command));
   assert.equal(commands.size, 31);

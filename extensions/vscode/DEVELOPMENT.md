@@ -199,6 +199,31 @@ the ones its view handles there, so they never reach VS Code; it leaves
 
 ## Package and verify the VSIX
 
+To build a VSIX for one platform, run the matching command from
+`extensions/vscode`:
+
+```text
+npm run package:win32-x64
+npm run package:win32-arm64
+npm run package:linux-x64
+npm run package:linux-arm64
+npm run package:alpine-x64
+npm run package:alpine-arm64
+npm run package:darwin-x64
+npm run package:darwin-arm64
+```
+
+Each command builds and stages the target's native helper, builds the extension,
+and produces `comparecraft-<version>-<target>.vsix` without an additional
+universal package. Use Windows for Windows targets, macOS for macOS targets,
+and Linux for Linux or Alpine targets. Cross-architecture builds may require the
+target's linker and platform SDK; the scripts do not install those tools.
+`stage:helper` attempts to install the native Rust target with `rustup`, and
+the WebAssembly target listed in the prerequisites is also required.
+
+To package multiple staged helpers or the universal VSIX, use the existing
+commands:
+
 ```text
 npm run stage:helper -- --target linux-x64 --also alpine-x64
 npm run package:targets -- --helpers helpers --targets linux-x64,alpine-x64
