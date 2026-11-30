@@ -7,10 +7,11 @@ Linux, Windows and macOS (2026-11-28); Copy to Right/Left in folder panels added
 2026-11-29; desktop parity in every environment (folder operations, Folder Sync
 and Merge, reports, snapshots, external tools, folders and reports without the
 helper, sessions per machine, Open VSX publishing) added 2026-11-29 and verified
-on Linux; in CI (run 46299910041) every job passed except Test (win32-x64), whose
-unit step failed in two tests with a Windows-unsafe fixture (fixed, H035; the
-next run also runs the Windows host tests of these features for the first
-time). Not merged or released.**
+on Linux; in CI, run 46333342153 (`712d2c0`) passed every job on Linux, Windows
+and macOS after the Windows test fix (H035). The two runs after it failed the
+macOS and Windows packaged host tests on a race that left a closed panel's
+folder copies behind (fixed, H038; awaiting the next CI run). Not merged or
+released.**
 The branch was rebased onto `main` at `7ee0131` and is open as pull request #22.
 Its commits:
 
@@ -52,9 +53,8 @@ evidence remain in [handoff.md](handoff.md). This file is repository-tracked so
 work can resume from a clean checkout on another computer; keep it current with
 code changes.
 
-What remains (see [Next actions](#next-actions)): a CI run with the Windows fix
-(H035), whose Test (win32-x64) job also runs the Windows host tests of the new
-features for the first time; the [manual checklists](#manual-checklists) for
+What remains (see [Next actions](#next-actions)): a CI run with the folder
+copy fix (H038) on macOS and Windows; the [manual checklists](#manual-checklists) for
 WSL, Remote-SSH to Windows hosts and openvscode-server; host tests of the Arm64 Linux/Windows,
 Intel macOS and Alpine packages; and a manual try in the Remote-SSH window that
 showed no copy commands.
@@ -100,9 +100,10 @@ when its evidence is recorded. Planning is not implementation evidence.
 | H032 | Parity I | pending (owner) | Open VSX job: create the namespace and the `OVSX_PAT` secret in the `open-vsx` environment (DEVELOPMENT.md), then a release run publishes |
 | H033 | Parity I | done (SSH, Dev Containers) | `test:remote` covers the new folder features, locally and in CI run 46299910041; WSL, Windows SSH hosts and openvscode-server are [manual checklists](#manual-checklists) |
 | H034 | Parity A | done | Windows Recycle Bin (PowerShell and `IFileOperation`): the unit test recycled items into the real Recycle Bin on the `Test (win32-x64)` runner (Windows Server 2025) in run 46299910041; checked statically in Docker before (below) |
-| H035 | Parity | in_progress | Windows CI: `folderTrees.test.ts` used `m:/` roots, a drive letter on Windows, so 2 of 106 unit tests failed there (run 46299910041); fixture now `mem:` URIs. The Folder Merge host test compared paths from Explorer URIs, which have a lower-case drive letter on Windows, by string; it now uses `pathKey`. Confirm on the next run, which also runs the Windows host tests of the new features for the first time |
+| H035 | Parity | done | Windows CI: `folderTrees.test.ts` used `m:/` roots, a drive letter on Windows, so 2 of 106 unit tests failed there (run 46299910041); fixture now `mem:` URIs. The Folder Merge host test compared paths from Explorer URIs, which have a lower-case drive letter on Windows, by string; it now uses `pathKey`. Run 46333342153 on `712d2c0` passed every job, including the Windows host tests of the new features |
 | H036 | Parity | done | User documentation of both products after the parity work: manual page [Desktop App and VS Code](../manual/desktop-and-vscode.md) (which to use, feature comparison, using them together, the helper search order, what they share and keep separately, behavior differences, installing and removing); extension data in [Settings and Data Locations](../manual/settings-and-data.md#vs-code-extension); VS Code notes in Options, Command Line, Folder Compare and Troubleshooting; both READMEs ("Using it with the desktop app", downloads, versions, project layout); superseded notes in older design records; screenshot 10 (the folder row menu with Copy to Right and the other file operations) in both READMEs and the manual, with `test:vsix` passing on the linux-x64 package |
 | H037 | Parity I | pending (owner, before the next release) | Marketplace publishing after Azure DevOps retires global Personal Access Tokens on 2026-12-01: `VSCE_PAT` (created for **All accessible organizations**) stops working. Create a Trusted Publishing policy for `Antebios/comparecraft`, workflow `vscode-extension.yml`, environment `vscode-marketplace`; give the publish job `id-token: write` and run `vsce publish --oidc` with vsce 4. The Marketplace currently lists 0.1.0, 0.5.0 and 0.6.0, all universal; the next release adds the platform packages, which VS Code picks per platform (universal for `linux-armhf` and the web) |
+| H038 | Parity | in_progress | CI runs 46336319501 (`75ac287`) and 46338590187 (`33a1ce1`), docs-only commits, failed Test (darwin-arm64) and Test (win32-x64) in the virtual workspace host test: "Timed out waiting for folder copies to be released". A closing panel removed its copies of virtual folders at once, while a comparison it had already received (its webview's own, for example) was still on its way to them; that comparison then copied the folders again, and nothing removed them until VS Code restarted. Fixed: `CopyLease` (embeddedCore.ts) runs the jobs that make or read a panel's copies (comparisons, sync plans, merges, item refreshes, helper reports) one at a time; closing the panel stops the running copy, cancels waiting and later jobs, and removes the copies after the running job ends. Removal retries (Windows locks new files briefly). A unit test and an integration test that reproduced the CI timeout on Linux without the fix. Confirm on the next CI run |
 
 ## Evidence log
 
@@ -190,6 +191,10 @@ CI on GitHub-hosted runners (pull request #22), and the remote smoke test fix (H
 | 2026-11-29 | H023 | CI | vscode-extension workflow on `43a04a9` (run 46242154328) | Pass, every job, including Remote smoke (ssh) |
 | 2026-11-29 | H024-H035 | CI | vscode-extension workflow on `abd0d18` (run 46299910041, attempts 1 and 2) | Every job passed except Test (win32-x64), whose unit step failed 2 of 106 tests, both in `folderTrees.test.ts` (H035); its packaged host tests didn't run. On that runner the Recycle Bin test passed against the real Windows Recycle Bin (4.4 s, including compiling the helper type; H034), and so did the `report.makeData` parity test. Test (linux-x64) (platform and universal packages, VS Code for the Web), Test (darwin-arm64) (packaged host tests with the new features) and Remote smoke (ssh, container) passed |
 | 2026-11-29 | H035 | unit | `folderTrees.test.ts` with `process.platform` reported as `win32` (`node --require` preload; `paths.ts` reads it at load) | Before the fix: the same 2 failures as on Windows. After: pass, and pass on Linux |
+| 2026-11-30 | H035 | CI | vscode-extension workflow on `712d2c0` (run 46333342153) | Pass, every job, including Test (win32-x64) with its packaged host tests and Test (darwin-arm64) |
+| 2026-11-30 | H038 | CI | vscode-extension workflow on `75ac287` (run 46336319501) and `33a1ce1` (run 46338590187), VS Code 1.148.0 as in the passing run | Test (darwin-arm64) and Test (win32-x64) failed in `test:vsix`: the virtual workspace host test timed out waiting for folder copies to be released. Linux passed. Run 46336319501's Remote smoke (ssh) failed downloading VS Code (`ECONNRESET`) |
+| 2026-11-30 | H038 | integration | `test-integration.cjs` with the new close-while-comparing check, without the fix | Fail: both comparisons completed after the panel closed; with that assertion skipped, "Timed out waiting for a closed panel's folder copies to be released", one copy folder left |
+| 2026-11-30 | H038 | unit, integration, browser, packaged | `npm test`; `test-integration.cjs`; `build-web.cjs --tests` and `test-web.cjs`; `test-vsix.cjs comparecraft-0.1.0-linux-x64.vsix`, with the fix | Pass: 106 of 107 unit tests (the Windows Recycle Bin test skipped), 23 integration PASS lines, the browser suite, and the packaged host tests |
 
 Desktop parity (H024-H034), on the Linux laptop with VS Code 1.148.0 under Xvfb,
 at `2f856c1` unless noted:
@@ -245,6 +250,10 @@ manual evidence. Redact hostnames and private paths.
   its sessions, which is right for paths; WSL distributions and dev containers
   add a name (distribution, workspace folder) because host names don't tell them
   apart. Sessions saved before this belong to every machine.
+- **VS Code download failures in CI:** `@vscode/test-electron` can end the job
+  with an uncaught `Error: aborted` (`ECONNRESET`) while downloading VS Code,
+  even though it says it is retrying (Remote smoke (ssh) in run 46336319501).
+  Re-run the job.
 - **Windows paths in tests:** a one-letter URI scheme (`m:/x`) is a drive letter
   on Windows, so in-memory fixtures need schemes of two or more letters. Paths
   from Explorer URIs (`Uri.fsPath`) have a lower-case drive letter while
@@ -332,8 +341,8 @@ used or changed; remote tests used disposable containers bound to 127.0.0.1.
 ## Next actions
 
 1. Push the branch and confirm the vscode-extension workflow passes, in
-   particular Test (win32-x64): its unit step (H035) and, for the first time,
-   its packaged host tests of the new folder features.
+   particular the packaged host tests of Test (darwin-arm64) and Test (win32-x64)
+   (H038).
 2. Install the rebuilt `linux-x64` VSIX in the Remote-SSH window that showed no
    copy commands: copy, move and delete a file (deleted items should be in
    `~/.local/share/Trash` on the host), synchronize the folders and make a report

@@ -1,6 +1,7 @@
 import type { SessionMachine } from "./sessionMachines";
 import type { SideInput } from "./contracts";
 import { toBase64, type FileAccess } from "./fileAccess";
+import { CancelledError } from "./folderActions";
 import { basename, dirname, extname, fileUrlToPath, isAbsolutePath, isUriString, joinPath, pathKey, samePath, withinFolder } from "./paths";
 
 export { pathKey } from "./paths";
@@ -471,6 +472,39 @@ export function backupPath(file: string, kind: string, dir?: string | null): str
     }
     default:
       return sibling(`${name}.bak`);
+  }
+}
+
+/**
+ * A panel's local copies of virtual folders. Jobs that make or read them run one at a time, because a new
+ * copy replaces the folders another job reads. Closing the panel refuses new and waiting jobs, tells the
+ * running one to stop (`closed`), and removes the copies once no job uses them, so none is left behind.
+ */
+export class CopyLease {
+  private jobs: Promise<unknown> = Promise.resolve();
+  private released: Promise<void> | undefined;
+
+  constructor(private readonly release: () => Promise<void>) {}
+
+  /** True once the panel closed; a copy in progress stops at its next check. */
+  get closed(): boolean {
+    return this.released !== undefined;
+  }
+
+  /** Runs `job` after the earlier ones; rejects with `CancelledError` once the panel has closed. */
+  run<T>(job: () => Promise<T>): Promise<T> {
+    const turn = this.jobs.then(() => {
+      if (this.closed) throw new CancelledError("The comparison");
+      return job();
+    });
+    this.jobs = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /** Removes the copies after the running job ends; later calls return the same promise. */
+  close(): Promise<void> {
+    this.released ??= this.jobs.then(() => this.release());
+    return this.released;
   }
 }
 

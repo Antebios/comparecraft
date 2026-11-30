@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import {
-  backupPath, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, isSnapshotPath, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
+  backupPath, CopyLease, dialogFilters, DocumentGuard, FOLDER_METHODS, isFileView, isFolderKind, isSnapshotPath, joinLines, mapPlanPaths, parseFolderActions, parseSpec, readBytes, readDataUrl,
   requireAbsolute, requireLines, requireObject, requireString, deleteEmbeddedSession, readEmbeddedSessions, supportedFolderOptions, SYNC_MODES, textFileFromBuffer,
   reportFiles, reportOmissions, titleOf, toolCommand, unsupportedCommand, unsupportedFolderOptions,
   type EmbeddedSessionRecord, type EmbeddedSpec, type ExternalTool, type FolderAction, type PlannedAction, type TextFileResult
@@ -548,8 +548,8 @@ export class EmbeddedPanel {
   private readonly deferred: (() => void)[] = [];
   /** Identifies this panel's copies of virtual folders. */
   private readonly copyOwner = randomHex(8);
-  /** Comparisons that use those copies run one at a time: a new copy replaces the folders another one reads. */
-  private copiesInUse: Promise<unknown> = Promise.resolve();
+  /** Jobs that use those copies; closing the panel removes the copies once no job uses them. */
+  private readonly copyLease = new CopyLease(async () => { await this.owner.host.folderCopies?.release(this.copyOwner); });
   /** The folders of the latest folder comparison; file operations stay inside them. */
   private folderRoots: string[] | undefined;
   /** Folders outside the compared ones that file operations may write to: chosen in VS Code's dialogs or confirmed. */
@@ -996,9 +996,7 @@ export class EmbeddedPanel {
    */
   private withLocalFolders<T>(folders: readonly string[], update: "copy" | readonly string[], run: (local: string[]) => Promise<T>): Promise<T> {
     if (folders.every(folder => !folder || this.owner.files.isLocal(folder))) return run([...folders]);
-    const turn = this.copiesInUse.then(async () => run(await this.localFolders(folders, update)));
-    this.copiesInUse = turn.catch(() => undefined);
-    return turn;
+    return this.copyLease.run(async () => run(await this.localFolders(folders, update)));
   }
 
   /** `folders` are in `COPY_SIDES` order; empty ones stay empty. */
@@ -1012,7 +1010,7 @@ export class EmbeddedPanel {
     }, async (progress, token) => {
       const report: CopyProgress = {
         report: (count, bytes) => progress.report({ message: `${count} files (${Math.round(bytes / 1024)} KB)` }),
-        cancelled: () => token.isCancellationRequested
+        cancelled: () => token.isCancellationRequested || this.copyLease.closed
       };
       if (update !== "copy") {
         // Folders on disk and snapshots aren't refreshed; their (empty) copy folders stand in for them here.
@@ -1193,14 +1191,19 @@ export class EmbeddedPanel {
     return content;
   }
 
-  /** A report from the helper; virtual files are reported from local copies under their own names. */
-  private async helperReport(request: Record<string, unknown>, spec: Record<string, unknown>): Promise<{ content: string; html: boolean }> {
-    const { request: local, names } = await this.localReportRequest(request);
-    const made = await this.backendRequest<{ content: string; html: boolean }>("report.make", { request: local, spec });
-    const content = names.reduce((text, [copy, original]) => made.html
-      ? htmlForms(copy).reduce((html, form) => html.split(form).join(escapeHtml(original)), text)
-      : text.split(copy).join(original), made.content);
-    return { content, html: made.html };
+  /**
+   * A report from the helper; virtual files are reported from local copies under their own names. It is a
+   * job of the panel's copies: it makes file copies, and folder reports read the folder copies.
+   */
+  private helperReport(request: Record<string, unknown>, spec: Record<string, unknown>): Promise<{ content: string; html: boolean }> {
+    return this.copyLease.run(async () => {
+      const { request: local, names } = await this.localReportRequest(request);
+      const made = await this.backendRequest<{ content: string; html: boolean }>("report.make", { request: local, spec });
+      const content = names.reduce((text, [copy, original]) => made.html
+        ? htmlForms(copy).reduce((html, form) => html.split(form).join(escapeHtml(original)), text)
+        : text.split(copy).join(original), made.content);
+      return { content, html: made.html };
+    });
   }
 
   /** A report from the WebAssembly engine (no helper here, as in VS Code for the Web) of file contents read here. */
@@ -1461,7 +1464,7 @@ export class EmbeddedPanel {
     this.isDisposed = true;
     clearTimeout(this.completionTimer);
     this.owner.releaseOrigins(this);
-    void this.owner.host.folderCopies?.release(this.copyOwner).catch(error => this.owner.host.log(`Could not remove folder copies: ${errorText(error)}`));
+    void this.copyLease.close().catch(error => this.owner.host.log(`Could not remove folder copies: ${errorText(error)}`));
     for (const disposable of [...this.disposables, ...this.watchers.values()]) disposable.dispose();
     this.watchers.clear();
     if (!this.owner.isDisposing && (this.dirty[0] || this.dirty[1])) {

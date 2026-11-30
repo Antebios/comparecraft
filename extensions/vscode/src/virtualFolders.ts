@@ -108,7 +108,8 @@ export class VirtualFolderSnapshots {
   }
 
   async release(owner: string): Promise<void> {
-    await rm(this.directory(owner), { recursive: true, force: true });
+    // Windows briefly refuses to delete files that were just written, for example while they are scanned.
+    await rm(this.directory(owner), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   private async copyTree(source: string, target: string, counts: { files: number; bytes: number }, progress: CopyProgress): Promise<void> {

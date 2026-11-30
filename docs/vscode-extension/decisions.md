@@ -66,8 +66,10 @@ implemented on `feature/vscode-workspaces`:
 - **Virtual workspaces:** files are read through `vscode.workspace.fs` and saved
   through VS Code documents where the provider allows it (read-only providers
   are refused with a clear message). Folders are compared from bounded copies
-  (20,000 files, 512 MB) in desktop VS Code, released when the panel closes and
-  swept after a crash. Git and the desktop app need files on disk.
+  (20,000 files, 512 MB) in desktop VS Code. Jobs that use a panel's copies run
+  one at a time; closing the panel stops them and then removes the copies (H038),
+  and copies of crashed windows are swept at the next start. Git and the desktop
+  app need files on disk.
 - **VS Code for the Web:** a browser entry point with the WebAssembly engine;
   Git, external tools and the desktop app are refused.
 

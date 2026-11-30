@@ -4,7 +4,7 @@ import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  ConflictError, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, readExternalTools,
+  ConflictError, CopyLease, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, readExternalTools,
   reportFiles, reportOmissions, reportPage, specFromInputs, splitLines, textFileFromBuffer, titleOf, toolCommand, unsupportedCommand
 } from "../src/embeddedCore";
 import { desktopViewArguments } from "../src/process";
@@ -109,6 +109,37 @@ test("sync plans made on copies of virtual folders name the original folders", (
   assert.deepEqual(mapped.map(action => [action.op, action.rel, action.size]), [["copy", "sub/a b.txt", 1], ["delete", "only", 0]]);
   // Local folders are planned in place.
   assert.deepEqual(mapPlanPaths(plan, copies, copies), plan);
+});
+
+test("a panel's folder copies: jobs take turns, and closing removes the copies once the running job ends", async () => {
+  const order: string[] = [];
+  const open = new CopyLease(async () => undefined);
+  await Promise.all([
+    open.run(async () => { order.push("a starts"); await new Promise(resolve => setTimeout(resolve, 5)); order.push("a ends"); }),
+    open.run(async () => { order.push("b"); })
+  ]);
+  assert.deepEqual(order, ["a starts", "a ends", "b"]);
+
+  const events: string[] = [];
+  const lease = new CopyLease(async () => { events.push("copies removed"); });
+  let finish!: () => void;
+  const running = lease.run(async () => {
+    events.push("running");
+    await new Promise<void>(resolve => { finish = resolve; });
+    events.push(`stop requested: ${lease.closed}`);
+    return "done";
+  });
+  const waiting = lease.run(async () => { events.push("waiting job ran"); });
+  await new Promise(resolve => setImmediate(resolve));
+  const closed = lease.close();
+  assert.equal(lease.close(), closed);
+  const later = lease.run(async () => { events.push("later job ran"); });
+  finish();
+  assert.equal(await running, "done");
+  await assert.rejects(waiting, { name: "CancelledError" });
+  await assert.rejects(later, { name: "CancelledError" });
+  await closed;
+  assert.deepEqual(events, ["running", "stop requested: true", "copies removed"]);
 });
 
 test("file pairs pick the view of the first existing file; text and folders stay text", () => {

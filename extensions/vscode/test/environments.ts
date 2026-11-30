@@ -196,11 +196,26 @@ export async function virtualWorkspace(api: TestApi): Promise<void> {
     const child = await folder.handle("openTab", { kind: "text", paths: [memory.uri("/left/changed.txt").toString(), memory.uri("/right/changed.txt").toString()], titles: [], readOnly: [], options: {}, origin: true }) as { originToken: string };
     assert.ok(child.originToken);
     const copies = path.join(api.embedded.context.globalStorageUri.fsPath, "folder-copies");
-    assert.ok((await readdir(copies)).length > 0, "the panel owns folder copies");
+    const leftover = async () => (await readdir(copies)).filter(entry => entry.startsWith(`${process.pid}-`));
+    // On failure, name the copies left and the panels' latest webview requests.
+    const released = (what: string, panels: EmbeddedPanel[]) => until(what, async () => (await leftover()).length === 0 || undefined).catch(async (error: Error) =>
+      assert.fail(`${error.message}. Left: ${(await leftover()).join(", ")}. Requests: ${panels.map(item => item.received.slice(-8).join(" ")).join(" | ")}`));
+    assert.ok((await leftover()).length > 0, "the panel owns folder copies");
     folder.panel.dispose();
-    await until("folder copies to be released", async () => (await readdir(copies)).every(entry => !entry.startsWith(`${process.pid}-`)) || undefined);
+    await released("folder copies to be released", [folder, merge]);
     for (const panel of api.embedded.all.filter(item => !folderBefore.has(item))) panel.panel.dispose();
-    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, compare folders from released copies, copy, move, rename, create, sync, merge and snapshot them, and (after asking) delete through the provider.");
+    // A comparison that reaches its copies after the panel closed is cancelled instead of copying the folders again.
+    const closingBefore = new Set(api.embedded.all);
+    await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", left, [left, right]);
+    const closing = await opened(api, closingBefore);
+    const compare = () => closing.handle("invoke", { cmd: "compare_folders", args: { left: left.toString(), right: right.toString(), options: { criteria: "rules" } } });
+    const pending = [compare(), compare()];
+    closing.panel.dispose();
+    for (const outcome of await Promise.allSettled(pending)) {
+      assert.match(outcome.status === "rejected" ? String(outcome.reason) : "compared", /was cancelled/);
+    }
+    await released("a closed panel's folder copies to be released", [closing]);
+    console.log("PASS: virtual workspaces compare and save through the provider, honor read-only providers, open hex/table/picture views via WebAssembly, compare folders from copies that are removed when their panel closes (also mid-comparison), copy, move, rename, create, sync, merge and snapshot them, and (after asking) delete through the provider.");
   } finally {
     for (const registration of registrations) registration.dispose();
   }
