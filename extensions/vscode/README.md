@@ -41,10 +41,16 @@ documents the folder panels and future full folder workflows.
 
 Folder results come from saved disk contents. Folders are colored separately on
 each side by what they contain, files moved or renamed between the sides are
-marked **⇌**, and items your `.gitignore` files ignore are left out. Right-click
-a row to copy items to the other side (**Copy to Right**, **Copy to Left**, or
-**Copy ⇒** and **⇐ Copy** on the toolbar), move, delete or rename them, or
-synchronize the folders.
+marked **⇌**, and items your `.gitignore` files ignore are left out.
+
+### Copy, move and delete items between the sides
+
+![Folder comparison in VS Code with the row menu of a left-only file open, offering Copy to Right, Move to Right, Copy to Folder, Delete, Rename, Attributes, Touch and other file operations, and Copy and Delete buttons on the toolbar](media/screenshots/10-folder-file-operations.png)
+
+Right-click a row to copy items to the other side (**Copy to Right**, **Copy to
+Left**, or **Copy ⇒** and **⇐ Copy** on the toolbar), move, delete or rename them,
+or synchronize the folders, as in the desktop app. This works on your computer,
+in remote windows, in virtual workspaces and in VS Code for the Web.
 
 ### Choose a comparison method and scope
 

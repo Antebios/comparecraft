@@ -362,6 +362,9 @@ Default Dark Modern theme:
   in VS Code**.
 - Playwright's `connectOverCDP` clicked and hovered in the webview (menus, the
   presets dialog, saving a session), and `import -window root` took the image.
+  For image 10, test-only instrumentation of the panel's webview (as
+  `folderProbe` in `test/host.ts` does) opened and hovered the row menu, and
+  `xdotool` sized the window to the 1440×900 display, which has no window manager.
 - Crops use the webview or dialog bounds.
 
 The [manual image directory](../../docs/manual/images) contains copies of the

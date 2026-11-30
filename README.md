@@ -63,9 +63,9 @@ both are installed, the extension can open comparisons in the desktop app and se
 as Git's merge and diff tool for the terminal. See
 [Desktop App and VS Code](docs/manual/desktop-and-vscode.md).
 
-![Folder comparison inside VS Code with expanded trees, content presets and a saved-disk notice](extensions/vscode/media/screenshots/04-folder-comparison.png)
+![Folder comparison in VS Code with the row menu of a left-only file open, offering Copy to Right, Move to Right, Copy to Folder, Delete, Rename, Attributes, Touch and other file operations, and Copy and Delete buttons on the toolbar](extensions/vscode/media/screenshots/10-folder-file-operations.png)
 
-*Folder comparison in a VS Code tab.*
+*Folder comparison in a VS Code tab, with the desktop app's file operations.*
 
 CompareCraft opens the right view for whatever you give it: two files, two folders, three files to merge, or a saved session.
 

@@ -119,6 +119,10 @@ otherwise CompareCraft asks before deleting permanently. With
 `comparecraft.backups.enabled`, files that copies and moves replace are backed up
 first. See [Folder Compare](folder-compare.md) and [Sessions](sessions.md).
 
+![Folder comparison in VS Code with the row menu of a left-only file open, offering Copy to Right, Move to Right, Copy to Folder, Delete, Rename, Attributes, Touch and other file operations, and Copy and Delete buttons on the toolbar](images/vscode-folder-operations.png)
+
+*Right-click a row for the desktop app's file operations.*
+
 **Open With** lists the other views, **Associated Application** (VS Code's editor
 where your computer's applications can't open the item) and the programs in
 `comparecraft.externalTools`. Reports open in your browser on your computer and
