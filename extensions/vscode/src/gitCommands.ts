@@ -23,7 +23,7 @@ export function executableSetting(key: "desktopPath" | "backendPath"): string {
 }
 
 export function registerGitCommands(services: GitServices): GitIntegration {
-  const { context, controller, register, require, log } = services;
+  const { globalState, controller, register, require, log } = services;
 
   let gitInstance: Git | undefined;
   async function git(): Promise<Git> {
@@ -109,7 +109,7 @@ export function registerGitCommands(services: GitServices): GitIntegration {
   }
 
   function toolRecords(): ToolRecord[] {
-    return context.globalState.get<ToolRecord[]>(TOOL_RECORDS, []);
+    return globalState.get<ToolRecord[]>(TOOL_RECORDS, []);
   }
 
   async function configureGitTools(): Promise<void> {
@@ -156,7 +156,7 @@ export function registerGitCommands(services: GitServices): GitIntegration {
     const records = toolRecords();
     const index = records.findIndex(record => record.scope === scopeItem.scope && samePath(record.cwd, cwd));
     const record = await applySettings(g, cwd, scopeItem.scope, settings, index >= 0 ? records[index] : undefined);
-    await context.globalState.update(TOOL_RECORDS, [...records.filter((_, i) => i !== index), record]);
+    await globalState.update(TOOL_RECORDS, [...records.filter((_, i) => i !== index), record]);
     log(`Configured Git tools (${scopeItem.scope}) for ${cwd}: ${record.entries.map(entry => entry.key).join(", ")}`);
     void vscode.window.showInformationMessage("CompareCraft is configured. Run git mergetool or git difftool in a terminal. Undo with CompareCraft: Remove Git Tool Configuration.");
   }
@@ -181,7 +181,7 @@ export function registerGitCommands(services: GitServices): GitIntegration {
       "Remove"
     ))) return;
     const result = await removeSettings(await git(), item.record);
-    await context.globalState.update(TOOL_RECORDS, records.filter(record => record !== item.record &&
+    await globalState.update(TOOL_RECORDS, records.filter(record => record !== item.record &&
       !(record.scope === item.record.scope && samePath(record.cwd, item.record.cwd))));
     const skipped = result.skipped.length ? ` Left unchanged because they were modified later: ${result.skipped.join(", ")}.` : "";
     void vscode.window.showInformationMessage(`Restored ${result.restored.length} Git setting(s).${skipped}`);

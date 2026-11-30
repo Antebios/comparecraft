@@ -7,6 +7,7 @@ import type { ComparisonController, LaunchTracking } from "./controller";
 import type { LocalResource } from "./contracts";
 import type { FolderCopies, FolderStorage } from "./embedded";
 import type { HelperAccess } from "./engine";
+import type { ExtensionState } from "./extensionState";
 import type { FileAccess } from "./fileAccess";
 import type { Operation } from "./policy";
 import type { SnapshotSession } from "./snapshots";
@@ -39,6 +40,8 @@ export interface DesktopApp {
 /** What the Git commands need from the shared activation. */
 export interface GitServices {
   readonly context: vscode.ExtensionContext;
+  /** The extension's global state; use it instead of `context.globalState`. */
+  readonly globalState: ExtensionState;
   readonly controller: ComparisonController;
   readonly desktop?: DesktopApp;
   register(id: string, callback: (first: unknown, selected: unknown) => Promise<unknown>): void;

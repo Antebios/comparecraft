@@ -603,6 +603,14 @@ VS Code's normal editor. Folder Compare, Folder Sync, and Folder Merge ask
 before opening the desktop app. Embedded view settings are stored by VS Code,
 separately from the desktop app's settings.
 
+Read and write the extension's global state (sessions, view settings and presets,
+Git tool records) through the one `ExtensionState` that `activate.ts` creates
+(`src/extensionState.ts`; `panels.globalState` in tests), never through
+`context.globalState`. VS Code shows an older copy of an extension's global state
+for a moment after two updates 100-200 ms apart, and an update made in that moment
+stores the older copy for good. `ExtensionState` reads back this extension host's
+writes and writes them again when VS Code's copy has gone back.
+
 Editable text sides use the current VS Code buffer. Saving writes through VS
 Code documents, preserving existing encoding and line endings and supporting
 Undo, Local History, and format-on-save. Saves are refused if the file changed
@@ -613,13 +621,14 @@ Hidden tabs retain their state. Extensions cannot cancel closing an unsaved
 webview tab; a notification offers **Restore Comparison** or **Open as Untitled**.
 Window reload restores open tabs, including unsaved text.
 
-Folder panels copy items to the other side (Copy to Right/Left) in the extension
-host with Node file APIs (`src/folderCopy.ts`); the helper stays read-only. The
-host accepts only copies between the two folders of the panel's latest comparison
-and refuses items with unsaved VS Code changes, targets reached through symbolic
-links, and replacing a file with a folder or the reverse. Copies keep their
-modification times to the millisecond the engines compare, which needs the
-rounding explained in `folderCopy.ts` on Node 20.
+Folder panels perform the desktop app's file operations in the extension host
+(`src/folderActions.ts`, on disk through `src/diskFs.ts` and through VS Code's file
+system API through `src/providerFs.ts`); the helper stays read-only. Operations
+stay inside the folders of the panel's latest comparison and the folders chosen
+in VS Code's dialogs or confirmed, refuse items with unsaved VS Code changes and
+never write through symbolic links. Copies on disk keep their modification times
+to the millisecond the engines compare, which needs the rounding explained in
+`diskFs.ts` on Node 20.
 
 Git comparisons offer the file's last 50 commits when choosing a revision.
 Missing Git sides are empty documents labeled with their absence; add/add

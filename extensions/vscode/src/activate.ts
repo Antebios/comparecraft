@@ -11,6 +11,7 @@ import { isFolderKind, isSnapshotPath, pairViewKind, parseSpec, readExternalTool
 import { ReportPanels } from "./reportPanels";
 import { ComparisonEngine } from "./engine";
 import { errorText, InstallationError, UnavailableError } from "./errors";
+import { ExtensionState } from "./extensionState";
 import { sessionSpec } from "./folderSessions";
 import { basename, dirname, extname, joinPath, pathKey } from "./paths";
 import type { Platform } from "./platform";
@@ -342,7 +343,9 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
   let afterMergeSaved: (file: string) => Promise<void> = async () => undefined;
   const reports = new ReportPanels();
   context.subscriptions.push(reports);
-  const embedded = new EmbeddedPanels(context, engine, platform.files, {
+  // One reader and writer of the global state for the whole extension (see extensionState.ts).
+  const globalState = new ExtensionState(context.globalState);
+  const embedded = new EmbeddedPanels(context, globalState, engine, platform.files, {
     log,
     denial: denialFor,
     folderCopies: platform.folderCopies,
@@ -584,7 +587,7 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
 
   if (platform.registerGit) {
     afterMergeSaved = platform.registerGit({
-      context, controller, desktop: platform.desktop, register, require, report, log, pathOf,
+      context, globalState, controller, desktop: platform.desktop, register, require, report, log, pathOf,
       bufferText: file => host.bufferText(file),
       isDirty: async file => Boolean(await dirtyDocument(file))
     }).afterMergeSaved;

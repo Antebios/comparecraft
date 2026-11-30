@@ -7,6 +7,7 @@ import {
 } from "./embeddedCore";
 import type { ComparisonEngine } from "./engine";
 import { BackendError, errorText, UnavailableError } from "./errors";
+import type { ExtensionState } from "./extensionState";
 import { randomBase64, randomHex, utf8, type FileAccess } from "./fileAccess";
 import {
   CancelledError, changeMode, copyItem, deleteItem, makeFolder, moveItem, renameItem, saveBackup, touchItem, type CopyProgress, type OpsContext, type OpsFs
@@ -193,7 +194,7 @@ export class EmbeddedPanels implements vscode.Disposable {
   private readonly origins = new Map<EmbeddedPanel, { token: string; parent: EmbeddedPanel; paths: string[]; epoch: number }>();
   private disposing = false;
 
-  constructor(readonly context: vscode.ExtensionContext, readonly engine: ComparisonEngine, readonly files: FileAccess, readonly host: EmbeddedHost) {
+  constructor(readonly context: vscode.ExtensionContext, readonly globalState: ExtensionState, readonly engine: ComparisonEngine, readonly files: FileAccess, readonly host: EmbeddedHost) {
     context.subscriptions.push(vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
       deserializeWebviewPanel: async (panel, state) => {
         try {
@@ -227,7 +228,7 @@ export class EmbeddedPanels implements vscode.Disposable {
 
   /** Text sessions as lists show them: this machine's first, then other machines' labeled `savedOn`. */
   listSessions(): ListedSession<EmbeddedSessionRecord>[] {
-    return listForMachine(readEmbeddedSessions(this.context.globalState.get<unknown>(SESSIONS_KEY)), this.host.machine());
+    return listForMachine(readEmbeddedSessions(this.globalState.get<unknown>(SESSIONS_KEY)), this.host.machine());
   }
 
   findSession(name: string): ListedSession<EmbeddedSessionRecord> | null {
@@ -237,9 +238,9 @@ export class EmbeddedPanels implements vscode.Disposable {
   /** Saves a text session as this machine's. */
   saveSession(value: unknown): Promise<void> {
     const write = this.sessionWrites.then(async () => {
-      const current = readEmbeddedSessions(this.context.globalState.get<unknown>(SESSIONS_KEY));
+      const current = readEmbeddedSessions(this.globalState.get<unknown>(SESSIONS_KEY));
       const next = upsertForMachine(current, requireObject(value, "session"), this.host.machine(), () => randomHex(8));
-      await this.context.globalState.update(SESSIONS_KEY, next);
+      await this.globalState.update(SESSIONS_KEY, next);
     });
     this.sessionWrites = write.catch(() => {});
     return write;
@@ -247,8 +248,8 @@ export class EmbeddedPanels implements vscode.Disposable {
 
   deleteSession(id: string): Promise<void> {
     const write = this.sessionWrites.then(async () => {
-      const current = this.context.globalState.get<unknown>(SESSIONS_KEY);
-      await this.context.globalState.update(SESSIONS_KEY, deleteEmbeddedSession(current, id));
+      const current = this.globalState.get<unknown>(SESSIONS_KEY);
+      await this.globalState.update(SESSIONS_KEY, deleteEmbeddedSession(current, id));
     });
     this.sessionWrites = write.catch(() => {});
     return write;
@@ -404,7 +405,7 @@ export class EmbeddedPanels implements vscode.Disposable {
   }
 
   folderSessions(): FolderSession[] {
-    const value = this.context.globalState.get<unknown>(FOLDER_SESSIONS_KEY) ?? [];
+    const value = this.globalState.get<unknown>(FOLDER_SESSIONS_KEY) ?? [];
     if (!Array.isArray(value)) throw new Error("Invalid stored folder session library.");
     return value.map(parseFolderSession).sort((a, b) => b.modified - a.modified);
   }
@@ -417,7 +418,7 @@ export class EmbeddedPanels implements vscode.Disposable {
   private storageWrite: Promise<void> = Promise.resolve();
   updateSessions(update: (sessions: FolderSession[]) => FolderSession[]): Promise<void> {
     const write = this.storageWrite.then(() =>
-      this.context.globalState.update(FOLDER_SESSIONS_KEY, update(this.folderSessions())));
+      this.globalState.update(FOLDER_SESSIONS_KEY, update(this.folderSessions())));
     this.storageWrite = write.catch(error => this.host.log(`Folder session persistence failed: ${errorText(error)}`));
     return write;
   }
@@ -806,7 +807,7 @@ export class EmbeddedPanel {
   }
 
   private async invoke(command: string, args: Record<string, unknown>): Promise<unknown> {
-    const state = this.owner.context.globalState;
+    const state = this.owner.globalState;
     switch (command) {
       case "load_text":
         {

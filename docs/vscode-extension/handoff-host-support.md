@@ -10,8 +10,9 @@ helper, sessions per machine, Open VSX publishing) added 2026-11-29 and verified
 on Linux; in CI, run 46333342153 (`712d2c0`) passed every job on Linux, Windows
 and macOS after the Windows test fix (H035). The two runs after it failed the
 macOS and Windows packaged host tests on a race that left a closed panel's
-folder copies behind (fixed, H038; awaiting the next CI run). Not merged or
-released.**
+folder copies behind (H038); with that fix, run 46346109134 (`ae2d467`) passed
+every job but Test (darwin-arm64), which hit VS Code's global state race
+(H039, fixed; awaiting the next CI run). Not merged or released.**
 The branch was rebased onto `main` at `7ee0131` and is open as pull request #22.
 Its commits:
 
@@ -53,8 +54,9 @@ evidence remain in [handoff.md](handoff.md). This file is repository-tracked so
 work can resume from a clean checkout on another computer; keep it current with
 code changes.
 
-What remains (see [Next actions](#next-actions)): a CI run with the folder
-copy fix (H038) on macOS and Windows; the [manual checklists](#manual-checklists) for
+What remains (see [Next actions](#next-actions)): a CI run with the global
+state fix (H039) that also runs the folder copy check (H038) on macOS; the
+[manual checklists](#manual-checklists) for
 WSL, Remote-SSH to Windows hosts and openvscode-server; host tests of the Arm64 Linux/Windows,
 Intel macOS and Alpine packages; and a manual try in the Remote-SSH window that
 showed no copy commands.
@@ -103,7 +105,8 @@ when its evidence is recorded. Planning is not implementation evidence.
 | H035 | Parity | done | Windows CI: `folderTrees.test.ts` used `m:/` roots, a drive letter on Windows, so 2 of 106 unit tests failed there (run 46299910041); fixture now `mem:` URIs. The Folder Merge host test compared paths from Explorer URIs, which have a lower-case drive letter on Windows, by string; it now uses `pathKey`. Run 46333342153 on `712d2c0` passed every job, including the Windows host tests of the new features |
 | H036 | Parity | done | User documentation of both products after the parity work: manual page [Desktop App and VS Code](../manual/desktop-and-vscode.md) (which to use, feature comparison, using them together, the helper search order, what they share and keep separately, behavior differences, installing and removing); extension data in [Settings and Data Locations](../manual/settings-and-data.md#vs-code-extension); VS Code notes in Options, Command Line, Folder Compare and Troubleshooting; both READMEs ("Using it with the desktop app", downloads, versions, project layout); superseded notes in older design records; screenshot 10 (the folder row menu with Copy to Right and the other file operations) in both READMEs and the manual, with `test:vsix` passing on the linux-x64 package |
 | H037 | Parity I | pending (owner, before the next release) | Marketplace publishing after Azure DevOps retires global Personal Access Tokens on 2026-12-01: `VSCE_PAT` (created for **All accessible organizations**) stops working. Create a Trusted Publishing policy for `Antebios/comparecraft`, workflow `vscode-extension.yml`, environment `vscode-marketplace`; give the publish job `id-token: write` and run `vsce publish --oidc` with vsce 4. The Marketplace currently lists 0.1.0, 0.5.0 and 0.6.0, all universal; the next release adds the platform packages, which VS Code picks per platform (universal for `linux-armhf` and the web) |
-| H038 | Parity | in_progress | CI runs 46336319501 (`75ac287`) and 46338590187 (`33a1ce1`), docs-only commits, failed Test (darwin-arm64) and Test (win32-x64) in the virtual workspace host test: "Timed out waiting for folder copies to be released". A closing panel removed its copies of virtual folders at once, while a comparison it had already received (its webview's own, for example) was still on its way to them; that comparison then copied the folders again, and nothing removed them until VS Code restarted. Fixed: `CopyLease` (embeddedCore.ts) runs the jobs that make or read a panel's copies (comparisons, sync plans, merges, item refreshes, helper reports) one at a time; closing the panel stops the running copy, cancels waiting and later jobs, and removes the copies after the running job ends. Removal retries (Windows locks new files briefly). A unit test and an integration test that reproduced the CI timeout on Linux without the fix. Confirm on the next CI run |
+| H038 | Parity | done (Windows, Linux); macOS pending | CI runs 46336319501 (`75ac287`) and 46338590187 (`33a1ce1`), docs-only commits, failed Test (darwin-arm64) and Test (win32-x64) in the virtual workspace host test: "Timed out waiting for folder copies to be released". A closing panel removed its copies of virtual folders at once, while a comparison it had already received (its webview's own, for example) was still on its way to them; that comparison then copied the folders again, and nothing removed them until VS Code restarted. Fixed: `CopyLease` (embeddedCore.ts) runs the jobs that make or read a panel's copies (comparisons, sync plans, merges, item refreshes, helper reports) one at a time; closing the panel stops the running copy, cancels waiting and later jobs, and removes the copies after the running job ends. Removal retries (Windows locks new files briefly). A unit test and an integration test that reproduced the CI timeout on Linux without the fix. Run 46346109134 on `ae2d467` passed it on Windows and Linux; Test (darwin-arm64) failed before reaching it (H039) |
+| H039 | Parity | in_progress | Run 46346109134 (`ae2d467`): Test (darwin-arm64) failed in the host tests: a text session saved through a panel wasn't found right after (`find_session` returned null). VS Code (1.148) shows an older copy of an extension's global state for a moment after two updates 100-200 ms apart: its main process echoes each write to every window about 200 ms later, and the window takes the echo over a newer value it hasn't stored yet (`Storage.acceptExternal`); an update made in that moment stores the older copy for good. Here a text tab's recent-session write preceded the test's save. Fixed: every read and write of the extension's global state (sessions, view settings and presets, Git tool records) goes through one `ExtensionState` (extensionState.ts), which reads back this host's writes while VS Code's copy shows a value they replaced and writes them again with the next update; another window's value is taken as it is. Unit tests and an integration check that triggers the race in VS Code. Confirm on the next CI run |
 
 ## Evidence log
 
@@ -195,6 +198,9 @@ CI on GitHub-hosted runners (pull request #22), and the remote smoke test fix (H
 | 2026-11-30 | H038 | CI | vscode-extension workflow on `75ac287` (run 46336319501) and `33a1ce1` (run 46338590187), VS Code 1.148.0 as in the passing run | Test (darwin-arm64) and Test (win32-x64) failed in `test:vsix`: the virtual workspace host test timed out waiting for folder copies to be released. Linux passed. Run 46336319501's Remote smoke (ssh) failed downloading VS Code (`ECONNRESET`) |
 | 2026-11-30 | H038 | integration | `test-integration.cjs` with the new close-while-comparing check, without the fix | Fail: both comparisons completed after the panel closed; with that assertion skipped, "Timed out waiting for a closed panel's folder copies to be released", one copy folder left |
 | 2026-11-30 | H038 | unit, integration, browser, packaged | `npm test`; `test-integration.cjs`; `build-web.cjs --tests` and `test-web.cjs`; `test-vsix.cjs comparecraft-0.1.0-linux-x64.vsix`, with the fix | Pass: 106 of 107 unit tests (the Windows Recycle Bin test skipped), 23 integration PASS lines, the browser suite, and the packaged host tests |
+| 2026-11-30 | H038, H039 | CI | vscode-extension workflow on `ae2d467` (run 46346109134) | Every job passed except Test (darwin-arm64): "Expected values to be strictly deep-equal" at `find_session` right after `save_session` (H039). Test (win32-x64) passed the virtual workspace test with the H038 check |
+| 2026-11-30 | H039 | experiment | VS Code 1.148.0 under Xvfb (throwaway test): `globalState.update` of one key, a pause, an update of another key, then `get` of the second key for 600 ms, 8 rounds per pause | Older value read back in 8 of 8 rounds with pauses of 110-190 ms, never with 0-90 or 220-260 ms. Updating a third key while the older copy showed lost the second write for good in 7 of 7 rounds |
+| 2026-11-30 | H039 | unit, integration, browser, packaged | `npm test`; `test-integration.cjs`; `build-web.cjs --tests` and `test-web.cjs`; `test-vsix.cjs comparecraft-0.1.0-linux-x64.vsix` | Pass: 108 of 109 unit tests (one skipped off Windows), 24 integration PASS lines (VS Code's copy went back in 3 of 3 rounds of the new check), the browser suite and the packaged host tests. With `ExtensionState` reduced to a pass-through, both unit tests and the integration check fail ("a value just written is read back") |
 
 Desktop parity (H024-H034), on the Linux laptop with VS Code 1.148.0 under Xvfb,
 at `2f856c1` unless noted:
@@ -250,6 +256,11 @@ manual evidence. Redact hostnames and private paths.
   its sessions, which is right for paths; WSL distributions and dev containers
   add a name (distribution, workspace folder) because host names don't tell them
   apart. Sessions saved before this belong to every machine.
+- **VS Code's global state can go back for a moment (H039):** after two updates of
+  an extension's global state 100-200 ms apart, `globalState.get` returns the state
+  from before the second update until its echo arrives, and an update made then
+  stores that older state for good. Use the extension's `ExtensionState`
+  (`panels.globalState` in tests), not `context.globalState`.
 - **VS Code download failures in CI:** `@vscode/test-electron` can end the job
   with an uncaught `Error: aborted` (`ECONNRESET`) while downloading VS Code,
   even though it says it is retrying (Remote smoke (ssh) in run 46336319501).
@@ -341,8 +352,8 @@ used or changed; remote tests used disposable containers bound to 127.0.0.1.
 ## Next actions
 
 1. Push the branch and confirm the vscode-extension workflow passes, in
-   particular the packaged host tests of Test (darwin-arm64) and Test (win32-x64)
-   (H038).
+   particular Test (darwin-arm64): its packaged host tests check the global state
+   fix (H039) and, for the first time on macOS, the folder copy fix (H038).
 2. Install the rebuilt `linux-x64` VSIX in the Remote-SSH window that showed no
    copy commands: copy, move and delete a file (deleted items should be in
    `~/.local/share/Trash` on the host), synchronize the folders and make a report

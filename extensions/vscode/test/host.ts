@@ -231,20 +231,47 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
   assert.equal(panels.folderSessions().some(session => session.id === textSession.id), false);
   // Sessions record the machine they were saved on; a remote's session of the same name stays its own.
   const SESSIONS = "comparecraft.embeddedSessions";
-  const stored = panels.context.globalState.get<{ id: string; machine?: unknown }[]>(SESSIONS) ?? [];
+  const stored = panels.globalState.get<{ id: string; machine?: unknown }[]>(SESSIONS) ?? [];
   assert.deepEqual(stored.find(session => session.id === textSession.id)?.machine, { host: hostname() });
   const remote = { ...textSession, id: "ssh-session", paths: ["/srv/a.txt", "/srv/b.txt"], machine: { remote: "ssh-remote", host: "build-box" } };
-  await panels.context.globalState.update(SESSIONS, [...stored, remote]);
+  await panels.globalState.update(SESSIONS, [...stored, remote]);
   const listed = await invoke("list_sessions", {}) as { id: string; savedOn?: string }[];
   assert.deepEqual(listed.filter(session => [textSession.id, remote.id].includes(session.id)).map(session => [session.id, session.savedOn]),
     [[textSession.id, undefined], [remote.id, "SSH: build-box"]]);
   assert.deepEqual(await invoke("find_session", { name: textSession.name }), textSession);
   await invoke("save_session", { session: { ...textSession, modified: Date.now() + 1 } });
-  assert.ok(panels.context.globalState.get<{ id: string }[]>(SESSIONS)?.some(session => session.id === remote.id));
+  assert.ok(panels.globalState.get<{ id: string }[]>(SESSIONS)?.some(session => session.id === remote.id));
   await invoke("delete_session", { id: remote.id });
   await invoke("delete_session", { id: textSession.id });
   assert.equal(await invoke("find_session", { name: textSession.name }), null);
   console.log("PASS: existing embedded text sessions save, find, list and delete independently of folder sessions, and per machine.");
+
+  // VS Code shows an older copy of an extension's global state for a moment after two updates 100-200 ms apart,
+  // and an update made in that moment stores the older copy for good. The extension reads and keeps its own writes.
+  const raw = panels.context.globalState;
+  const [keyA, keyB, keyC] = ["comparecraft.test.keyA", "comparecraft.test.keyB", "comparecraft.test.keyC"];
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  let wentBack = 0;
+  try {
+    for (const round of [1, 2, 3]) {
+      await panels.globalState.update(keyA, round);
+      await pause(150);
+      await panels.globalState.update(keyB, round);
+      for (const start = Date.now(); Date.now() - start < 400; await pause(2)) {
+        assert.equal(panels.globalState.get(keyB), round, "a value just written is read back");
+        if (raw.get(keyB) !== round) {
+          wentBack++;
+          await panels.globalState.update(keyC, round);
+          break;
+        }
+      }
+      await pause(1000);
+      assert.deepEqual([raw.get(keyA), raw.get(keyB)], [round, round], "VS Code keeps both writes");
+    }
+  } finally {
+    for (const key of [keyA, keyB, keyC]) await panels.globalState.update(key, undefined);
+  }
+  console.log(`PASS: the extension's global state reads back its writes and keeps them when VS Code's copy goes back (it did in ${wentBack} of 3 rounds).`);
   const loaded = await invoke("load_text", { path: c }) as { lines: string[]; eol: string; finalNewline: boolean };
   assert.deepEqual([loaded.lines, loaded.eol, loaded.finalNewline], [["alpha", "beta"], "CRLF", true]);
   await invoke("save_text", { path: c, lines: ["alpha", "BETA"], finalNewline: true });

@@ -160,7 +160,13 @@ tools in VS Code), implemented on the same branch:
   workspace and folders on disk, stays inside the compared folders, refuses items
   with unsaved VS Code changes, never writes through symbolic links, and never
   deletes: no file/folder replacement and no backups. Copies keep their
-  modification times.
+  modification times. *Superseded by the desktop parity decisions under
+  [Host support](#host-support): folder panels offer all of the desktop app's file
+  operations, with trash and backups.*
+- **Global state through one reader and writer (H039):** sessions, view settings
+  and presets, and Git tool records go through `ExtensionState`, which reads back
+  this extension host's writes and writes them again when VS Code's copy goes back
+  to older state (VS Code does that after two updates 100-200 ms apart).
 
 ## Git behavior
 
