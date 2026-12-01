@@ -383,20 +383,21 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
       }))}
     >
       <div class="toolbar">
-        <Btn title="Previous change" kbd={displayKeys("Ctrl+P")} onClick={() => nav(-1, false)}>▲ Change</Btn>
-        <Btn title="Next change" kbd={displayKeys("Ctrl+N")} onClick={() => nav(1, false)}>▼ Change</Btn>
-        <Btn title="Previous conflict" kbd={displayKeys("Alt+P")} onClick={() => nav(-1, true)}>▲ Conflict</Btn>
-        <Btn title="Next conflict" kbd={displayKeys("Alt+N")} onClick={() => nav(1, true)}>▼ Conflict</Btn>
+        <Btn icon="prev" title="Previous change" kbd={displayKeys("Ctrl+P")} onClick={() => nav(-1, false)}>Prev Change</Btn>
+        <Btn icon="next" title="Next change" kbd={displayKeys("Ctrl+N")} onClick={() => nav(1, false)}>Next Change</Btn>
+        <Btn icon="prevConflict" title="Previous conflict" kbd={displayKeys("Alt+P")} onClick={() => nav(-1, true)}>Prev Conflict</Btn>
+        <Btn icon="nextConflict" title="Next conflict" kbd={displayKeys("Alt+N")} onClick={() => nav(1, true)}>Next Conflict</Btn>
         <span class="sep" />
-        <Btn title="Take left" kbd={displayKeys("Ctrl+L")} onClick={() => choose("left")}>Take Left</Btn>
-        <Btn title="Take center/base" onClick={() => choose("base")}>Take Base</Btn>
-        <Btn title="Take right" kbd={displayKeys("Ctrl+R")} onClick={() => choose("right")}>Take Right</Btn>
-        <Btn title="Take left then right" kbd={displayKeys("Ctrl+B")} onClick={() => choose("lr")}>Left+Right</Btn>
-        <Btn title="Take right then left" kbd={displayKeys("Shift+Ctrl+B")} onClick={() => choose("rl")}>Right+Left</Btn>
-        <Btn title="Edit output for this section" onClick={() => sel() >= 0 && setEditChunk(sel())}>✎ Edit</Btn>
-        <Btn title="Mark section unresolved" onClick={() => choose(null)}>✕ Unresolve</Btn>
+        <Btn icon="takeLeft" title="Take left" kbd={displayKeys("Ctrl+L")} onClick={() => choose("left")}>Take Left</Btn>
+        <Btn icon="takeBase" title="Take center/base" onClick={() => choose("base")}>Take Base</Btn>
+        <Btn icon="takeRight" title="Take right" kbd={displayKeys("Ctrl+R")} onClick={() => choose("right")}>Take Right</Btn>
+        <Btn icon="leftRight" title="Take left then right" kbd={displayKeys("Ctrl+B")} onClick={() => choose("lr")}>Left+Right</Btn>
+        <Btn icon="rightLeft" title="Take right then left" kbd={displayKeys("Shift+Ctrl+B")} onClick={() => choose("rl")}>Right+Left</Btn>
+        <Btn icon="edit" title="Edit output for this section" onClick={() => sel() >= 0 && setEditChunk(sel())}>Edit</Btn>
+        <Btn icon="unresolve" title="Mark section unresolved" onClick={() => choose(null)}>Unresolve</Btn>
         <span class="sep" />
         <Btn
+          icon="minor"
           title="Ignore whitespace when detecting changes"
           active={rules().ignoreTrailingWs}
           onClick={async () => {
@@ -405,11 +406,11 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
             await recompute();
           }}
         >
-          ≈ Ignore whitespace
+          Ignore whitespace
         </Btn>
-        <Btn title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>↵ Wrap</Btn>
-        <Btn title="Reload inputs" kbd="F5" onClick={loadAll}>⟳ Refresh</Btn>
-        <Btn title="Save output" kbd={displayKeys("Ctrl+S")} onClick={saveOutput}>💾 Save Output</Btn>
+        <Btn icon="wrap" title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>Wrap</Btn>
+        <Btn icon="refresh" title="Reload inputs" kbd="F5" onClick={loadAll}>Refresh</Btn>
+        <Btn icon="save" title="Save output" kbd={displayKeys("Ctrl+S")} onClick={saveOutput}>Save Output</Btn>
       </div>
       <div class="paths three">
         {[0, 2, 1].map((i) => (

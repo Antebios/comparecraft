@@ -334,9 +334,9 @@ export default function HexCompare(props: { tab: Tab; active: boolean }) {
       <div class="toolbar">
         <SessionButtons tab={tab()} />
         <div class="seg">
-          <Btn title="All: show all bytes" active={filter() === "all"} onClick={() => setFilter("all")}>All</Btn>
-          <Btn title="Diffs: show differences only" active={filter() === "diffs"} onClick={() => setFilter("diffs")}>≠ Diffs</Btn>
-          <Btn title="Same: show matching bytes only" active={filter() === "same"} onClick={() => setFilter("same")}>= Same</Btn>
+          <Btn icon="all" title="All: show all bytes" active={filter() === "all"} onClick={() => setFilter("all")}>All</Btn>
+          <Btn icon="diffs" title="Diffs: show differences only" active={filter() === "diffs"} onClick={() => setFilter("diffs")}>Diffs</Btn>
+          <Btn icon="same" title="Same: show matching bytes only" active={filter() === "same"} onClick={() => setFilter("same")}>Same</Btn>
         </div>
         <span class="sep" />
         <label class="tb-label">
@@ -356,11 +356,11 @@ export default function HexCompare(props: { tab: Tab; active: boolean }) {
           </select>
         </label>
         <span class="sep" />
-        <Btn title="Next difference" kbd={displayKeys("Ctrl+N")} onClick={() => gotoDiff(1)}>▼ Next Diff</Btn>
-        <Btn title="Previous difference" kbd={displayKeys("Ctrl+P")} onClick={() => gotoDiff(-1)}>▲ Prev Diff</Btn>
+        <Btn icon="next" title="Next difference" kbd={displayKeys("Ctrl+N")} onClick={() => gotoDiff(1)}>Next Diff</Btn>
+        <Btn icon="prev" title="Previous difference" kbd={displayKeys("Ctrl+P")} onClick={() => gotoDiff(-1)}>Prev Diff</Btn>
         <span class="sep" />
-        <Btn title="Swap sides" onClick={swap}>⇄ Swap</Btn>
-        <Btn title="Reload files" kbd="F5" onClick={reload}>⟳ Reload</Btn>
+        <Btn icon="swap" title="Swap sides" onClick={swap}>Swap</Btn>
+        <Btn icon="refresh" title="Reload files" kbd="F5" onClick={reload}>Reload</Btn>
       </div>
       <div class="paths two">
         <PathBar side={0} value={left()} title={tab().titles?.[0]} onCommit={(p) => setPath(0, p)} info={<span class="muted small">{fmtSize(hd()?.leftSize)}</span>} />

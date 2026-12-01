@@ -48,13 +48,13 @@ Files larger than 256 MB are always compared by position. In that case a banner 
 
 ## Move between differences
 
-- **▼ Next Diff** (`Ctrl+N` or `Alt+Down`) and **▲ Prev Diff** (`Ctrl+P` or `Alt+Up`) go to the next or previous difference.
+- **Next Diff** (`Ctrl+N` or `Alt+Down`) and **Prev Diff** (`Ctrl+P` or `Alt+Up`) go to the next or previous difference.
 - **Search > Go To Offset…** (`Ctrl+G`) jumps to an offset in the left file. Enter it as a decimal number, or as a hexadecimal number with the `0x` prefix (for example `0x1F00`).
 
 ## Other commands
 
-- **⇄ Swap** (**Session > Swap Sides**) exchanges the two files.
-- **⟳ Reload** (`F5`, **Session > Reload**) reads the files again.
+- **Swap** (**Session > Swap Sides**) exchanges the two files.
+- **Reload** (`F5`, **Session > Reload**) reads the files again.
 - **File > Open with Default Application** and **File > Show in File Manager** (on macOS: **Reveal in Finder**) act on a file.
 
 Right-click a pane for a context menu with the navigation, filter, bytes-per-line and alignment commands, **Reload**, **Swap Sides**, **Open with Default Application** and **Show in File Manager**. The file commands act on the side you right-clicked.

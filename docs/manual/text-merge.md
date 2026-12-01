@@ -65,9 +65,9 @@ Select the section, then choose what to put in the output:
 
 These commands also work on sections that were merged automatically, if you want to change the result. If no section is selected, the status bar says "Select a change or conflict first."
 
-To write your own text for a section, select it and click **✎ Edit** (`F2`, **Edit > Edit Output Section…**). Change the text in the **Edit merged section** dialog and click **Apply**.
+To write your own text for a section, select it and click **Edit** (`F2`, **Edit > Edit Output Section…**). Change the text in the **Edit merged section** dialog and click **Apply**.
 
-To undo a choice and mark the section as a conflict again, click **✕ Unresolve** (**Edit > Mark Unresolved**).
+To undo a choice and mark the section as a conflict again, click **Unresolve** (**Edit > Mark Unresolved**).
 
 **Edit > Undo** (`Ctrl+Z`) and **Edit > Redo** (`Ctrl+Y` or `Shift+Ctrl+Z`) undo and redo your choices.
 
@@ -75,15 +75,15 @@ Right-click a section for a context menu with the take commands, **Edit Output S
 
 ## Ignore whitespace
 
-By default, every character counts when CompareCraft looks for changes. Click **≈ Ignore whitespace** to ignore differences in leading, trailing and embedded whitespace. This can turn conflicts that differ only in spacing into ordinary changes.
+By default, every character counts when CompareCraft looks for changes. Click **Ignore whitespace** to ignore differences in leading, trailing and embedded whitespace. This can turn conflicts that differ only in spacing into ordinary changes.
 
 ## Wrap long lines
 
-Long lines wrap at word boundaries in the three input panes and the output pane. A row of the input panes takes as many rows as its longest side. Click **↵ Wrap**, choose **View > Word Wrap** or press `Alt+Z` to turn wrapping on or off for this tab. The default is the **Word wrap long lines** setting on the [Text Editing page of the Options](options.md#text-editing).
+Long lines wrap at word boundaries in the three input panes and the output pane. A row of the input panes takes as many rows as its longest side. Click **Wrap**, choose **View > Word Wrap** or press `Alt+Z` to turn wrapping on or off for this tab. The default is the **Word wrap long lines** setting on the [Text Editing page of the Options](options.md#text-editing).
 
 ## Save the output
 
-Click **💾 Save Output** or press `Ctrl+S` (**File > Save Output**).
+Click **Save Output** or press `Ctrl+S` (**File > Save Output**).
 
 - If no output file is set yet, a save dialog asks for one.
 - If conflicts are still unresolved, CompareCraft warns: "N conflict(s) are unresolved and will be written with conflict markers. Save anyway?"
@@ -92,7 +92,7 @@ The output is written with the encoding and line endings of the base file (or of
 
 ## Reload and save the session
 
-- **⟳ Refresh** (`F5`, **Session > Reload**) reads the input files again.
+- **Refresh** (`F5`, **Session > Reload**) reads the input files again.
 - **Session > Save Session** (`Shift+Ctrl+S`) saves the merge so that you can reopen it later. See [Sessions](sessions.md).
 - **Session > Text Merge Info** (`Ctrl+I`) counts the changes and conflicts.
 - **Session > Merge Parent Folders** opens a [Folder Merge](folder-merge.md) of the folders that contain the left, right, base and output files.

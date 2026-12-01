@@ -1553,36 +1553,37 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     >
       <div class="toolbar">
         <SessionButtons tab={tab()} />
-        <Btn title="Previous difference" kbd={k("prev")} onClick={() => nextHunk(-1)}>▲ Prev</Btn>
-        <Btn title="Next difference" kbd={k("next")} onClick={() => nextHunk(1)}>▼ Next</Btn>
+        <Btn icon="prev" title="Previous difference" kbd={k("prev")} onClick={() => nextHunk(-1)}>Prev</Btn>
+        <Btn icon="next" title="Next difference" kbd={k("next")} onClick={() => nextHunk(1)}>Next</Btn>
         <span class="sep" />
-        <Btn title="Copy current section to left" kbd={k("cl")} onClick={() => copyHunk(0)} disabled={readOnly(0)}>⇐ Copy to Left</Btn>
-        <Btn title="Copy current section to right" kbd={k("cr")} onClick={() => copyHunk(1)} disabled={readOnly(1)}>Copy to Right ⇒</Btn>
+        <Btn icon="copyLeft" title="Copy current section to left" kbd={k("cl")} onClick={() => copyHunk(0)} disabled={readOnly(0)}>Copy to Left</Btn>
+        <Btn icon="copyRight" title="Copy current section to right" kbd={k("cr")} onClick={() => copyHunk(1)} disabled={readOnly(1)}>Copy to Right</Btn>
         <span class="sep" />
-        <Btn title="Insert empty line after selection" kbd="Ctrl+Enter" onClick={() => insertLine()}>+ Line</Btn>
-        <Btn title="Delete selected line" kbd="Del" onClick={deleteLine}>− Line</Btn>
-        <Btn title="Undo" kbd={k("undo")} onClick={undo}>↶ Undo</Btn>
-        <Btn title="Save changed sides" kbd={k("save")} onClick={saveAll} disabled={!dirty()[0] && !dirty()[1]}>💾 Save</Btn>
+        <Btn icon="lineAdd" title="Insert empty line after selection" kbd="Ctrl+Enter" onClick={() => insertLine()}>Insert Line</Btn>
+        <Btn icon="lineDelete" title="Delete selected line" kbd="Del" onClick={deleteLine}>Delete Line</Btn>
+        <Btn icon="undo" title="Undo" kbd={k("undo")} onClick={undo}>Undo</Btn>
+        <Btn icon="save" title="Save changed sides" kbd={k("save")} onClick={saveAll} disabled={!dirty()[0] && !dirty()[1]}>Save</Btn>
         <span class="sep" />
         <div class="seg">
           {(["all", "diffs", "context", "same"] as Filter[]).map((f) => (
-            <Btn title={`Show ${f}`} active={filter() === f} onClick={() => setFilter(f)}>
+            <Btn icon={({ all: "all", diffs: "diffs", context: "structure", same: "same" } as const)[f]} title={`Show ${f}`} active={filter() === f} onClick={() => setFilter(f)}>
               {{ all: "All", diffs: "Diffs", context: "Context", same: "Same" }[f]}
             </Btn>
           ))}
         </div>
         <Btn
+          icon="minor"
           title="Treat unimportant differences (whitespace, blank lines…) as equal"
           active={ignoreUnimportant()}
           onClick={() => setIgnoreUnimportant(!ignoreUnimportant())}
         >
-          ≈ Ignore unimportant
+          Ignore unimportant
         </Btn>
-        <Btn title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>↵ Wrap</Btn>
-        <Btn title="Comparison rules" onClick={() => setShowRules(!showRules())} active={showRules()}>⚙ Rules</Btn>
+        <Btn icon="wrap" title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>Wrap</Btn>
+        <Btn icon="rules" title="Comparison rules" onClick={() => setShowRules(!showRules())} active={showRules()}>Rules</Btn>
         <span class="sep" />
-        <Btn title="Swap sides" onClick={swap}>⇄ Swap</Btn>
-        <Btn title="Reload files" kbd={k("f5")} onClick={reload}>⟳ Refresh</Btn>
+        <Btn icon="swap" title="Swap sides" onClick={swap}>Swap</Btn>
+        <Btn icon="refresh" title="Reload files" kbd={k("f5")} onClick={reload}>Refresh</Btn>
         <SessionSaveButton tab={tab()} onSave={saveSession} />
       </div>
       <Show when={findOpen()}>

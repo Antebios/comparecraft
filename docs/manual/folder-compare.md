@@ -60,7 +60,7 @@ disabled until you update CompareCraft.
 From top to bottom, the Folder Compare window has:
 
 - The **toolbar**, with expand and collapse buttons, display filters, comparison presets, copy and delete buttons, Sync, Rules, Swap, Refresh and Save Session.
-- The **filter bar**, with the **Filters:** box and the **⛃ Filters** and **👁 Peek** buttons. See [Filters](filters.md).
+- The **filter bar**, with the **Filters:** box and the **Filters** and **Peek** buttons. See [Filters](filters.md).
 - The **path bars** for the left and right base folders.
 - The **two trees**. Each side has the columns **Name**, **Size** and **Modified**. A narrow status column between the sides shows a symbol for each row.
 - The **status bar**, with the number of files and how many are same, similar, different, left-only and right-only (plus moved pairs and errors, if any). When items are selected, it also shows how many are selected on each side.
@@ -117,7 +117,7 @@ To show folders in plain text with a plain icon instead, turn off **Color folder
 
 - Double-click a folder, or select it and press `Enter`, to expand or collapse it.
 - Press `Right` to expand the selected folder. Press `Left` to collapse it, or to go to its parent folder.
-- Click **⊞ Expand** or **⊟ Collapse** on the toolbar (or **View > Expand All** and **View > Collapse All**) to expand or collapse the whole tree.
+- Click **Expand** or **Collapse** on the toolbar (or **View > Expand All** and **View > Collapse All**) to expand or collapse the whole tree.
 - Right-click selected folders and choose **Open Subfolders** or **Close Subfolders** to expand or collapse everything below them.
 
 To expand folders automatically when a session is loaded, turn on **Expand subfolders when loading session** in [Session Settings](#session-settings). Turn on **Only expand subfolders with differences** as well to expand only the folders that contain differences.
@@ -170,7 +170,7 @@ The **View** menu has four modes for how folders are shown and compared:
 
 ## Comparison criteria
 
-By default, files are compared by size and timestamp, with a timestamp tolerance of 2 seconds. To change how files are compared, click **⚖ Rules** on the toolbar, or choose **Session > Session Settings…** and open the **Comparison** tab. See [Session Settings](#session-settings).
+By default, files are compared by size and timestamp, with a timestamp tolerance of 2 seconds. To change how files are compared, click **Rules** on the toolbar, or choose **Session > Session Settings…** and open the **Comparison** tab. See [Session Settings](#session-settings).
 
 To check the contents of some files without changing the criteria, select them and choose **Actions > Compare Contents…**. See [Compare contents](#compare-contents).
 
@@ -231,7 +231,7 @@ What happens when there are no more differences is set on the [Next Difference p
 - Select a folder and choose **Set as Base Folder** to make it the new base folder (with a folder selected on each side: **Set as Base Folders**). **Set as Base on Other Side** uses the selected folder as the base of the other side.
 - **Session > Up One Level** moves to the parent folder on **Both Sides**, the **Left Side** or the **Right Side**.
 - **Session > Back** (`Alt+Left`) and **Session > Forward** (`Alt+Right`) move through the base folders you used before.
-- **⇄ Swap** (**Session > Swap Sides**) exchanges the two sides.
+- **Swap** (**Session > Swap Sides**) exchanges the two sides.
 
 ## Open file comparisons
 
@@ -271,7 +271,7 @@ To undo the pairing, select the aligned row and choose **Unalign**. All pairings
 
 ## Copy and move files
 
-- To copy the selected items to the other side, click **⇐ Copy** or **Copy ⇒** on the toolbar, press `Ctrl+L` (copy to left) or `Ctrl+R` (copy to right), or choose **Copy to Side…** (shown as **Copy to Right…** or **Copy to Left…** when the direction is clear).
+- To copy the selected items to the other side, click **Copy Left** or **Copy Right** on the toolbar, press `Ctrl+L` (copy to left) or `Ctrl+R` (copy to right), or choose **Copy to Side…** (shown as **Copy to Right…** or **Copy to Left…** when the direction is clear).
 - To move items to the other side, choose **Move to Side…**.
 - To copy or move items to another folder, choose **Copy to Folder…** or **Move to Folder…**.
 
@@ -289,7 +289,7 @@ Confirmations and backups are set on the [File Operations](options.md#file-opera
 
 ## Delete files
 
-1. Select the items and press `Del` (or click **🗑 Delete**, or choose **Delete…**).
+1. Select the items and press `Del` (or click **Delete**, or choose **Delete…**).
 2. In the dialog, choose which sides to delete from (**Left side**, **Right side**).
 3. Leave **Use recycle bin if possible** on to move the items to the trash, or turn it off to delete them permanently.
 4. Click **Delete**.
@@ -330,14 +330,14 @@ Press `Ins` (**New Folder…**), enter a **Name:** (default "New Folder") and cl
 - **Only in this folder**, to exclude them in this folder only.
 - **Don't show again during this session**, to skip the dialog next time.
 
-To see excluded items again, use **👁 Peek** or edit the filters. See [Filters](filters.md).
+To see excluded items again, use **Peek** or edit the filters. See [Filters](filters.md).
 
 ## Other commands
 
 - **Copy Filename** copies the full paths of the selected items to the clipboard.
 - **Ignored** marks the selected items as ignored: they are treated as same and shown with ◌. Choose it again to remove the mark.
 - **Refresh Selection** (`Shift+F5`) compares the selected items again.
-- **Edit > Refresh** (`F5`, or **⟳ Refresh** on the toolbar) compares both folders again. **Edit > Full Refresh** (`Ctrl+F5`) also clears the Ignored marks.
+- **Edit > Refresh** (`F5`, or **Refresh** on the toolbar) compares both folders again. **Edit > Full Refresh** (`Ctrl+F5`) also clears the Ignored marks.
 - **View > Log** shows a log of the operations and messages of this view. Click **Clear** to empty it.
 
 ## Compare contents
@@ -365,7 +365,7 @@ Select one or more files and choose **File Compare Report…** (on the **Actions
 
 ## Synchronize folders
 
-Click **⇆ Sync…** on the toolbar, or choose a command from **Actions > Synchronize**: **Update Right…**, **Update Left…**, **Update Both…**, **Mirror to Right…** (`Shift+Ctrl+R`) or **Mirror to Left…** (`Shift+Ctrl+L`). See [Folder Sync](folder-sync.md).
+Click **Sync…** on the toolbar, or choose a command from **Actions > Synchronize**: **Update Right…**, **Update Left…**, **Update Both…**, **Mirror to Right…** (`Shift+Ctrl+R`) or **Mirror to Left…** (`Shift+Ctrl+L`). See [Folder Sync](folder-sync.md).
 
 ## Context menus
 
@@ -375,7 +375,7 @@ Right-click the empty area below the rows for **Refresh**, **Full Refresh**, **N
 
 ## Session settings
 
-Choose **Session > Session Settings…** to open the **Folder Compare - Session Settings** dialog. The **⚖ Rules** button opens it on the Comparison tab, and **⛃ Filters** on the Name Filters tab.
+Choose **Session > Session Settings…** to open the **Folder Compare - Session Settings** dialog. The **Rules** button opens it on the Comparison tab, and **Filters** on the Name Filters tab.
 
 ### Specs
 
@@ -428,4 +428,4 @@ Then click **OK** or **Apply**.
 
 ## Save the session
 
-Click **★ Save Session** or press `Shift+Ctrl+S` to save this comparison, including its settings and filters, under a name. **Session > Save Session As…** saves it under another name. See [Sessions](sessions.md).
+Click **Save Session** or press `Shift+Ctrl+S` to save this comparison, including its settings and filters, under a name. **Session > Save Session As…** saves it under another name. See [Sessions](sessions.md).

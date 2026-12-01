@@ -19,7 +19,11 @@ import { ModalHost } from "./views/sessionMenu";
 import type { Command } from "./commands";
 import FolderCompare from "./views/FolderCompare";
 import HexCompare from "./views/HexCompare";
-import Home from "./views/Home";
+import Home, { kindIcon } from "./views/Home";
+import { Icon } from "./components/icons";
+
+/** Size of the comparison-type icon on each tab. */
+const TAB_ICON = 14;
 import PictureCompare from "./views/PictureCompare";
 import TableCompare from "./views/TableCompare";
 import TextCompare from "./views/TextCompare";
@@ -243,6 +247,7 @@ export default function App() {
               onMouseDown={(e) => (e.button === 1 ? (e.preventDefault(), void requestClose(t)) : activate(t.id))}
               title={`${KIND_LABEL[t.kind]}\n${t.paths.filter(Boolean).join("\n")}`}
             >
+              <Icon name={kindIcon(t.kind)} size={TAB_ICON} class="tab-icon" />
               <span class="tab-kind">{KIND_LABEL[t.kind]}</span>
               <span class="tab-title">{tabTitle(t)}</span>
               <Show when={t.dirty}>

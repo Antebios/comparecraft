@@ -94,14 +94,14 @@ test("on Home one item fills the next quick compare box, two open the comparison
   const home = page.locator(".home");
   await expect(home).toBeVisible();
   const boxes = home.locator(".quick .path-input");
-  await drop(page, [l], await at(home, 0.8, 0.3));
+  await drop(page, [l], await at(home.locator(".home-hint")));
   await expect(boxes.nth(0)).toHaveValue(l);
-  await drop(page, [r], await at(home, 0.8, 0.3));
+  await drop(page, [r], await at(home.locator(".home-hint")));
   await expect(boxes.nth(1)).toHaveValue(r);
   await drop(page, [folders.left], await at(boxes.nth(1)));
   await expect(boxes.nth(1)).toHaveValue(folders.left);
 
-  await drop(page, [l, r], await at(home, 0.8, 0.3));
+  await drop(page, [l, r], await at(home.locator(".home-hint")));
   await expect(page.locator(".tab.active .tab-kind")).toHaveText("Text Compare");
   await expect(firstLine(page, 1)).toHaveText("two");
 
@@ -120,6 +120,14 @@ test("on Home one item fills the next quick compare box, two open the comparison
   await drop(page, [folders.left, folders.right], tabbar);
   await expect(page.locator(".tab.active .tab-kind")).toHaveText("Folder Compare");
   await expect(page.locator(".tab:not(.home-tab)")).toHaveCount(2);
+});
+
+test("files dropped on a Home comparison icon open in that kind of comparison", async ({ page, folders }) => {
+  await folders.pair("a.txt", "one\n", "two\n");
+  await page.goto("/tests/ui/");
+  await drop(page, [join(folders.left, "a.txt"), join(folders.right, "a.txt")], await at(page.locator('.home [data-drop-kind="hex"]')));
+  await expect(page.locator(".tab.active .tab-kind")).toHaveText("Hex Compare");
+  await expect(page.locator(".tab.active .tab-icon")).toBeVisible();
 });
 
 test("folders dropped one at a time on a new folder comparison go to the side where they are released", async ({ page, folders }) => {

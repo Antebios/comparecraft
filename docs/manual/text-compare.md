@@ -52,17 +52,17 @@ Use the buttons on the toolbar (or the **View** menu) to choose which lines are 
 
 The number of context lines (3 by default) is set with **Context lines (Show Context):** on the [Text Editing page of the Options](options.md#text-editing).
 
-**≈ Ignore unimportant** (**View > Ignore Unimportant Differences**) treats unimportant differences as equal, so that they are not shown as differences and Next Difference skips them. It is off by default.
+**Ignore unimportant** (**View > Ignore Unimportant Differences**) treats unimportant differences as equal, so that they are not shown as differences and Next Difference skips them. It is off by default.
 
 ## Wrap long lines
 
 Long lines wrap at word boundaries to fit the panes, so you can read them without scrolling sideways. A word that is wider than the pane is split. The left and right sides of a wrapped line stay side by side: each line takes as many rows as the longer of its two sides. The details pane wraps too.
 
-Click **↵ Wrap** on the toolbar, choose **View > Word Wrap** or press `Alt+Z` to turn wrapping on or off for the current tab. The choice is saved with the session. New comparisons use **Word wrap long lines** on the [Text Editing page of the Options](options.md#text-editing), which is on by default. In the VS Code extension, new comparisons wrap when VS Code's **Editor: Word Wrap** (`editor.wordWrap`) setting is on.
+Click **Wrap** on the toolbar, choose **View > Word Wrap** or press `Alt+Z` to turn wrapping on or off for the current tab. The choice is saved with the session. New comparisons use **Word wrap long lines** on the [Text Editing page of the Options](options.md#text-editing), which is on by default. In the VS Code extension, new comparisons wrap when VS Code's **Editor: Word Wrap** (`editor.wordWrap`) setting is on.
 
 ## Move between differences
 
-- Click **▼ Next** or press `Ctrl+N` to go to the next difference section. Click **▲ Prev** or press `Ctrl+P` to go to the previous one. (**Search > Next Difference Section** and **Search > Previous Difference Section**.)
+- Click **Next** or press `Ctrl+N` to go to the next difference section. Click **Prev** or press `Ctrl+P` to go to the previous one. (**Search > Next Difference Section** and **Search > Previous Difference Section**.)
 - **Search > Next Existing Line** (`Alt+Down`) and **Previous Existing Line** (`Alt+Up`) move to the next line that exists on the current side, skipping gaps.
 - **Search > Go Left** (`Alt+Left`) and **Go Right** (`Alt+Right`) move the cursor to the other pane.
 - **Search > Go To Line…** (`Ctrl+G`) asks for a line number on the left side and jumps to it.
@@ -119,12 +119,12 @@ Dragging past the top or bottom of the pane scrolls it.
 Both sides can be edited, unless a file is read-only:
 
 - Double-click a line, or select it and press `F2` (**Edit > Edit Line**), to edit it in place. Press `Enter` to accept the change or `Esc` to cancel.
-- **+ Line** (`Ctrl+Enter`, **Edit > Insert Line After**) inserts an empty line after the selected line. **Edit > Insert Line Before** (`Shift+Ctrl+Enter`) inserts one before it.
-- **− Line** (`Del`, **Edit > Delete**) deletes the selected lines.
+- **Insert Line** (`Ctrl+Enter`, **Edit > Insert Line After**) inserts an empty line after the selected line. **Edit > Insert Line Before** (`Shift+Ctrl+Enter`) inserts one before it.
+- **Delete Line** (`Del`, **Edit > Delete**) deletes the selected lines.
 - **Edit > Cut** (`Ctrl+X`), **Copy** (`Ctrl+C`) and **Paste** (`Ctrl+V`) work on the selected lines.
 - **Edit > Increase Indent** (`Shift+Ctrl+I`) and **Decrease Indent** (`Shift+Ctrl+U`) change the indentation of the selected lines.
 - **Edit > Edit Left as Text…** and **Edit Right as Text…** (or the **Edit left as text** and **Edit right as text** links in the status bar) open the whole side in a text box, where you can make larger changes. Click **Apply** to keep them.
-- **↶ Undo** (`Ctrl+Z`) and **Edit > Redo** (`Ctrl+Y` or `Shift+Ctrl+Z`) undo and redo changes.
+- **Undo** (`Ctrl+Z`) and **Edit > Redo** (`Ctrl+Y` or `Shift+Ctrl+Z`) undo and redo changes.
 
 The comparison is updated as you edit.
 
@@ -132,7 +132,7 @@ The comparison is updated as you edit.
 
 Each side is saved on its own:
 
-- Click **💾 Save** on the toolbar or press `Ctrl+S` (**File > Save**) to save every side that has changed.
+- Click **Save** on the toolbar or press `Ctrl+S` (**File > Save**) to save every side that has changed.
 - Click the **💾** button in a path bar, or choose **File > Save Left** or **File > Save Right**, to save just that side.
 - **File > Save As…** (`F12`) saves the current side under a new name.
 
@@ -144,7 +144,7 @@ Turn on **File > Create Backup on Save** (or **Create backup on save** in the ru
 
 ### Reloading
 
-**Session > Reload** (`F5`, or **⟳ Refresh** on the toolbar) reads both files from disk again. If you have unsaved changes, CompareCraft asks "Reload from disk and discard unsaved changes?" **Session > Recompare** (`Ctrl+F5`) runs the comparison again without reloading.
+**Session > Reload** (`F5`, or **Refresh** on the toolbar) reads both files from disk again. If you have unsaved changes, CompareCraft asks "Reload from disk and discard unsaved changes?" **Session > Recompare** (`Ctrl+F5`) runs the comparison again without reloading.
 
 ## Find text
 
@@ -156,7 +156,7 @@ The search covers both sides. If nothing matches, the status bar says so. **Find
 
 ## Comparison rules
 
-Click **⚙ Rules** on the toolbar (or choose **Session > Session Settings (Rules)…**) to show the rules panel. Changes take effect immediately.
+Click **Rules** on the toolbar (or choose **Session > Session Settings (Rules)…**) to show the rules panel. Changes take effect immediately.
 
 ### Unimportant differences
 
@@ -211,11 +211,11 @@ Select some lines and choose **Edit > Compare Selection to Clipboard**. A new Te
 
 ## Other commands
 
-- **⇄ Swap** (**Session > Swap Sides**) exchanges the left and right files.
+- **Swap** (**Session > Swap Sides**) exchanges the left and right files.
 - **Session > Compare Files Using Hex Compare** opens the same files in [Hex Compare](hex-compare.md).
 - **Session > Merge Files** opens the two files in [Text Merge](text-merge.md).
 - **File > Open With** opens the current file with **Open with Default Application** or **Show in File Manager**, in **Text Edit** or **Text Patch** (see [Editing Files and Viewing Patches](editing-and-patches.md)), or with an application you added on the [Open With page of the Options](options.md#open-with).
-- **★ Save Session** (`Shift+Ctrl+S`) saves the comparison. See [Sessions](sessions.md).
+- **Save Session** (`Shift+Ctrl+S`) saves the comparison. See [Sessions](sessions.md).
 
 ## Context menu
 

@@ -239,7 +239,8 @@ test("deleting an active shared preset explicitly resets its reference", async (
   await folders.pair("one.txt", "same", "same");
   await folders.open(page);
   await manage(page);
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  // The preset editor's Delete, not the folder toolbar's.
+  await page.locator("fieldset").getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("button", { name: "Delete preset", exact: true }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(run(page)).toBeVisible();
