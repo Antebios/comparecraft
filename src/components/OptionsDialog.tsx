@@ -6,7 +6,7 @@ import { allCommands, chordOf, displayKeys, labelOf } from "../commands";
 import { COLOR_VARS, DEFAULT_SETTINGS, replaceSettings, snapshotSettings, type BackupKind, type Settings } from "../settings";
 import { trapFocus } from "./common";
 import EditorFontPicker from "./EditorFontPicker";
-import { ARCHIVE_EXTS } from "../archivePath";
+import { ARCHIVE_TYPES } from "../archivePath";
 
 export type OptionsPage =
   | "startup" | "tabs" | "colors" | "text" | "nextdiff" | "backups" | "fileops" | "archives" | "shortcuts" | "openwith" | "tweaks";
@@ -521,8 +521,8 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
 
               <Match when={page() === "archives"}>
                 <p class="muted">
-                  Zip archives can be browsed as folders in Folder Compare (read-only): use one as a base folder, or set
-                  Session Settings › Handling › Handle archives to As folders. The other types are compared as files.
+                  These archives can be browsed as folders in Folder Compare (read-only): use one as a base folder, or set
+                  Session Settings › Handling › Handle archives to As folders. 7-Zip archives are compared as files.
                 </p>
                 <table class="opt-table">
                   <thead>
@@ -535,9 +535,7 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
                   <tbody>
                     <For
                       each={[
-                        ["Zip", ARCHIVE_EXTS.map((e) => `*.${e}`).join(";"), "As folders (read-only)"],
-                        ["Tar", "*.tar", "As files"],
-                        ["Gzip", "*.gz;*.tgz", "As files"],
+                        ...ARCHIVE_TYPES.map((a) => [a.type, a.masks.join(";"), "As folders (read-only)"]),
                         ["7-Zip", "*.7z", "As files"],
                       ]}
                     >

@@ -1,26 +1,75 @@
-//! Archives read as folders: zip and its jar/war/ear variants, read-only.
+//! Archives read as folders, read-only: zip (and jar, war, ear), tar (plain or compressed
+//! with gzip, bzip2 or xz), and single files compressed with gzip, bzip2 or xz.
 //!
 //! A path inside an archive is written like a path inside a folder: `x/a.zip/dir/file`
 //! (or with `\` separators). Folder Compare lists an archive through [`Archive::children`];
 //! file views open a member through [`resolve`], which unpacks it to a temporary cache.
+//!
+//! Zip entries are read one at a time. Tar and compressed files have no index to jump to,
+//! so the first read unpacks the whole archive once; later reads come from that copy.
 
 use crate::folder::Meta;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// File extensions opened as zip archives.
-pub const ZIP_EXTS: &[&str] = &["zip", "jar", "war", "ear"];
+/// Compression around a tar archive or a single file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    None,
+    Gzip,
+    Bzip2,
+    Xz,
+}
+
+/// How an archive file is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Zip,
+    Tar(Codec),
+    /// One compressed file, shown as a folder holding it.
+    Single(Codec),
+}
+
+/// Archive name endings, longest first so `.tar.gz` wins over `.gz`.
+const SUFFIXES: &[(&str, Format)] = &[
+    (".tar.gz", Format::Tar(Codec::Gzip)),
+    (".tar.bz2", Format::Tar(Codec::Bzip2)),
+    (".tar.xz", Format::Tar(Codec::Xz)),
+    (".tbz2", Format::Tar(Codec::Bzip2)),
+    (".tgz", Format::Tar(Codec::Gzip)),
+    (".tbz", Format::Tar(Codec::Bzip2)),
+    (".txz", Format::Tar(Codec::Xz)),
+    (".tar", Format::Tar(Codec::None)),
+    (".zip", Format::Zip),
+    (".jar", Format::Zip),
+    (".war", Format::Zip),
+    (".ear", Format::Zip),
+    (".bz2", Format::Single(Codec::Bzip2)),
+    (".gz", Format::Single(Codec::Gzip)),
+    (".xz", Format::Single(Codec::Xz)),
+];
 
 /// Opened archives kept in memory; the oldest is dropped beyond this.
 const CACHE_LIMIT: usize = 16;
 
+/// The archive format a file name stands for, with the length of its archive suffix.
+fn suffix_of(name: &str) -> Option<(Format, usize)> {
+    let lower = name.to_ascii_lowercase();
+    SUFFIXES.iter().find(|(s, _)| lower.len() > s.len() && lower.ends_with(s)).map(|&(s, f)| (f, s.len()))
+}
+
+/// The archive format a file name stands for.
+pub fn format_of(name: &str) -> Option<Format> {
+    suffix_of(name).map(|(f, _)| f)
+}
+
 /// Whether a file name has an archive extension.
 pub fn has_archive_ext(name: &str) -> bool {
-    Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| ZIP_EXTS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    suffix_of(name).is_some()
 }
 
 /// Whether `p` is an archive file this build can read as a folder.
@@ -33,14 +82,17 @@ pub fn read_only_error(path: &str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, format!("{path} is inside an archive, and archives are read-only"))
 }
 
-/// A zip archive's member tree.
+/// An archive's member tree.
 #[derive(Debug)]
 pub struct Archive {
     pub path: PathBuf,
+    pub format: Format,
     /// Folder path inside the archive ("" = root) -> its entries.
     dirs: HashMap<String, Vec<(String, Meta)>>,
-    /// File path inside the archive -> index of its zip entry.
+    /// File path inside the archive -> index of its zip entry (0 for other formats).
     files: HashMap<String, usize>,
+    /// Folder the whole archive was unpacked to (tar and compressed files), once read.
+    unpacked: OnceLock<Result<PathBuf, String>>,
 }
 
 fn zip_error(path: &Path, e: zip::result::ZipError) -> io::Error {
@@ -48,6 +100,10 @@ fn zip_error(path: &Path, e: zip::result::ZipError) -> io::Error {
         zip::result::ZipError::Io(e) => e,
         e => io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())),
     }
+}
+
+fn data_error(path: &Path, e: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display()))
 }
 
 /// Local DOS time of a zip entry, in milliseconds since the epoch.
@@ -62,6 +118,7 @@ fn entry_time(t: zip::DateTime) -> Option<i64> {
 fn member_rel(name: &Path) -> Option<String> {
     let parts: Option<Vec<String>> = name
         .components()
+        .filter(|c| !matches!(c, Component::CurDir))
         .map(|c| match c {
             Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
             _ => None,
@@ -70,43 +127,125 @@ fn member_rel(name: &Path) -> Option<String> {
     parts.filter(|p| !p.is_empty()).map(|p| p.join("/"))
 }
 
+/// The decompressed stream of a file.
+fn decoder(codec: Codec, f: fs::File) -> Box<dyn Read> {
+    let r = BufReader::new(f);
+    match codec {
+        Codec::None => Box::new(r),
+        Codec::Gzip => Box::new(flate2::bufread::MultiGzDecoder::new(r)),
+        Codec::Bzip2 => Box::new(bzip2::bufread::MultiBzDecoder::new(r)),
+        Codec::Xz => Box::new(lzma_rust2::XzReader::new(r, true)),
+    }
+}
+
+/// Folder tree under construction: folder path -> entries by name.
+#[derive(Default)]
+struct Tree(BTreeMap<String, BTreeMap<String, Meta>>);
+
+impl Tree {
+    fn new() -> Tree {
+        let mut t = Tree::default();
+        t.0.insert(String::new(), BTreeMap::new());
+        t
+    }
+
+    /// Adds a folder and its parents, keeping the time of an explicit folder entry.
+    fn add_dir(&mut self, rel: &str, modified: Option<i64>) {
+        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        if !parent.is_empty() {
+            self.add_dir(parent, None);
+        }
+        let entry = self.0.entry(parent.to_string()).or_default().entry(name.to_string()).or_insert_with(|| Meta { is_dir: true, ..Meta::default() });
+        entry.is_dir = true;
+        if modified.is_some() {
+            entry.modified = modified;
+        }
+        self.0.entry(rel.to_string()).or_default();
+    }
+
+    fn add_file(&mut self, rel: &str, meta: Meta) {
+        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        if !parent.is_empty() {
+            self.add_dir(parent, None);
+        }
+        self.0.entry(parent.to_string()).or_default().insert(name.to_string(), meta);
+    }
+
+    fn into_dirs(self) -> HashMap<String, Vec<(String, Meta)>> {
+        self.0.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect()
+    }
+}
+
+/// Whether a tar entry is a regular file (links and special files are left out).
+fn is_tar_file(t: tar::EntryType) -> bool {
+    matches!(t, tar::EntryType::Regular | tar::EntryType::Continuous)
+}
+
+/// Uncompressed size of a gzip file, from its trailer (exact below 4 GB for a single member).
+fn gzip_size(path: &Path) -> io::Result<u64> {
+    let mut f = fs::File::open(path)?;
+    let mut magic = [0u8; 2];
+    f.read_exact(&mut magic)?;
+    if magic != [0x1f, 0x8b] {
+        return Err(data_error(path, "not a gzip file"));
+    }
+    f.seek(SeekFrom::End(-4))?;
+    let mut b = [0u8; 4];
+    f.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b).into())
+}
+
 impl Archive {
     pub fn open(path: &Path) -> io::Result<Archive> {
-        let mut zip = zip::ZipArchive::new(fs::File::open(path)?).map_err(|e| zip_error(path, e))?;
-        let mut tree: BTreeMap<String, BTreeMap<String, Meta>> = BTreeMap::new();
-        tree.insert(String::new(), BTreeMap::new());
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let (format, suffix) = suffix_of(name).ok_or_else(|| data_error(path, "not an archive"))?;
+        let mut tree = Tree::new();
         let mut files = HashMap::new();
-        // Adds a folder and its parents, keeping the time of an explicit folder entry.
-        fn add_dir(tree: &mut BTreeMap<String, BTreeMap<String, Meta>>, rel: &str, modified: Option<i64>) {
-            let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
-            if !parent.is_empty() {
-                add_dir(tree, parent, None);
+        match format {
+            Format::Zip => {
+                let mut zip = zip::ZipArchive::new(fs::File::open(path)?).map_err(|e| zip_error(path, e))?;
+                for i in 0..zip.len() {
+                    let f = zip.by_index_raw(i).map_err(|e| zip_error(path, e))?;
+                    let Some(rel) = f.enclosed_name().and_then(|n| member_rel(&n)) else { continue };
+                    let modified = f.last_modified().and_then(entry_time);
+                    if f.is_dir() {
+                        tree.add_dir(&rel, modified);
+                        continue;
+                    }
+                    tree.add_file(&rel, Meta { is_dir: false, len: f.size(), modified, crc: Some(f.crc32()), protected: false });
+                    files.insert(rel, i);
+                }
             }
-            let entry = tree.entry(parent.to_string()).or_default().entry(name.to_string()).or_insert_with(|| Meta { is_dir: true, ..Meta::default() });
-            entry.is_dir = true;
-            if modified.is_some() {
-                entry.modified = modified;
+            Format::Tar(codec) => {
+                let mut tar = tar::Archive::new(decoder(codec, fs::File::open(path)?));
+                for entry in tar.entries().map_err(|e| data_error(path, e))? {
+                    let entry = entry.map_err(|e| data_error(path, e))?;
+                    let h = entry.header();
+                    let Some(rel) = entry.path().ok().and_then(|p| member_rel(&p)) else { continue };
+                    let modified = h.mtime().ok().and_then(|s| i64::try_from(s).ok()).map(|s| s * 1000);
+                    match h.entry_type() {
+                        tar::EntryType::Directory => tree.add_dir(&rel, modified),
+                        t if is_tar_file(t) => {
+                            tree.add_file(&rel, Meta { is_dir: false, len: entry.size(), modified, crc: None, protected: false });
+                            files.insert(rel, 0);
+                        }
+                        _ => {}
+                    }
+                }
             }
-            tree.entry(rel.to_string()).or_default();
+            Format::Single(codec) => {
+                let inner = &name[..name.len() - suffix];
+                let len = if codec == Codec::Gzip {
+                    gzip_size(path)?
+                } else {
+                    io::copy(&mut decoder(codec, fs::File::open(path)?), &mut io::sink()).map_err(|e| data_error(path, e))?
+                };
+                let modified = fs::metadata(path).ok().and_then(|m| crate::fileio::modified_ms(&m));
+                tree.add_file(inner, Meta { is_dir: false, len, modified, crc: None, protected: false });
+                files.insert(inner.to_string(), 0);
+            }
         }
-        for i in 0..zip.len() {
-            let f = zip.by_index_raw(i).map_err(|e| zip_error(path, e))?;
-            let Some(rel) = f.enclosed_name().and_then(|n| member_rel(&n)) else { continue };
-            let modified = f.last_modified().and_then(entry_time);
-            if f.is_dir() {
-                add_dir(&mut tree, &rel, modified);
-                continue;
-            }
-            let (parent, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
-            if !parent.is_empty() {
-                add_dir(&mut tree, parent, None);
-            }
-            let meta = Meta { is_dir: false, len: f.size(), modified, crc: Some(f.crc32()), protected: false };
-            tree.entry(parent.to_string()).or_default().insert(name.to_string(), meta);
-            files.insert(rel, i);
-        }
-        let dirs = tree.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
-        Ok(Archive { path: path.to_path_buf(), dirs, files })
+        Ok(Archive { path: path.to_path_buf(), format, dirs: tree.into_dirs(), files, unpacked: OnceLock::new() })
     }
 
     /// Entries of a folder inside the archive ("" = root).
@@ -124,14 +263,72 @@ impl Archive {
         self.children(parent)?.iter().find(|(n, _)| n == name).map(|(_, m)| m.clone())
     }
 
+    fn not_found(&self, rel: &str) -> io::Error {
+        io::Error::new(io::ErrorKind::NotFound, format!("{rel} not found in {}", self.path.display()))
+    }
+
     /// The unpacked bytes of a file inside the archive.
     pub fn read(&self, rel: &str) -> io::Result<Vec<u8>> {
-        let index = *self.files.get(rel).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{rel} not found in {}", self.path.display())))?;
+        let index = *self.files.get(rel).ok_or_else(|| self.not_found(rel))?;
+        if self.format != Format::Zip {
+            return fs::read(self.unpacked()?.join(rel));
+        }
         let mut zip = zip::ZipArchive::new(fs::File::open(&self.path)?).map_err(|e| zip_error(&self.path, e))?;
         let mut f = zip.by_index(index).map_err(|e| zip_error(&self.path, e))?;
         let mut out = Vec::with_capacity(f.size().min(1 << 26) as usize);
         f.read_to_end(&mut out)?;
         Ok(out)
+    }
+
+    /// The folder holding the whole unpacked archive (tar and compressed files), unpacked on first use.
+    fn unpacked(&self) -> io::Result<PathBuf> {
+        let res = self.unpacked.get_or_init(|| self.unpack_all().map_err(|e| e.to_string()));
+        res.clone().map_err(io::Error::other)
+    }
+
+    fn unpack_all(&self) -> io::Result<PathBuf> {
+        let dir = unpack_dir(&self.path, stamp(&self.path)?).join("all");
+        if dir.is_dir() {
+            return Ok(dir);
+        }
+        let tmp = dir.with_extension(format!("part{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp)?;
+        let write = |rel: &str, r: &mut dyn Read| -> io::Result<()> {
+            let out = tmp.join(rel);
+            if let Some(p) = out.parent() {
+                fs::create_dir_all(p)?;
+            }
+            io::copy(r, &mut fs::File::create(out)?).map(|_| ())
+        };
+        match self.format {
+            Format::Tar(codec) => {
+                let mut tar = tar::Archive::new(decoder(codec, fs::File::open(&self.path)?));
+                for entry in tar.entries().map_err(|e| data_error(&self.path, e))? {
+                    let mut entry = entry.map_err(|e| data_error(&self.path, e))?;
+                    if !is_tar_file(entry.header().entry_type()) {
+                        continue;
+                    }
+                    if let Some(rel) = entry.path().ok().and_then(|p| member_rel(&p)) {
+                        write(&rel, &mut entry).map_err(|e| data_error(&self.path, e))?;
+                    }
+                }
+            }
+            Format::Single(codec) => {
+                let rel = self.files.keys().next().cloned().unwrap_or_default();
+                write(&rel, &mut decoder(codec, fs::File::open(&self.path)?)).map_err(|e| data_error(&self.path, e))?;
+            }
+            Format::Zip => return Err(io::Error::other("zip archives are read entry by entry")),
+        }
+        match fs::rename(&tmp, &dir) {
+            Ok(()) => Ok(dir),
+            // Another process unpacked it first.
+            Err(_) if dir.is_dir() => {
+                let _ = fs::remove_dir_all(&tmp);
+                Ok(dir)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -203,7 +400,10 @@ pub fn resolve(path: &str) -> io::Result<PathBuf> {
     if meta.is_dir {
         return Err(io::Error::other(format!("{path} is a folder")));
     }
-    let out = unpack_dir(&archive, stamp(&archive)?).join(&rel);
+    if a.format != Format::Zip {
+        return Ok(a.unpacked()?.join(&rel));
+    }
+    let out = unpack_dir(&archive, stamp(&archive)?).join("zip").join(&rel);
     if fs::metadata(&out).is_ok_and(|m| m.len() == meta.len) {
         return Ok(out);
     }
@@ -236,6 +436,57 @@ pub(crate) mod tests {
         z.finish().unwrap();
     }
 
+    /// Compresses `data` with a codec.
+    fn compress(codec: Codec, data: &[u8]) -> Vec<u8> {
+        match codec {
+            Codec::None => data.to_vec(),
+            Codec::Gzip => {
+                let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            }
+            Codec::Bzip2 => {
+                let mut e = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            }
+            Codec::Xz => {
+                let mut e = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::default()).unwrap();
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            }
+        }
+    }
+
+    /// Writes a tar with the given (name, contents) members, compressed with `codec`; a name ending in `/` is a folder.
+    pub(crate) fn write_tar(path: &Path, codec: Codec, members: &[(&str, &[u8])]) {
+        let mut b = tar::Builder::new(Vec::new());
+        for (name, data) in members {
+            let mut h = tar::Header::new_gnu();
+            h.set_mtime(1_700_000_000);
+            h.set_mode(0o644);
+            if let Some(dir) = name.strip_suffix('/') {
+                h.set_entry_type(tar::EntryType::Directory);
+                h.set_size(0);
+                b.append_data(&mut h, dir, io::empty()).unwrap();
+            } else if name.contains("..") {
+                // The builder refuses names that escape, as a hostile archive would have them.
+                h.set_size(data.len() as u64);
+                h.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+                h.set_cksum();
+                b.append(&h, *data).unwrap();
+            } else {
+                h.set_size(data.len() as u64);
+                b.append_data(&mut h, name, *data).unwrap();
+            }
+        }
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        b.append_link(&mut link, "link-to-etc", "/etc").unwrap();
+        fs::write(path, compress(codec, &b.into_inner().unwrap())).unwrap();
+    }
+
     #[test]
     fn lists_members_as_folders() {
         let d = tempfile::tempdir().unwrap();
@@ -251,6 +502,63 @@ pub(crate) mod tests {
         assert!(m.modified.is_some());
         assert_eq!(a.read("com/x/A.class").unwrap(), b"\xca\xfe");
         assert!(a.read("evil.txt").is_err());
+    }
+
+    #[test]
+    fn recognizes_archive_names() {
+        let f = |n: &str| format_of(n);
+        assert_eq!(f("a.TAR.GZ"), Some(Format::Tar(Codec::Gzip)));
+        assert_eq!(f("a.tgz"), Some(Format::Tar(Codec::Gzip)));
+        assert_eq!(f("a.tar.bz2"), Some(Format::Tar(Codec::Bzip2)));
+        assert_eq!(f("a.tbz"), Some(Format::Tar(Codec::Bzip2)));
+        assert_eq!(f("a.txz"), Some(Format::Tar(Codec::Xz)));
+        assert_eq!(f("a.tar"), Some(Format::Tar(Codec::None)));
+        assert_eq!(f("log.txt.gz"), Some(Format::Single(Codec::Gzip)));
+        assert_eq!(f("x.bz2"), Some(Format::Single(Codec::Bzip2)));
+        assert_eq!(f("x.xz"), Some(Format::Single(Codec::Xz)));
+        assert_eq!(f("app.ear"), Some(Format::Zip));
+        assert_eq!(f(".gz"), None);
+        assert_eq!(f("a.txt"), None);
+        assert!(!has_archive_ext("tarball"));
+    }
+
+    #[test]
+    fn reads_tar_archives_with_every_codec() {
+        let d = tempfile::tempdir().unwrap();
+        for (name, codec) in [("a.tar", Codec::None), ("a.tar.gz", Codec::Gzip), ("a.tbz2", Codec::Bzip2), ("a.tar.xz", Codec::Xz)] {
+            let p = d.path().join(name);
+            write_tar(&p, codec, &[("src/", b""), ("src/main.rs", b"fn main() {}\n"), ("./README", b"hi\n"), ("../escape.txt", b"no")]);
+            let a = Archive::open(&p).unwrap();
+            let names: Vec<_> = a.children("").unwrap().iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(names, ["README", "src"], "{name}");
+            let m = a.meta("src/main.rs").unwrap();
+            assert_eq!((m.len, m.modified, m.crc), (13, Some(1_700_000_000_000), None), "{name}");
+            assert_eq!(a.read("src/main.rs").unwrap(), b"fn main() {}\n", "{name}");
+            assert_eq!(a.read("README").unwrap(), b"hi\n", "{name}");
+            assert!(a.read("link-to-etc").is_err(), "{name}");
+            let out = resolve(&format!("{}/src/main.rs", p.to_string_lossy())).unwrap();
+            assert_eq!(fs::read(out).unwrap(), b"fn main() {}\n", "{name}");
+        }
+    }
+
+    #[test]
+    fn single_compressed_files_hold_one_file() {
+        let d = tempfile::tempdir().unwrap();
+        for (name, codec) in [("log.txt.gz", Codec::Gzip), ("log.txt.bz2", Codec::Bzip2), ("log.txt.xz", Codec::Xz)] {
+            let p = d.path().join(name);
+            fs::write(&p, compress(codec, b"line 1\nline 2\n")).unwrap();
+            let a = Archive::open(&p).unwrap();
+            let kids = a.children("").unwrap();
+            assert_eq!(kids.len(), 1, "{name}");
+            assert_eq!((kids[0].0.as_str(), kids[0].1.len), ("log.txt", 14), "{name}");
+            assert_eq!(a.read("log.txt").unwrap(), b"line 1\nline 2\n", "{name}");
+            let t = crate::fileio::load_text(&format!("{}/log.txt", p.to_string_lossy())).unwrap();
+            assert_eq!((t.lines.len(), t.read_only), (2, true), "{name}");
+        }
+        fs::write(d.path().join("bad.gz"), b"not gzip at all").unwrap();
+        assert!(Archive::open(&d.path().join("bad.gz")).is_err());
+        fs::write(d.path().join("bad.xz"), b"not xz").unwrap();
+        assert!(Archive::open(&d.path().join("bad.xz")).is_err());
     }
 
     #[test]

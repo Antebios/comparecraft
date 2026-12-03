@@ -1,7 +1,15 @@
-// Paths of archives (zip, jar, war, ear), which Folder Compare reads as folders, and of the
-// read-only items inside them. Mirrors `archive::ZIP_EXTS` in the engine.
+// Paths of archives, which Folder Compare reads as folders, and of the read-only items inside
+// them. Mirrors `archive::SUFFIXES` in the engine.
 
-export const ARCHIVE_EXTS = ["zip", "jar", "war", "ear"] as const;
+/** Archive types with their name masks, as the Options › Archive Types page lists them. */
+export const ARCHIVE_TYPES = [
+  { type: "Zip", masks: ["*.zip", "*.jar", "*.war", "*.ear"] },
+  { type: "Tar", masks: ["*.tar", "*.tar.gz", "*.tgz", "*.tar.bz2", "*.tbz2", "*.tbz", "*.tar.xz", "*.txz"] },
+  { type: "Gzip, bzip2, xz (one file)", masks: ["*.gz", "*.bz2", "*.xz"] },
+] as const;
+
+/** Last extensions that mark an archive (".tar.gz" ends in "gz"). */
+export const ARCHIVE_EXTS = ["zip", "jar", "war", "ear", "tar", "tgz", "tbz2", "tbz", "txz", "gz", "bz2", "xz"] as const;
 
 /** Path segments, split at `/` and `\`. */
 const segments = (path: string) => path.split("/").flatMap((s) => s.split("\\")).filter(Boolean);

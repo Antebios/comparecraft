@@ -823,8 +823,18 @@ fn compare_files(lf: &Loc, rf: &Loc, lm: &Meta, rm: &Meta, l: &Side, r: &Side, o
     let binary = |eq: bool| if eq { (Status::Same, Some(Content::SameBinary)) } else { (Status::Diff, Some(Content::DifferentBinary)) };
     let (lp, rp) = match (lf.disk(), rf.disk()) {
         (Some(lp), Some(rp)) => (lp, rp),
-        // A file inside an archive: compare the unpacked contents (CRCs, which zips store, for "crc").
-        _ if !matches!(lf, Loc::Snap(..)) && !matches!(rf, Loc::Snap(..)) && matches!(o.criteria.as_str(), "binary" | "rules") => {
+        // A file inside an archive: compare the unpacked contents, or CRCs (zips store them; tar files don't).
+        _ if !matches!(lf, Loc::Snap(..)) && !matches!(rf, Loc::Snap(..)) && matches!(o.criteria.as_str(), "binary" | "rules" | "crc") => {
+            if o.criteria == "crc" {
+                let crc = |f: &Loc, m: &Meta| -> io::Result<Option<u32>> {
+                    match (m.crc, f.disk()) {
+                        (Some(c), _) => Ok(Some(c)),
+                        (None, Some(p)) => crc32_file(p).map(Some),
+                        (None, None) => Ok(f.content()?.map(|b| crc32fast::hash(&b))),
+                    }
+                };
+                return Ok(binary(same_size && crc(lf, lm)? == crc(rf, rm)?));
+            }
             if o.criteria == "binary" && !same_size {
                 return Ok(binary(false));
             }
@@ -2343,7 +2353,43 @@ mod tests {
         assert_eq!(fs::read_to_string(p.join("dst/a~.txt")).unwrap(), "new");
     }
 
-    use crate::archive::tests::write_zip;
+    use crate::archive::tests::{write_tar, write_zip};
+    use crate::archive::Codec;
+
+    #[test]
+    fn tar_and_compressed_files_compare_as_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let (l, r) = (d.path().join("L"), d.path().join("R"));
+        fs::create_dir_all(&l).unwrap();
+        fs::create_dir_all(&r).unwrap();
+        write_tar(&l.join("src.tar.gz"), Codec::Gzip, &[("a.txt", b"same"), ("b.txt", b"left")]);
+        write_tar(&r.join("src.tar.gz"), Codec::Gzip, &[("a.txt", b"same"), ("b.txt", b"right"), ("c.txt", b"new")]);
+        let gz = |s: &[u8]| {
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            std::io::Write::write_all(&mut e, s).unwrap();
+            e.finish().unwrap()
+        };
+        fs::write(l.join("app.log.gz"), gz(b"one\n")).unwrap();
+        fs::write(r.join("app.log.gz"), gz(b"two\n")).unwrap();
+        let (ls, rs) = (l.to_string_lossy().into_owned(), r.to_string_lossy().into_owned());
+        // Tar has no stored CRCs, so CRC comparison reads the unpacked contents.
+        for criteria in ["crc", "binary", "rules"] {
+            let o = FolderOptions { criteria: criteria.into(), expand_archives: true, ..Default::default() };
+            let res = compare_folders(&ls, &rs, &o).unwrap();
+            assert_eq!(find(&res.root, "src.tar.gz/a.txt").status, Status::Same, "{criteria}");
+            assert_eq!(find(&res.root, "src.tar.gz/b.txt").status, Status::Diff, "{criteria}");
+            assert_eq!(find(&res.root, "src.tar.gz/c.txt").status, Status::Right, "{criteria}");
+            assert_eq!(find(&res.root, "app.log.gz/app.log").status, Status::Diff, "{criteria}");
+        }
+        // A tar file is a base folder too.
+        let base = compare_folders(&l.join("src.tar.gz").to_string_lossy(), &r.join("src.tar.gz").to_string_lossy(), &FolderOptions::default()).unwrap();
+        assert_eq!(base.root.children.len(), 3);
+        let out = d.path().join("out");
+        assert!(execute(&[act("copy", Some(&r.join("src.tar.gz")), &out)], false, None)[0].ok);
+        assert!(out.is_file(), "an archive file itself copies as a file");
+        assert!(execute(&[act("copy", Some(&r.join("src.tar.gz/c.txt")), &d.path().join("c.txt"))], false, None)[0].ok);
+        assert_eq!(fs::read_to_string(d.path().join("c.txt")).unwrap(), "new");
+    }
 
     #[test]
     fn archive_files_compare_as_folders() {

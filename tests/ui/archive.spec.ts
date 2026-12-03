@@ -6,6 +6,8 @@ import type { Page } from "@playwright/test";
 const LOAD_TIMEOUT_MS = 15000;
 /** A zip holding docs/readme.txt and data.bin (bytes 00 01 02 03 FF). */
 const SAMPLE_ZIP = resolve("tests/fixtures/archive/sample.zip");
+/** A gzipped tar holding docs/readme.txt. */
+const SAMPLE_TAR_GZ = resolve("tests/fixtures/archive/sample.tar.gz");
 const view = (page: Page) => page.locator(".tab-view:visible");
 const open = (page: Page, kind: string, paths: string[]) => page.goto(`/tests/ui/?spec=${encodeURIComponent(JSON.stringify({ kind, paths }))}`);
 
@@ -18,6 +20,14 @@ test("a text file inside a zip opens read-only in Text Compare", async ({ page, 
   const leftBar = view(page).locator(".pathbar").first();
   await expect(leftBar.getByTitle("Read-only")).toBeVisible();
   await expect(view(page).locator(".pathbar").nth(1).getByTitle("Read-only")).toHaveCount(0);
+});
+
+test("a file inside a tar.gz opens read-only in Text Compare", async ({ page, folders }) => {
+  const other = join(folders.right, "readme.txt");
+  await writeFile(other, "Hello from the tar\nchanged line\n");
+  await open(page, "text", [`${SAMPLE_TAR_GZ}/docs/readme.txt`, other]);
+  await expect(view(page).locator(".trow", { hasText: "second line" })).toBeVisible({ timeout: LOAD_TIMEOUT_MS });
+  await expect(view(page).locator(".pathbar").first().getByTitle("Read-only")).toBeVisible();
 });
 
 test("a binary file inside a zip opens in Hex Compare", async ({ page, folders }) => {
