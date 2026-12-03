@@ -238,7 +238,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
           publish({ status: "error", error });
           return;
         }
-        const res = applyIgnored(await diffSegments(l, r, rules(), cuts()), l, r);
+        const withEols = { ...rules(), leftEol: meta()[0]?.eol, rightEol: meta()[1]?.eol };
+        const res = applyIgnored(await diffSegments(l, r, withEols, cuts()), l, r);
         if (t === token) {
           setResult(res);
           publish(textStatus(res));

@@ -166,10 +166,13 @@ Checked items count as unimportant differences (shown in blue) instead of import
 - **Trailing whitespace**
 - **Embedded whitespace**
 - **Character case**
+- **Blank lines**: a blank (or whitespace-only) line that exists on one side only.
 
-All four are on by default.
+All five are on by default.
 
-**Orphan lines always important**: when checked, lines that exist on one side only are always important differences. When unchecked (the default), orphan lines whose content is unimportant, such as blank lines, count as unimportant.
+**Orphan lines always important**: when checked, lines that exist on one side only are always important differences, whatever their text. When unchecked (the default), an orphan line counts as unimportant when all of its text is unimportant, such as a blank line while **Blank lines** is checked.
+
+**Compare line endings**: when checked, and the two files use different line endings (for example CRLF on one side and LF on the other), every paired line is an important difference. When unchecked (the default), line endings are ignored. Files with mixed line endings are not compared this way, because only the file's overall style is known; the status bar shows each file's line endings.
 
 ### Alignment
 

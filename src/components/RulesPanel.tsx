@@ -18,8 +18,12 @@ export function RulesPanel(props: { rules: Rules; onChange: (r: Rules) => void; 
       {cb("ignoreTrailingWs", "Trailing whitespace")}
       {cb("ignoreEmbeddedWs", "Embedded whitespace")}
       {cb("ignoreCase", "Character case")}
-      <label title="When checked, lines present on only one side are always important differences">
-        <input type="checkbox" checked={!props.rules.ignoreBlankLines} onChange={(e) => set("ignoreBlankLines", !e.currentTarget.checked)} /> Orphan lines always important
+      {cb("ignoreBlankLines", "Blank lines")}
+      <label title="Lines present on only one side are always important differences, whatever their text">
+        <input type="checkbox" checked={!!props.rules.orphansImportant} onChange={(e) => set("orphansImportant", e.currentTarget.checked)} /> Orphan lines always important
+      </label>
+      <label title="Lines whose line endings differ (CRLF, LF or CR) are important differences">
+        <input type="checkbox" checked={!!props.rules.compareLineEndings} onChange={(e) => set("compareLineEndings", e.currentTarget.checked)} /> Compare line endings
       </label>
       <label>
         Alignment:{" "}
