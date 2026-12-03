@@ -5,6 +5,9 @@
 //! (or with `\` separators). Folder Compare lists an archive through [`Archive::children`];
 //! file views open a member through [`resolve`], which unpacks it to a temporary cache.
 //!
+//! Zip archives can also be changed: [`update_zip`] rewrites one with items added, replaced
+//! or removed. Folder Compare does that only for copies and deletes the user confirmed.
+//!
 //! Zip entries are read one at a time. Tar and compressed files have no index to jump to,
 //! and 7z and RAR archives are usually solid, so the first read of those unpacks the whole
 //! archive once; later reads come from that copy.
@@ -80,6 +83,11 @@ pub fn has_archive_ext(name: &str) -> bool {
 /// Whether `p` is an archive file this build can read as a folder.
 pub fn is_archive(p: &Path) -> bool {
     p.file_name().and_then(|n| n.to_str()).is_some_and(has_archive_ext) && p.is_file()
+}
+
+/// Whether items inside this archive file can be written (zip archives only).
+pub fn is_writable(p: &Path) -> bool {
+    p.file_name().and_then(|n| n.to_str()).and_then(format_of) == Some(Format::Zip)
 }
 
 /// The error for writing into an archive.
@@ -487,6 +495,89 @@ pub fn resolve(path: &str) -> io::Result<PathBuf> {
     fs::write(&tmp, a.read(&rel)?)?;
     fs::rename(&tmp, &out)?;
     Ok(out)
+}
+
+/// An item written into a zip.
+#[derive(Debug)]
+pub enum Put {
+    /// A folder, with its modification time (ms since the epoch).
+    Dir(Option<i64>),
+    /// A file copied from disk, keeping its modification time.
+    File(PathBuf),
+    /// File contents, with their modification time.
+    Bytes(Vec<u8>, Option<i64>),
+}
+
+/// The zip time (local, 2-second steps) for a time in ms since the epoch.
+fn zip_time(ms: Option<i64>) -> zip::DateTime {
+    use chrono::{Datelike, Timelike};
+    let local = ms.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms)).map(|t| t.with_timezone(&chrono::Local));
+    let parts = local.and_then(|t| {
+        let date = (u16::try_from(t.year()).ok()?, t.month() as u8, t.day() as u8);
+        zip::DateTime::from_date_and_time(date.0, date.1, date.2, t.hour() as u8, t.minute() as u8, t.second() as u8).ok()
+    });
+    parts.unwrap_or_default()
+}
+
+/// Whether the zip entry at `rel` (a folder when `is_dir`) goes away when `remove` and `put` are applied:
+/// it, or a folder holding it, is removed or replaced, or it is a file where a put needs a folder.
+fn superseded(rel: &str, is_dir: bool, remove: &[String], put: &[(String, Put)]) -> bool {
+    let at_or_under = |base: &str| rel == base || rel.starts_with(&format!("{base}/"));
+    let replaced_file = |(k, p): &(String, Put)| !matches!(p, Put::Dir(_)) && at_or_under(k);
+    let needs_folder = |(k, _): &(String, Put)| !is_dir && k.starts_with(&format!("{rel}/"));
+    let replaced_dir = |(k, p): &(String, Put)| matches!(p, Put::Dir(_)) && rel == k && !is_dir;
+    remove.iter().any(|r| at_or_under(r)) || put.iter().any(|p| replaced_file(p) || needs_folder(p) || replaced_dir(p))
+}
+
+/// Rewrites the zip at `path`: removes the items at `remove` (folders with their contents), then
+/// adds `put`, replacing items at the same paths. Paths are `/`-separated inside the archive.
+/// Untouched entries are copied without recompressing; the file is replaced in one step at the end.
+pub fn update_zip(path: &Path, remove: &[String], put: &[(String, Put)]) -> io::Result<()> {
+    let mut src = zip::ZipArchive::new(fs::File::open(path)?).map_err(|e| zip_error(path, e))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.part{}", std::process::id()));
+    let result = (|| -> io::Result<()> {
+        let mut out = zip::ZipWriter::new(fs::File::create(&tmp)?);
+        for i in 0..src.len() {
+            let f = src.by_index_raw(i).map_err(|e| zip_error(path, e))?;
+            let rel = f.enclosed_name().and_then(|n| member_rel(&n));
+            if rel.is_some_and(|rel| superseded(&rel, f.is_dir(), remove, put)) {
+                continue;
+            }
+            out.raw_copy_file(f).map_err(|e| zip_error(path, e))?;
+        }
+        let base = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (rel, item) in put {
+            let (time, data): (Option<i64>, Option<Box<dyn Read + '_>>) = match item {
+                Put::Dir(t) => (*t, None),
+                Put::File(p) => (fs::metadata(p).ok().and_then(|m| crate::fileio::modified_ms(&m)), Some(Box::new(BufReader::new(fs::File::open(p)?)))),
+                Put::Bytes(b, t) => (*t, Some(Box::new(b.as_slice()))),
+            };
+            let opts = base.last_modified_time(zip_time(time)).large_file(true);
+            match data {
+                None => out.add_directory(rel.as_str(), opts).map_err(|e| zip_error(path, e))?,
+                Some(mut r) => {
+                    out.start_file(rel.as_str(), opts).map_err(|e| zip_error(path, e))?;
+                    io::copy(&mut r, &mut out)?;
+                }
+            }
+        }
+        out.finish().map_err(|e| zip_error(path, e))?.sync_all()?;
+        if let Ok(m) = fs::metadata(path) {
+            let _ = fs::set_permissions(&tmp, m.permissions());
+        }
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    forget(path);
+    result
+}
+
+/// Drops a cached listing, so the next read lists the archive again.
+fn forget(p: &Path) {
+    cache().lock().unwrap_or_else(|e| e.into_inner()).retain(|(path, _, _)| path != p);
 }
 
 #[cfg(test)]

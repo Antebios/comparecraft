@@ -256,6 +256,8 @@ export interface Action {
   mask?: number;
   /** touch: include folder contents. */
   recursive?: boolean;
+  /** The user confirmed a copy or delete inside a zip, which rewrites the archive. */
+  archiveWrite?: boolean;
 }
 export interface ItemInfo {
   exists: boolean;

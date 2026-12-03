@@ -1374,6 +1374,10 @@ pub struct Action {
     /// touch: also apply to folder contents.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recursive: bool,
+    /// The user confirmed writing inside a zip: a copy or delete there rewrites the archive.
+    /// Without it, archives stay read-only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archive_write: bool,
 }
 
 pub fn join_rel(root: &str, rel: &str) -> PathBuf {
@@ -1547,12 +1551,81 @@ pub struct ActionResult {
     pub error: Option<String>,
 }
 
+/// The zip file and path inside it that a confirmed copy or delete writes to, if it writes into a zip.
+fn zip_write_target(a: &Action) -> Option<(PathBuf, String)> {
+    if !a.archive_write || !matches!(a.op.as_str(), "copy" | "delete") {
+        return None;
+    }
+    archive::split(&a.to).filter(|(file, rel)| !rel.is_empty() && archive::is_writable(file))
+}
+
+/// What copying `from` (on disk or inside an archive) to `rel` inside a zip puts there.
+fn zip_puts(from: &Path, rel: &str, out: &mut Vec<(String, archive::Put)>) -> io::Result<()> {
+    if let Some((file, inner)) = archive::split(&from.to_string_lossy()).filter(|(_, r)| !r.is_empty()) {
+        let a = archive::cached(&file)?;
+        return zip_puts_from_archive(&a, &inner, rel, out);
+    }
+    let m = fs::symlink_metadata(from)?;
+    if !m.is_dir() {
+        out.push((rel.to_string(), archive::Put::File(from.to_path_buf())));
+        return Ok(());
+    }
+    out.push((rel.to_string(), archive::Put::Dir(modified_ms(&m))));
+    let mut kids: Vec<_> = fs::read_dir(from)?.collect::<io::Result<_>>()?;
+    kids.sort_by_key(|e| e.file_name());
+    kids.iter().try_for_each(|e| zip_puts(&e.path(), &child_rel(rel, &e.file_name().to_string_lossy()), out))
+}
+
+fn zip_puts_from_archive(a: &Archive, inner: &str, rel: &str, out: &mut Vec<(String, archive::Put)>) -> io::Result<()> {
+    let meta = a.meta(inner).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{inner} not found in {}", a.path.display())))?;
+    if !meta.is_dir {
+        out.push((rel.to_string(), archive::Put::Bytes(a.read(inner)?, meta.modified)));
+        return Ok(());
+    }
+    out.push((rel.to_string(), archive::Put::Dir(meta.modified)));
+    a.children(inner).unwrap_or_default().iter().try_for_each(|(name, _)| zip_puts_from_archive(a, &child_rel(inner, name), &child_rel(rel, name), out))
+}
+
+/// Applies the confirmed copies and deletes inside one zip in a single rewrite, returning one result per action.
+fn write_zip_batch(file: &Path, batch: &[(&Action, String)]) -> Vec<io::Result<()>> {
+    let mut remove = Vec::new();
+    let mut put = Vec::new();
+    let prepared: Vec<io::Result<()>> = batch
+        .iter()
+        .map(|(a, rel)| match a.op.as_str() {
+            "delete" => {
+                remove.push(rel.clone());
+                Ok(())
+            }
+            _ => a.from.as_deref().ok_or_else(|| io::Error::other("copy without source")).and_then(|f| zip_puts(Path::new(f), rel, &mut put)),
+        })
+        .collect();
+    if !put.is_empty() || !remove.is_empty() {
+        if let Err(e) = archive::update_zip(file, &remove, &put) {
+            let msg = e.to_string();
+            return prepared.into_iter().map(|r| r.and_then(|_| Err(io::Error::other(msg.clone())))).collect();
+        }
+    }
+    prepared
+}
+
 /// Runs file operations. With `backup`, an existing destination file replaced by a copy or move is
-/// first saved to its backup location.
+/// first saved to its backup location. Confirmed copies and deletes inside a zip
+/// ([`Action::archive_write`]) run after the others, one rewrite per archive.
 pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>) -> Vec<ActionResult> {
-    actions
+    let mut zips: BTreeMap<PathBuf, Vec<(usize, &Action, String)>> = BTreeMap::new();
+    actions.iter().enumerate().for_each(|(i, a)| {
+        if let Some((file, rel)) = zip_write_target(a) {
+            zips.entry(file).or_default().push((i, a, rel));
+        }
+    });
+    let mut zip_results: HashMap<usize, io::Result<()>> = HashMap::new();
+    let mut results: Vec<Option<ActionResult>> = actions
         .iter()
         .map(|a| {
+            if zip_write_target(a).is_some() {
+                return None;
+            }
             let to = Path::new(&a.to);
             let from = a.from.as_deref().map(Path::new);
             // Archives are read-only: nothing is written inside or moved out of one (copies out are fine).
@@ -1593,9 +1666,18 @@ pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>)
                 "chmod" => set_mode(to, a.mode.unwrap_or(0), a.mask.unwrap_or(0o777)),
                 other => Err(io::Error::other(format!("unknown op {other}"))),
             };
-            ActionResult { rel: a.rel.clone(), op: a.op.clone(), ok: res.is_ok(), error: res.err().map(|e| e.to_string()) }
+            Some(ActionResult { rel: a.rel.clone(), op: a.op.clone(), ok: res.is_ok(), error: res.err().map(|e| e.to_string()) })
         })
-        .collect()
+        .collect();
+    zips.iter().for_each(|(file, batch)| {
+        let items: Vec<(&Action, String)> = batch.iter().map(|(_, a, rel)| (*a, rel.clone())).collect();
+        batch.iter().map(|(i, _, _)| *i).zip(write_zip_batch(file, &items)).for_each(|(i, r)| drop(zip_results.insert(i, r)));
+    });
+    zip_results.into_iter().for_each(|(i, res)| {
+        let a = &actions[i];
+        results[i] = Some(ActionResult { rel: a.rel.clone(), op: a.op.clone(), ok: res.is_ok(), error: res.err().map(|e| e.to_string()) });
+    });
+    results.into_iter().flatten().collect()
 }
 
 /// Moves a file or folder, merging into an existing target folder and falling back to copy + delete
@@ -1691,6 +1773,14 @@ pub struct ItemInfo {
 }
 
 pub fn item_info(p: &Path) -> ItemInfo {
+    let member = archive::split(&p.to_string_lossy()).filter(|(_, rel)| !rel.is_empty());
+    if let Some((file, rel)) = member {
+        let meta = archive::cached(&file).ok().and_then(|a| a.meta(&rel));
+        return match meta {
+            Some(m) => ItemInfo { exists: true, dir: m.is_dir, size: m.len, modified: m.modified, mode: 0o444 },
+            None => ItemInfo { exists: false, dir: false, size: 0, modified: None, mode: 0 },
+        };
+    }
     match fs::symlink_metadata(p) {
         Ok(m) => {
             #[cfg(unix)]
@@ -2034,6 +2124,48 @@ mod tests {
     fn act(op: &str, from: Option<&Path>, to: &Path) -> Action {
         Action { op: op.into(), from: from.map(|f| f.to_string_lossy().into_owned()), to: to.to_string_lossy().into_owned(), ..Action::default() }
     }
+    #[test]
+    fn confirmed_copies_and_deletes_rewrite_a_zip() {
+        let d = tempfile::tempdir().unwrap();
+        let z = d.path().join("a.zip");
+        crate::archive::tests::write_zip(&z, &[("keep.txt", b"keep"), ("old.txt", b"old"), ("gone/", b""), ("gone/x.txt", b"x"), ("f.txt", b"was a file")]);
+        let other = d.path().join("b.zip");
+        crate::archive::tests::write_zip(&other, &[("in/b.txt", b"from b")]);
+        fs::create_dir_all(d.path().join("src/sub")).unwrap();
+        fs::write(d.path().join("src/sub/n.txt"), "nested").unwrap();
+        fs::write(d.path().join("new.txt"), "new").unwrap();
+        fs::write(d.path().join("old.txt"), "replaced").unwrap();
+        let member = |rel: &str| z.join(rel);
+        let confirmed = |a: Action| Action { archive_write: true, ..a };
+        let actions = [
+            confirmed(act("copy", Some(&d.path().join("new.txt")), &member("new.txt"))),
+            confirmed(act("copy", Some(&d.path().join("old.txt")), &member("old.txt"))),
+            confirmed(act("copy", Some(&d.path().join("src")), &member("f.txt/src"))),
+            confirmed(act("copy", Some(&other.join("in")), &member("in"))),
+            confirmed(act("delete", None, &member("gone"))),
+        ];
+        let res = execute(&actions, false, None);
+        assert!(res.iter().all(|r| r.ok), "{res:?}");
+        let a = crate::archive::Archive::open(&z).unwrap();
+        let names: Vec<_> = a.children("").unwrap().iter().map(|(n, m)| format!("{n}{}", if m.is_dir { "/" } else { "" })).collect();
+        assert_eq!(names, ["f.txt/", "in/", "keep.txt", "new.txt", "old.txt"]);
+        assert_eq!(a.read("keep.txt").unwrap(), b"keep");
+        assert_eq!(a.read("old.txt").unwrap(), b"replaced");
+        assert_eq!(a.read("f.txt/src/sub/n.txt").unwrap(), b"nested");
+        assert_eq!(a.read("in/b.txt").unwrap(), b"from b");
+        // Without confirmation the archive stays read-only, and other formats are always read-only.
+        let res = execute(&[act("delete", None, &member("keep.txt"))], false, None);
+        assert!(!res[0].ok && res[0].error.as_deref().unwrap_or_default().contains("read-only"));
+        let t = d.path().join("a.tar");
+        crate::archive::tests::write_tar(&t, crate::archive::Codec::None, &[("x.txt", b"x")]);
+        let res = execute(&[confirmed(act("delete", None, &t.join("x.txt")))], false, None);
+        assert!(!res[0].ok);
+        assert!(crate::archive::Archive::open(&z).unwrap().read("keep.txt").is_ok());
+        let info = item_info(&member("old.txt"));
+        assert_eq!((info.exists, info.size), (true, 8));
+        assert!(!item_info(&member("gone/x.txt")).exists);
+    }
+
 
     #[test]
     fn file_operations() {

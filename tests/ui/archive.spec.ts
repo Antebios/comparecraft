@@ -1,5 +1,5 @@
 import { test, expect, type Folders } from "./fixtures";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Page } from "@playwright/test";
 
@@ -78,4 +78,44 @@ test("Handle archives: As folders sends the expand option to the folder comparis
   await select.selectOption("folders");
   await page.locator(".modal").getByRole("button", { name: "OK", exact: true }).click();
   await expect.poll(() => options.at(-1)?.expandArchives).toBe(true);
+});
+
+/** Opens a folder compare whose right side is a folder named like a zip, recording the file operations sent. */
+async function openZipTarget(page: Page, folders: Folders, answer: boolean) {
+  const executed: { to: string; archiveWrite?: boolean }[][] = [];
+  const asked: string[] = [];
+  await page.route("**/test-invoke", (route) => {
+    const { cmd, args } = route.request().postDataJSON();
+    // The target folder is not a real zip, so nothing exists inside it.
+    if (cmd === "item_info") return route.fulfill({ json: args.paths.map(() => ({ exists: false, dir: false, size: 0, mode: 0 })) });
+    if (cmd !== "execute_actions") return route.continue();
+    executed.push(args.actions);
+    return route.fulfill({ json: args.actions.map((a: { rel: string; op: string }) => ({ rel: a.rel, op: a.op, ok: true })) });
+  });
+  await page.exposeFunction("recordAsk", (text: string) => asked.push(text));
+  await page.addInitScript((result) => {
+    (window as Window & { __comparecraftAskResult?: boolean }).__comparecraftAskResult = result;
+    window.addEventListener("comparecraft-test-ask", (e) => void (window as unknown as { recordAsk: (t: string) => void }).recordAsk((e as CustomEvent<{ text: string }>).detail.text));
+  }, answer);
+  const zip = join(folders.right, "pkg.zip");
+  await mkdir(zip);
+  await writeFile(join(folders.left, "new.txt"), "new");
+  await open(page, "folder", [folders.left, zip]);
+  await page.locator(".frow", { hasText: "new.txt" }).click();
+  await page.keyboard.press("Control+r");
+  await page.locator(".modal").getByRole("button", { name: "Start" }).click();
+  return { executed, asked };
+}
+
+test("copying into a zip asks first and sends the confirmed copy", async ({ page, folders }) => {
+  const { executed, asked } = await openZipTarget(page, folders, true);
+  await expect.poll(() => executed.length).toBe(1);
+  expect(asked.at(-1)).toContain("will change pkg.zip");
+  expect(executed[0]).toEqual([expect.objectContaining({ to: join(folders.right, "pkg.zip", "new.txt"), archiveWrite: true })]);
+});
+
+test("declining the archive prompt copies nothing", async ({ page, folders }) => {
+  const { executed, asked } = await openZipTarget(page, folders, false);
+  await expect.poll(() => asked.length).toBe(1);
+  expect(executed).toHaveLength(0);
 });

@@ -376,7 +376,7 @@ Right-click the empty area below the rows for **Refresh**, **Full Refresh**, **N
 
 ## Archives
 
-These archives can be browsed like folders. Everything inside an archive is read-only.
+These archives can be browsed like folders. Zip archives can also be copied into and deleted from, after a confirmation; everything inside other archives is read-only.
 
 | Type | Files |
 | --- | --- |
@@ -396,7 +396,11 @@ Comparing works as for other files. Zip and 7-Zip files store a CRC for each fil
 
 Double-click a file inside an archive to open it in a file view. It is unpacked to a temporary folder and opens read-only (marked **RO**).
 
-You can copy files and folders out of an archive (**Copy to Left/Right**, synchronizing, or the `copy` and `sync` script commands). Copying into an archive, deleting, moving or renaming items inside one, and saving a file inside one fail with "…is inside an archive, and archives are read-only".
+You can copy files and folders out of an archive (**Copy to Left/Right**, synchronizing, or the `copy` and `sync` script commands).
+
+**Changing a zip:** copying files and folders into a zip (`.zip`, `.jar`, `.war`, `.ear`) and deleting items inside one work in Folder Compare, Synchronize Folders and Folder Merge. Before running them CompareCraft asks **Change Archive**, naming the archives. Yes rewrites each archive once with all its changes: untouched entries are copied as they are, new files are compressed, and the archive file is replaced when the rewrite is complete. Replaced or deleted items don't go to the trash. No cancels all the operations.
+
+Moving or renaming items inside an archive, saving a file inside one, any change inside tar, 7-Zip, RAR or compressed files, and script commands that write inside an archive fail with "…is inside an archive, and archives are read-only".
 
 In the VS Code extension archives are compared as files.
 
