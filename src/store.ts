@@ -20,6 +20,8 @@ export interface Tab {
   output?: string | null;
   saveTarget?: string | null;
   noBackups?: boolean;
+  /** Text Merge: resolve conflicts in favour of this side (-favorleft / -favorright). */
+  favor?: "left" | "right" | null;
   expandAll?: boolean;
   filters?: string | null;
   /** Transient completion receiver for a file opened from a folder row. */
@@ -248,6 +250,7 @@ export async function openSpec(spec: LaunchSpec) {
     output: spec.output,
     saveTarget: spec.saveTarget,
     noBackups: spec.noBackups,
+    favor: spec.favor,
     expandAll: spec.expandAll,
     filters: spec.filters,
   });

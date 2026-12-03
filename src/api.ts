@@ -12,6 +12,8 @@ export interface LaunchSpec {
   output: string | null;
   saveTarget: string | null;
   noBackups: boolean;
+  /** Conflicts start resolved in favour of this side (-favorleft / -favorright). */
+  favor?: "left" | "right" | null;
   session: string | null;
   message: string | null;
 }

@@ -47,6 +47,14 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   const [errors, setErrors] = createSignal<string[]>(["", "", ""]);
   const [merge, setMerge] = createSignal<MergeResult | null>(null);
   const [choices, setChoices] = createSignal<Choice[]>([]);
+  /** Favor Left/Right Changes: unresolved conflicts take this side's lines. */
+  const [favor, setFavor] = createSignal<"left" | "right" | null>(props.tab.favor ?? null);
+  /** The choice in effect for a section: the user's own, else the favored side for a conflict. */
+  const choiceAt = (ci: number): Choice => choices()[ci] ?? (merge()?.chunks[ci].kind === "conflict" ? favor() : null);
+  const toggleFavor = (side: "left" | "right") => {
+    setFavor(favor() === side ? null : side);
+    setDirty(true);
+  };
   const [sel, setSel] = createSignal(-1);
   const [rules, setRules] = createSignal<Rules>(strictRules());
   const [message, setMessage] = createSignal("");
@@ -181,7 +189,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     const m = merge();
     const out: { ci: number; text: string; marker?: boolean; conflict?: boolean }[] = [];
     m?.chunks.forEach((c, ci) => {
-      const res = chunkOutput(c, choices()[ci]);
+      const res = chunkOutput(c, choiceAt(ci));
       if (res === null) {
         out.push({ ci, text: "<<<<<<< left", marker: true, conflict: true });
         c.left.forEach((t) => out.push({ ci, text: t, conflict: true }));
@@ -219,7 +227,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     return rowLayout(rows.length, (i) => w(rows[i].text).length);
   });
 
-  const unresolved = () => choices().filter((c, i) => c === null && merge()?.chunks[i].kind === "conflict").length;
+  const unresolved = () => choices().filter((_, i) => choiceAt(i) === null && merge()?.chunks[i].kind === "conflict").length;
 
   function selectChunk(ci: number, scroll = true) {
     setSel(ci);
@@ -312,6 +320,8 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     { id: "take-base", menu: "Edit", group: "take", label: "Take Center", enabled: isChange, run: () => choose("base") },
     { id: "take-lr", menu: "Edit", group: "take", label: "Take Left Then Right", keys: "Ctrl+B", enabled: isChange, run: () => choose("lr") },
     { id: "take-rl", menu: "Edit", group: "take", label: "Take Right Then Left", keys: "Shift+Ctrl+B", enabled: isChange, run: () => choose("rl") },
+    { id: "favor-left", menu: "Edit", group: "favor", label: "Favor Left Changes", checked: () => favor() === "left", run: () => toggleFavor("left") },
+    { id: "favor-right", menu: "Edit", group: "favor", label: "Favor Right Changes", checked: () => favor() === "right", run: () => toggleFavor("right") },
     { id: "edit", menu: "Edit", group: "edit", label: "Edit Output Section…", keys: "F2", enabled: isChange, run: () => setEditChunk(sel()) },
     { id: "unresolve", menu: "Edit", group: "edit", label: "Mark Unresolved", enabled: isChange, run: () => choose(null) },
     { id: "next-diff", menu: "Search", group: "diff", label: "Next Difference Section", keys: "Ctrl+N", run: () => nav(1, false) },
@@ -506,7 +516,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
         {(() => {
           const ci = editChunk()!;
           const c = merge()!.chunks[ci];
-          const current = chunkOutput(c, choices()[ci]) ?? [...c.left, ...c.right];
+          const current = chunkOutput(c, choiceAt(ci)) ?? [...c.left, ...c.right];
           let ta!: HTMLTextAreaElement;
           return (
             <Modal title="Edit merged section" onClose={() => setEditChunk(null)} wide>

@@ -69,6 +69,8 @@ To write your own text for a section, select it and click **✎ Edit** (`F2`, **
 
 To undo a choice and mark the section as a conflict again, click **✕ Unresolve** (**Edit > Mark Unresolved**).
 
+**Edit > Favor Left Changes** and **Edit > Favor Right Changes** resolve every conflict you haven't resolved yourself with that side's lines. Choose the command again to turn it off; your own choices are kept either way. The `-favorleft` and `-favorright` [command-line switches](command-line.md) open the merge with one of them turned on.
+
 **Edit > Undo** (`Ctrl+Z`) and **Edit > Redo** (`Ctrl+Y` or `Shift+Ctrl+Z`) undo and redo your choices.
 
 Right-click a section for a context menu with the take commands, **Edit Output Section…**, **Mark Unresolved**, the conflict navigation commands and **Save Output**.

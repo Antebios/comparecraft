@@ -172,6 +172,17 @@ pub fn merge3(base: &[String], left: &[String], right: &[String], rules: &Rules)
     MergeResult { chunks, conflicts, changes }
 }
 
+/// Resolves every conflict in favour of one side ("Favor Left/Right Changes"): a conflict
+/// takes that side's lines and then counts as an ordinary change.
+pub fn favor(result: &mut MergeResult, left: bool) {
+    let side = if left { ChunkKind::Left } else { ChunkKind::Right };
+    for c in result.chunks.iter_mut().filter(|c| c.kind == ChunkKind::Conflict) {
+        c.kind = side;
+        result.conflicts -= 1;
+        result.changes += 1;
+    }
+}
+
 /// Produces merged output; conflicts are written with CVS-style markers.
 pub fn render(result: &MergeResult, left_label: &str, right_label: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -228,6 +239,18 @@ mod tests {
         let m = merge3(&base, &left, &right, &strict());
         assert_eq!(m.conflicts, 1);
         assert_eq!(render(&m, "L", "R"), v("a,<<<<<<< L,X,=======,Y,>>>>>>> R,c"));
+    }
+
+    #[test]
+    fn favor_resolves_conflicts_to_one_side() {
+        let (base, left, right) = (v("a,b,c"), v("a,X,c"), v("a,Y,c"));
+        let mut m = merge3(&base, &left, &right, &strict());
+        favor(&mut m, false);
+        assert_eq!((m.conflicts, m.changes), (0, 1));
+        assert_eq!(render(&m, "L", "R"), v("a,Y,c"));
+        let mut m = merge3(&base, &left, &right, &strict());
+        favor(&mut m, true);
+        assert_eq!(render(&m, "L", "R"), v("a,X,c"));
     }
 
     #[test]
