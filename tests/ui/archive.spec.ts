@@ -119,3 +119,35 @@ test("declining the archive prompt copies nothing", async ({ page, folders }) =>
   await expect.poll(() => asked.length).toBe(1);
   expect(executed).toHaveLength(0);
 });
+
+test("Options › Archive Types edits and restores the masks per type", async ({ page, folders }) => {
+  const saved: Record<string, string>[] = [];
+  await page.route("**/test-invoke", (route) => {
+    const { cmd, args } = route.request().postDataJSON();
+    if (cmd !== "save_settings") return route.continue();
+    saved.push(args.settings.archiveTypes);
+    return route.fulfill({ json: null });
+  });
+  await folders.pair("a.txt", "a", "a");
+  await folders.open(page);
+  const openPage = async () => {
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByText("Options…", { exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Options", exact: true });
+    await dialog.getByRole("button", { name: "Archive Types", exact: true }).click();
+    return dialog;
+  };
+  const dialog = await openPage();
+  await expect(dialog.getByLabel("7-Zip masks", { exact: true })).toHaveValue("*.7z");
+  await dialog.getByLabel("Zip masks", { exact: true }).fill("*.zip;*.apk");
+  await dialog.getByLabel("Gzip (one file) masks", { exact: true }).fill("");
+  await dialog.getByRole("button", { name: "OK", exact: true }).click();
+  await expect.poll(() => saved.at(-1)?.zip).toBe("*.zip;*.apk");
+  expect(saved.at(-1)?.gz).toBe("");
+  const again = await openPage();
+  await expect(again.getByLabel("Zip masks", { exact: true })).toHaveValue("*.zip;*.apk");
+  await again.getByRole("button", { name: "Restore Default Masks" }).click();
+  await again.getByRole("button", { name: "OK", exact: true }).click();
+  await expect.poll(() => saved.at(-1)?.zip).toBe("*.zip;*.jar;*.war;*.ear");
+  expect(saved.at(-1)?.gz).toBe("*.gz");
+});

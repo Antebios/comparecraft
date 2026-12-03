@@ -171,7 +171,22 @@ Each of these asks for confirmation before the operation is carried out. All are
 
 ## Archive Types
 
-This page lists the archive types CompareCraft knows: Zip (`*.zip;*.jar;*.war;*.ear`), Tar (`*.tar`, also compressed: `*.tar.gz;*.tgz;*.tar.bz2;*.tbz2;*.tbz;*.tar.xz;*.txz`), 7-Zip (`*.7z`), RAR (`*.rar`) and single compressed files (`*.gz;*.bz2;*.xz`). All of them can be browsed as folders in Folder Compare, read-only; see [Archives](folder-compare.md#archives).
+This page sets which file names are archives, as `;`-separated name masks for each type. Files that match can be browsed as folders in Folder Compare; see [Archives](folder-compare.md#archives).
+
+| Type | Default masks |
+| --- | --- |
+| Zip | `*.zip;*.jar;*.war;*.ear` |
+| Tar | `*.tar` |
+| Tar + gzip | `*.tar.gz;*.tgz` |
+| Tar + bzip2 | `*.tar.bz2;*.tbz2;*.tbz` |
+| Tar + xz | `*.tar.xz;*.txz` |
+| 7-Zip | `*.7z` |
+| RAR | `*.rar` |
+| Gzip, Bzip2, Xz (one file) | `*.gz`, `*.bz2`, `*.xz` |
+
+Add masks to read other names as a type, for example `*.apk;*.nupkg` for Zip. Clear a type's masks to treat its files as plain files. When several masks match, the longest one wins, so `archive.tar.gz` is Tar + gzip rather than a single gzip file. For a single compressed file, the name of the file inside is the archive name without the part after the mask's `*` (`app.log.gz` holds `app.log`), or without its last extension for other masks. **Restore Default Masks** puts back the masks above.
+
+The masks apply to the application, the command line and scripts. Only Zip archives can be changed; the others are read-only.
 
 ## Toolbars, Shortcuts
 

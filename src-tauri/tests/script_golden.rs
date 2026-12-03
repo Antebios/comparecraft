@@ -387,6 +387,33 @@ sync mirror:right->left
 }
 
 #[test]
+fn snapshot_expand_archives_lists_archive_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let zip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/archive/sample.zip");
+    fs::create_dir_all(root.join("L")).unwrap();
+    fs::copy(&zip, root.join("L/sample.zip")).unwrap();
+    write(&root.join("R/x.txt"), "x");
+    let script = "load @ROOT@/L @ROOT@/R
+snapshot save left save-crc output:plain
+snapshot save left save-crc expand-archives output:expanded
+";
+    let (code, log) = run_script(root, script, &[]);
+    assert_eq!(code, 0, "{log}");
+    let rels = |name: &str| -> Vec<(String, Option<u64>)> {
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
+        v["entries"].as_array().unwrap().iter().map(|e| (e["rel"].as_str().unwrap().to_string(), e["crc"].as_u64())).collect()
+    };
+    let plain = rels("plain.ccsnap");
+    assert_eq!(plain.iter().map(|(r, _)| r.as_str()).collect::<Vec<_>>(), ["sample.zip"]);
+    let expanded = rels("expanded.ccsnap");
+    let names: Vec<_> = expanded.iter().map(|(r, _)| r.as_str()).collect();
+    assert!(names.contains(&"sample.zip/docs/readme.txt") && names.contains(&"sample.zip/data.bin"), "{names:?}");
+    let data = expanded.iter().find(|(r, _)| r == "sample.zip/data.bin").unwrap();
+    assert_eq!(data.1, Some(u64::from(crc32fast::hash(&[0, 1, 2, 3, 0xff]))));
+}
+
+#[test]
 fn log_switch_and_load_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

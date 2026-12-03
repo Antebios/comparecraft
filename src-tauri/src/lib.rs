@@ -383,12 +383,20 @@ async fn load_settings() -> CmdResult<serde_json::Value> {
 
 #[tauri::command]
 async fn save_settings(settings: serde_json::Value) -> CmdResult<()> {
-    blocking(move || settings::save(&settings).map_err(s)).await
+    blocking(move || {
+        archive::configure(&settings);
+        settings::save(&settings).map_err(s)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn reset_settings() -> CmdResult<()> {
-    blocking(|| settings::reset().map_err(s)).await
+    blocking(|| {
+        archive::configure(&serde_json::Value::Null);
+        settings::reset().map_err(s)
+    })
+    .await
 }
 
 #[tauri::command]

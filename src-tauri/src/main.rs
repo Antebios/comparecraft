@@ -12,6 +12,7 @@ fn main() {
             std::process::exit(comparecraft_lib::quick::UNKNOWN_ERROR);
         }
     };
+    comparecraft_lib::archive::configure(&comparecraft_lib::settings::load());
     let cwd = std::env::current_dir().unwrap_or_default();
     match cli::resolve(&args, &cwd) {
         cli::Outcome::Exit(code) => std::process::exit(code),

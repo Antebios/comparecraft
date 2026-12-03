@@ -61,6 +61,7 @@ fn launch_and_wait(argv: &[String], solo: bool) -> i32 {
 }
 
 fn main() {
+    comparecraft_lib::archive::configure(&comparecraft_lib::settings::load());
     let mut argv: Vec<String> = std::env::args().skip(1).collect();
     // Read stdin ("-") once, so a window opened later gets the same content.
     let mut temps = vec![];

@@ -433,7 +433,7 @@ sync update:all
 Saves a snapshot of one side of the loaded folder comparison. A snapshot file (`.ccsnap`) records the names, sizes and modification times of the files and folders. You can compare it with a folder later from the command line or in the application.
 
 ```text
-snapshot [save|save-version] left|right [save-crc] [no-filters] [include-empty|create-empty] [output:<file>]
+snapshot [save|save-version] left|right [save-crc] [no-filters] [include-empty|create-empty] [expand-archives] [output:<file>]
 ```
 
 | Argument | Description |
@@ -443,6 +443,7 @@ snapshot [save|save-version] left|right [save-crc] [no-filters] [include-empty|c
 | `save-crc` | Also stores a CRC checksum of each file, so contents can be compared later. |
 | `no-filters` | Includes all items, ignoring the current filters. |
 | `include-empty`, `create-empty` | Includes folders that contain no files. |
+| `expand-archives` | Records the contents of archives in the folder as folders (`app.jar/META-INF/MANIFEST.MF`), as **Handle archives › As folders** shows them, instead of the archive files. With `save-crc`, zip and 7-Zip files keep their stored CRC; other archives are unpacked to compute it. Archives inside archives stay files. |
 | `output:<file>` | The snapshot file. Default: `<folder name>_<YYYY-MM-DD>.ccsnap` in the current directory. If the name has no extension, `.ccsnap` is added. |
 
 ```text

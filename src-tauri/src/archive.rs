@@ -40,34 +40,74 @@ pub enum Format {
     Rar,
 }
 
-/// Archive name endings, longest first so `.tar.gz` wins over `.gz`.
-const SUFFIXES: &[(&str, Format)] = &[
-    (".tar.gz", Format::Tar(Codec::Gzip)),
-    (".tar.bz2", Format::Tar(Codec::Bzip2)),
-    (".tar.xz", Format::Tar(Codec::Xz)),
-    (".tbz2", Format::Tar(Codec::Bzip2)),
-    (".tgz", Format::Tar(Codec::Gzip)),
-    (".tbz", Format::Tar(Codec::Bzip2)),
-    (".txz", Format::Tar(Codec::Xz)),
-    (".tar", Format::Tar(Codec::None)),
-    (".zip", Format::Zip),
-    (".jar", Format::Zip),
-    (".war", Format::Zip),
-    (".ear", Format::Zip),
-    (".7z", Format::SevenZ),
-    (".rar", Format::Rar),
-    (".bz2", Format::Single(Codec::Bzip2)),
-    (".gz", Format::Single(Codec::Gzip)),
-    (".xz", Format::Single(Codec::Xz)),
+/// Archive types: settings id, format and default name masks (Options › Archive Types).
+pub const TYPES: &[(&str, Format, &str)] = &[
+    ("zip", Format::Zip, "*.zip;*.jar;*.war;*.ear"),
+    ("tar", Format::Tar(Codec::None), "*.tar"),
+    ("tar-gz", Format::Tar(Codec::Gzip), "*.tar.gz;*.tgz"),
+    ("tar-bz2", Format::Tar(Codec::Bzip2), "*.tar.bz2;*.tbz2;*.tbz"),
+    ("tar-xz", Format::Tar(Codec::Xz), "*.tar.xz;*.txz"),
+    ("7z", Format::SevenZ, "*.7z"),
+    ("rar", Format::Rar, "*.rar"),
+    ("gz", Format::Single(Codec::Gzip), "*.gz"),
+    ("bz2", Format::Single(Codec::Bzip2), "*.bz2"),
+    ("xz", Format::Single(Codec::Xz), "*.xz"),
 ];
 
 /// Opened archives kept in memory; the oldest is dropped beyond this.
 const CACHE_LIMIT: usize = 16;
 
-/// The archive format a file name stands for, with the length of its archive suffix.
+type MaskTable = Vec<(Format, String)>;
+
+/// Name masks in use, set by [`configure`]; the defaults of [`TYPES`] until then.
+fn masks() -> &'static std::sync::RwLock<MaskTable> {
+    static MASKS: OnceLock<std::sync::RwLock<MaskTable>> = OnceLock::new();
+    MASKS.get_or_init(|| std::sync::RwLock::new(mask_table(&serde_json::Value::Null)))
+}
+
+/// The mask table for an `archiveTypes` settings object (type id -> `;`-separated masks);
+/// types it leaves out keep their default masks.
+fn mask_table(types: &serde_json::Value) -> MaskTable {
+    TYPES
+        .iter()
+        .flat_map(|&(id, format, default)| {
+            let masks = types.get(id).and_then(|v| v.as_str()).unwrap_or(default);
+            masks.split(';').map(str::trim).filter(|m| !m.is_empty()).map(move |m| (format, m.to_ascii_lowercase())).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Uses the archive masks of the application settings (their `archiveTypes` object).
+pub fn configure(settings: &serde_json::Value) {
+    let table = mask_table(settings.get("archiveTypes").unwrap_or(&serde_json::Value::Null));
+    *masks().write().unwrap_or_else(|e| e.into_inner()) = table;
+    cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Length of the archive part at the end of `name` for a mask: the literal after a leading `*`
+/// (`*.tar.gz`), or else the last extension.
+fn suffix_len(mask: &str, name: &str) -> usize {
+    match mask.strip_prefix('*').filter(|rest| !rest.contains(['*', '?'])) {
+        Some(rest) => rest.len(),
+        None => name.rfind('.').map_or(0, |dot| name.len() - dot),
+    }
+}
+
+/// The archive format a file name stands for, with the length of its archive suffix. Of the
+/// masks that match, the longest wins, so `*.tar.gz` beats `*.gz`. A name that is only the
+/// suffix (`.gz`) is no archive.
 fn suffix_of(name: &str) -> Option<(Format, usize)> {
-    let lower = name.to_ascii_lowercase();
-    SUFFIXES.iter().find(|(s, _)| lower.len() > s.len() && lower.ends_with(s)).map(|&(s, f)| (f, s.len()))
+    suffix_in(&masks().read().unwrap_or_else(|e| e.into_inner()), name)
+}
+
+fn suffix_in(table: &MaskTable, name: &str) -> Option<(Format, usize)> {
+    table
+        .iter()
+        .filter(|(_, m)| crate::folder::glob_match(m, name))
+        .map(|(f, m)| (*f, m.len(), suffix_len(m, name)))
+        .filter(|&(_, _, len)| name.len() > len)
+        .max_by_key(|&(_, mask_len, _)| mask_len)
+        .map(|(f, _, len)| (f, len))
 }
 
 /// The archive format a file name stands for.
@@ -717,6 +757,19 @@ pub(crate) mod tests {
         assert!(m.modified.is_some());
         assert_eq!(a.read("com/x/A.class").unwrap(), b"\xca\xfe");
         assert!(a.read("evil.txt").is_err());
+    }
+
+    #[test]
+    fn archive_types_take_masks_from_settings() {
+        let table = mask_table(&serde_json::json!({ "zip": "*.zip; *.apk", "gz": "", "7z": "backup-*" }));
+        let f = |n: &str| suffix_in(&table, n);
+        assert_eq!(f("app.APK"), Some((Format::Zip, 4)));
+        assert_eq!(f("a.jar"), None);
+        assert_eq!(f("log.gz"), None);
+        assert_eq!(f("a.tar.gz"), Some((Format::Tar(Codec::Gzip), 7)));
+        assert_eq!(f("backup-2026.dat"), Some((Format::SevenZ, 4)));
+        assert_eq!(f("backup-2026"), Some((Format::SevenZ, 0)));
+        assert_eq!(mask_table(&serde_json::Value::Null).len(), 17);
     }
 
     #[test]

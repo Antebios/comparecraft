@@ -1562,7 +1562,7 @@ impl<'a> Script<'a> {
     }
 
     fn cmd_snapshot(&mut self, args: &[String]) -> R {
-        let (mut crc, mut no_filters, mut empty) = (false, false, false);
+        let (mut crc, mut no_filters, mut empty, mut expand) = (false, false, false, false);
         let mut sides = None;
         let mut out = None;
         for a in args {
@@ -1571,6 +1571,7 @@ impl<'a> Script<'a> {
                 "save" | "save-version" => {}
                 "no-filters" => no_filters = true,
                 "include-empty" | "create-empty" => empty = true,
+                "expand-archives" => expand = true,
                 l => {
                     if let Some(s) = Sides::parse(l).filter(|s| *s != Sides::All) {
                         sides = Some(s);
@@ -1597,8 +1598,9 @@ impl<'a> Script<'a> {
         if path.extension().is_none() {
             path.set_extension(snapshot::EXTENSION.trim_start_matches('.'));
         }
-        let opts = self.opts.clone();
-        snapshot::save_snapshot(&dir, &path.to_string_lossy(), crc, empty, (!no_filters).then_some(&opts))
+        let mut opts = if no_filters { FolderOptions::default() } else { self.opts.clone() };
+        opts.expand_archives = expand;
+        snapshot::save_snapshot(&dir, &path.to_string_lossy(), crc, empty, Some(&opts))
             .map(|_| ())
             .map_err(|e| Fail::Error(format!("Unable to save snapshot {}: {e}", path.display())))
     }

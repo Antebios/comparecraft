@@ -119,7 +119,8 @@ pub fn save_snapshot(dir: &str, out: &str, crc: bool, empty_dirs: bool, options:
     let mut entries: Vec<SnapEntry> = items
         .into_iter()
         .map(|(rel, m)| SnapEntry {
-            crc: if crc && !m.is_dir { crc32_file(&crate::folder::join_rel(dir, &rel)).ok() } else { None },
+            // Files inside expanded archives use their stored CRC, or are unpacked to compute one.
+            crc: if crc && !m.is_dir { m.crc.or_else(|| crate::archive::resolve(&crate::folder::join_rel(dir, &rel).to_string_lossy()).and_then(|p| crc32_file(&p)).ok()) } else { None },
             rel,
             dir: m.is_dir,
             size: m.len,

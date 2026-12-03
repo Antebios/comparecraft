@@ -386,6 +386,8 @@ These archives can be browsed like folders. Zip archives can also be copied into
 | RAR | `.rar` (RAR 1.3 to RAR 7; not encrypted archives or multi-volume sets) |
 | One compressed file | `.gz`, `.bz2`, `.xz`: shown as a folder holding the decompressed file (`app.log.gz` holds `app.log`) |
 
+These are the default names; change them in [Options › Archive Types](options.md#archive-types).
+
 Tar archives are listed by reading them through once. For tar, 7-Zip and RAR archives, the first time a file's contents are needed the whole archive is unpacked to a temporary folder, so opening a large one can take a moment. Symbolic and hard links inside tar and RAR archives are not shown.
 
 - **An archive as a base folder:** type or browse to an archive file in a path bar, or run `comparecraft a.zip folderB`. Two archive files opened together (from Home, the command line or a folder comparison) are compared as folders of their contents.
