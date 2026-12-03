@@ -9,6 +9,7 @@ Folder Compare shows two folder trees side by side and marks which files and fol
 - On the Home view, click the **Folder Compare** card, or choose **Session > New Folder Compare**. Then type a folder path in each path bar and press `Enter`, click **…** to browse, or drag folders onto either side (see [Drag and drop](getting-started.md#drag-and-drop)).
 - On the Home view, enter two folders under **Quick compare** and click **Compare**.
 - From a terminal, run `comparecraft folderA folderB`.
+- Either side can also be a zip archive or a folder inside one. See [Archives](#archives).
 
 Until both folders are set, the view shows "Choose a left and right folder to compare."
 
@@ -373,6 +374,22 @@ Right-click a row (or press the Menu key or `Shift+F10`) to open the context men
 
 Right-click the empty area below the rows for **Refresh**, **Full Refresh**, **New Folder**, **Select All**, **Expand All**, **Collapse All** and **Legend**.
 
+## Archives
+
+Zip archives (`.zip`, `.jar`, `.war` and `.ear` files) can be browsed like folders. Everything inside an archive is read-only.
+
+- **An archive as a base folder:** type or browse to an archive file in a path bar, or run `comparecraft a.zip folderB`. Two archive files opened together (from Home, the command line or a folder comparison) are compared as folders of their contents.
+- **A folder inside an archive:** write the path as if the archive were a folder, for example `/work/app.jar/META-INF` (on Windows `C:\work\app.jar\META-INF`). The same works for a single file, for example to open `app.jar/META-INF/MANIFEST.MF` in Text Compare.
+- **Archives inside the compared folders:** set **Session Settings › Handling › Handle archives** to **As folders**. Archive files then show as folders that expand to their contents. Archives inside archives stay files.
+
+Comparing works as for other files. Zip files store a CRC for each file, so **CRC comparison** needs no unpacking; **Binary** and **Rules-based** comparison unpack the files they compare.
+
+Double-click a file inside an archive to open it in a file view. It is unpacked to a temporary folder and opens read-only (marked **RO**).
+
+You can copy files and folders out of an archive (**Copy to Left/Right**, synchronizing, or the `copy` and `sync` script commands). Copying into an archive, deleting, moving or renaming items inside one, and saving a file inside one fail with "…is inside an archive, and archives are read-only".
+
+In the VS Code extension archives are compared as files.
+
 ## Session settings
 
 Choose **Session > Session Settings…** to open the **Folder Compare - Session Settings** dialog. The **⚖ Rules** button opens it on the Comparison tab, and **⛃ Filters** on the Name Filters tab.
@@ -405,7 +422,7 @@ Options shown greyed out are not supported yet.
 - **Follow symbolic links** (off by default).
 - **Automatic refresh every N seconds**: refreshes the comparison automatically (at least every 5 seconds).
 
-Archives are always compared as files.
+**Handle archives** chooses how zip, jar, war and ear files inside the compared folders are shown: **As files** (default) or **As folders** of their contents. See [Archives](#archives).
 
 ### Name Filters and Other Filters
 

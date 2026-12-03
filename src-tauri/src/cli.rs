@@ -264,10 +264,10 @@ pub fn stdin_to_temp() -> Result<String, String> {
     Ok(p.to_string_lossy().into_owned())
 }
 
-/// A folder, or a snapshot file standing in for one.
+/// A folder, or a snapshot file, archive file or folder inside an archive standing in for one.
 fn folderish(p: &str) -> bool {
-    let p = Path::new(p);
-    p.is_dir() || snapshot::is_snapshot(p)
+    let path = Path::new(p);
+    path.is_dir() || snapshot::is_snapshot(path) || crate::archive::split(p).is_some_and(|(file, rel)| crate::archive::cached(&file).is_ok_and(|a| a.is_dir(&rel)))
 }
 
 fn viewer_kind(fv: &str) -> Option<&'static str> {

@@ -1,4 +1,4 @@
-import { folderComparisonOnly, listen, message, openDesktopFolder, open as openDialog } from "../host";
+import { folderComparisonOnly, isEmbedded, listen, message, openDesktopFolder, open as openDialog } from "../host";
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import {
@@ -315,6 +315,8 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     flatten: folderMode() === "flatten",
     dotNamesFirst: viewSet().dotNameOrder === "inherit" ? settings.folderDotNamesFirst : viewSet().dotNameOrder === "first",
     ...(suppress() || peek() ? { include: "*", exclude: "", includeFolders: "", otherFilters: [], excludeHidden: false, respectGitignore: false } : {}),
+    // Items inside archives open only in the desktop app, so VS Code keeps archives as files.
+    ...(isEmbedded() ? { expandArchives: false } : {}),
   });
   const flatMode = () => folderMode() === "flatten";
   let loadedOnce = false;

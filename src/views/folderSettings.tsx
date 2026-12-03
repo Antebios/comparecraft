@@ -3,7 +3,7 @@
  * Name Filters, Other Filters and Misc, with a "Use for this view only /
  * Also update session defaults / Also update saved session" choice.
  */
-import { folderComparisonOnly, open as openDialog, unsupportedFolderOptions } from "../host";
+import { folderComparisonOnly, isEmbedded, open as openDialog, unsupportedFolderOptions } from "../host";
 import { createResource, createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
 import { errText, fmtSize, type FolderOptions, type OtherFilter } from "../api";
@@ -255,10 +255,19 @@ export default function FolderSettingsDialog(props: {
               </>,
             )}
             {group("Archives",
-              <label class="opt-row muted" title="Not supported yet">
+              <label
+                class="opt-row"
+                classList={{ muted: isEmbedded() }}
+                title={isEmbedded() ? "Archives are shown as folders in the CompareCraft desktop app" : "Zip, jar, war and ear files. Items inside archives are read-only."}
+              >
                 Handle archives:{" "}
-                <select disabled>
-                  <option>As files always</option>
+                <select
+                  disabled={isEmbedded()}
+                  value={o.expandArchives && !isEmbedded() ? "folders" : "files"}
+                  onChange={(e) => setO("expandArchives", e.currentTarget.value === "folders")}
+                >
+                  <option value="files">As files</option>
+                  <option value="folders">As folders</option>
                 </select>
               </label>,
             )}

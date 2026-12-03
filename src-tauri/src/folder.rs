@@ -1,5 +1,6 @@
 //! Folder comparison and synchronization.
 
+use crate::archive::{self, Archive};
 use crate::fileio::{make_backup, modified_ms, BackupSpec};
 use crate::quick::{crc32_file, files_binary_equal, rules_verdict, BINARY_DIFFERENT, BINARY_SAME, RULES_SAME, SIMILAR};
 use crate::snapshot::{self, Snapshot};
@@ -55,6 +56,8 @@ pub struct FolderOptions {
     pub respect_gitignore: bool,
     /// Pair left-only and right-only files with identical contents as moved/renamed.
     pub detect_moves: bool,
+    /// Show archive files (zip, jar, war, ear) as folders of their contents.
+    pub expand_archives: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -137,6 +140,7 @@ impl Default for FolderOptions {
             align: vec![],
             respect_gitignore: false,
             detect_moves: false,
+            expand_archives: false,
         }
     }
 }
@@ -589,18 +593,25 @@ impl Meta {
     }
 }
 
-/// A folder on one side of a comparison: on disk or inside a snapshot.
+/// A folder (or file) on one side of a comparison: on disk, inside a snapshot or inside an archive.
 #[derive(Clone)]
 pub(crate) enum Loc {
     Disk(PathBuf),
     Snap(Arc<Snapshot>, String),
+    Arch(Arc<Archive>, String),
 }
 
 impl Loc {
     fn join(&self, name: &str) -> Loc {
         match self {
+            // An archive file shown as a folder: its items are inside the archive.
+            Loc::Disk(p) if p.file_name().and_then(|n| n.to_str()).is_some_and(archive::has_archive_ext) && p.is_file() => match archive::cached(p) {
+                Ok(a) => Loc::Arch(a, name.to_string()),
+                Err(_) => Loc::Disk(p.join(name)),
+            },
             Loc::Disk(p) => Loc::Disk(p.join(name)),
             Loc::Snap(s, rel) => Loc::Snap(s.clone(), child_rel(rel, name)),
+            Loc::Arch(a, rel) => Loc::Arch(a.clone(), child_rel(rel, name)),
         }
     }
 
@@ -611,12 +622,23 @@ impl Loc {
     fn disk(&self) -> Option<&Path> {
         match self {
             Loc::Disk(p) => Some(p),
-            Loc::Snap(..) => None,
+            Loc::Snap(..) | Loc::Arch(..) => None,
+        }
+    }
+
+    /// The contents of a file on disk or inside an archive; None for a snapshot, which has none.
+    fn content(&self) -> io::Result<Option<Vec<u8>>> {
+        match self {
+            Loc::Disk(p) => fs::read(p).map(Some),
+            Loc::Snap(..) => Ok(None),
+            Loc::Arch(a, rel) => a.read(rel).map(Some),
         }
     }
 
     fn entries(&self, follow: bool) -> io::Result<Vec<(String, Meta)>> {
         match self {
+            // `is_archive` checks the extension before touching the disk.
+            Loc::Disk(file) if archive::is_archive(file) => Ok(archive::cached(file)?.children("").map(|c| c.to_vec()).unwrap_or_default()),
             Loc::Disk(dir) => {
                 let mut out = Vec::new();
                 for e in fs::read_dir(dir)?.flatten() {
@@ -628,23 +650,45 @@ impl Loc {
                 Ok(out)
             }
             Loc::Snap(s, rel) => s.children(rel).map(|c| c.to_vec()).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{rel} not found in snapshot"))),
+            Loc::Arch(a, rel) => a.children(rel).map(|c| c.to_vec()).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{rel} not found in {}", a.path.display()))),
         }
     }
 
     /// Finds `name` inside this folder, falling back to a case-insensitive match when names are compared that way.
     fn child(&self, name: &str, o: &FolderOptions) -> Option<(String, Meta)> {
-        if let Loc::Disk(dir) = self {
+        if let Loc::Disk(dir) = self.as_folder() {
             let p = dir.join(name);
             let m = if o.follow_symlinks { fs::metadata(&p) } else { fs::symlink_metadata(&p) };
             if let Ok(m) = m {
-                return Some((name.to_string(), Meta::from_fs(&m)));
+                return Some((name.to_string(), self.expanded(name, Meta::from_fs(&m), o)));
             }
             if !o.ignore_case_names {
                 return None;
             }
         }
         let entries = self.entries(o.follow_symlinks).ok()?;
-        entries.iter().find(|(n, _)| n == name).or_else(|| entries.iter().find(|(n, _)| o.eq_names(n, name))).cloned()
+        let (n, m) = entries.iter().find(|(n, _)| n == name).or_else(|| entries.iter().find(|(n, _)| o.eq_names(n, name))).cloned()?;
+        let m = self.expanded(&n, m, o);
+        Some((n, m))
+    }
+
+    /// This location as a folder to look into: an archive file on disk becomes its root.
+    fn as_folder(&self) -> Loc {
+        match self {
+            Loc::Disk(p) if archive::is_archive(p) => archive::cached(p).map_or_else(|_| self.clone(), |a| Loc::Arch(a, String::new())),
+            _ => self.clone(),
+        }
+    }
+
+    /// An archive file on disk is listed as a folder when archives are expanded.
+    fn expanded(&self, name: &str, mut m: Meta, o: &FolderOptions) -> Meta {
+        // Archives inside archives stay files.
+        let on_disk = matches!(self, Loc::Disk(p) if !archive::is_archive(p));
+        if o.expand_archives && !m.is_dir && on_disk && archive::has_archive_ext(name) {
+            m.is_dir = true;
+            m.len = 0;
+        }
+        m
     }
 
     /// Side shown for a compared root.
@@ -652,11 +696,15 @@ impl Loc {
         match self {
             Loc::Disk(p) => Ok(side(shown, &Meta::from_fs(&fs::metadata(p)?))),
             Loc::Snap(s, _) => Ok(Side { name: s.root.clone(), size: 0, modified: None }),
+            Loc::Arch(a, rel) => {
+                let modified = if rel.is_empty() { fs::metadata(&a.path).ok().and_then(|m| modified_ms(&m)) } else { a.meta(rel).and_then(|m| m.modified) };
+                Ok(Side { name: shown.into(), size: 0, modified })
+            }
         }
     }
 }
 
-/// Opens one side of a folder comparison: a folder or a snapshot file.
+/// Opens one side of a folder comparison: a folder, a snapshot file, an archive file or a folder inside an archive.
 pub(crate) fn open_source(path: &str) -> io::Result<Option<Loc>> {
     let p = Path::new(path);
     if p.is_dir() {
@@ -664,6 +712,13 @@ pub(crate) fn open_source(path: &str) -> io::Result<Option<Loc>> {
     }
     if p.is_file() && snapshot::is_snapshot(p) {
         return Ok(Some(Loc::Snap(Arc::new(snapshot::load(p)?), String::new())));
+    }
+    if let Some((file, rel)) = archive::split(path) {
+        let a = archive::cached(&file)?;
+        if !a.is_dir(&rel) {
+            return Ok(None);
+        }
+        return Ok(Some(Loc::Arch(a, rel)));
     }
     Ok(None)
 }
@@ -718,6 +773,7 @@ struct Listing {
 fn list(loc: &Loc, rel: &str, cx: &Ctx) -> io::Result<Listing> {
     let mut entries = BTreeMap::new();
     for (name, meta) in loc.entries(cx.o.follow_symlinks)? {
+        let meta = loc.expanded(&name, meta, cx.o);
         let crel = child_rel(rel, &name);
         if !cx.accept(loc, &name, &crel, &meta) {
             continue;
@@ -767,13 +823,24 @@ fn compare_files(lf: &Loc, rf: &Loc, lm: &Meta, rm: &Meta, l: &Side, r: &Side, o
     let binary = |eq: bool| if eq { (Status::Same, Some(Content::SameBinary)) } else { (Status::Diff, Some(Content::DifferentBinary)) };
     let (lp, rp) = match (lf.disk(), rf.disk()) {
         (Some(lp), Some(rp)) => (lp, rp),
+        // A file inside an archive: compare the unpacked contents (CRCs, which zips store, for "crc").
+        _ if !matches!(lf, Loc::Snap(..)) && !matches!(rf, Loc::Snap(..)) && matches!(o.criteria.as_str(), "binary" | "rules") => {
+            if o.criteria == "binary" && !same_size {
+                return Ok(binary(false));
+            }
+            if l.size > RULES_SIZE_LIMIT || r.size > RULES_SIZE_LIMIT {
+                return Ok(binary(same_size && lf.content()? == rf.content()?));
+            }
+            let (a, b) = (lf.content()?.unwrap_or_default(), rf.content()?.unwrap_or_default());
+            return Ok(if o.criteria == "binary" { binary(a == b) } else { rules_status(&a, &b) });
+        }
         // A snapshot side has no content: use CRCs when both are known, else size and time.
         _ => {
             let crc = |f: &Loc, m: &Meta| -> io::Result<Option<u32>> {
                 match (m.crc, f.disk()) {
                     (Some(c), _) => Ok(Some(c)),
                     (None, Some(p)) => crc32_file(p).map(Some),
-                    (None, None) => Ok(None),
+                    (None, None) => Ok(f.content()?.map(|b| crc32fast::hash(&b))),
                 }
             };
             let has_crc = lm.crc.is_some() || rm.crc.is_some();
@@ -795,21 +862,29 @@ fn compare_files(lf: &Loc, rf: &Loc, lm: &Meta, rm: &Meta, l: &Side, r: &Side, o
         "rules" => {
             if same_size && files_binary_equal(lp, rp)? {
                 (Status::Same, Some(Content::SameBinary))
-            } else if l.size > 32 * 1024 * 1024 || r.size > 32 * 1024 * 1024 {
+            } else if l.size > RULES_SIZE_LIMIT || r.size > RULES_SIZE_LIMIT {
                 (Status::Diff, Some(Content::Different))
             } else {
-                match rules_verdict(&fs::read(lp)?, &fs::read(rp)?) {
-                    BINARY_SAME => (Status::Same, Some(Content::SameBinary)),
-                    RULES_SAME => (Status::Same, Some(Content::Same)),
-                    SIMILAR => (Status::Similar, Some(Content::Similar)),
-                    // Binary content is compared byte for byte.
-                    BINARY_DIFFERENT => (Status::Diff, Some(Content::DifferentBinary)),
-                    _ => (Status::Diff, Some(Content::Different)),
-                }
+                rules_status(&fs::read(lp)?, &fs::read(rp)?)
             }
         }
         _ => (timesize(l, r, o), None),
     })
+}
+
+/// Files above this size are not compared with the text rules.
+const RULES_SIZE_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// Rules-based verdict for two files' contents.
+fn rules_status(a: &[u8], b: &[u8]) -> (Status, Option<Content>) {
+    match rules_verdict(a, b) {
+        BINARY_SAME => (Status::Same, Some(Content::SameBinary)),
+        RULES_SAME => (Status::Same, Some(Content::Same)),
+        SIMILAR => (Status::Similar, Some(Content::Similar)),
+        // Binary content is compared byte for byte.
+        BINARY_DIFFERENT => (Status::Diff, Some(Content::DifferentBinary)),
+        _ => (Status::Diff, Some(Content::Different)),
+    }
 }
 
 fn newer(l: &Side, r: &Side, o: &FolderOptions) -> Option<String> {
@@ -1138,13 +1213,15 @@ fn candidate_crc(f: &Loc) -> Option<u32> {
             let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
             s.children(parent)?.iter().find(|(n, _)| n == name)?.1.crc
         }
+        // Archives record each member's CRC.
+        Loc::Arch(a, rel) => a.meta(rel)?.crc,
     }
 }
 
 fn same_content(a: &Loc, b: &Loc) -> bool {
     match (a.disk(), b.disk()) {
         (Some(x), Some(y)) => files_binary_equal(x, y).unwrap_or(false),
-        // Snapshot contents are only known by CRC, which already matched.
+        // Snapshot and archive contents are compared by CRC, which already matched.
         _ => true,
     }
 }
@@ -1404,6 +1481,14 @@ fn copy_file_preserving(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 pub fn copy_recursive(from: &Path, to: &Path) -> io::Result<()> {
+    // Archives are read-only: nothing is copied into one, but files and folders copy out of it.
+    let target = to.to_string_lossy();
+    if archive::is_member(&target) {
+        return Err(archive::read_only_error(&target));
+    }
+    if let Some((file, rel)) = archive::split(&from.to_string_lossy()).filter(|(_, rel)| !rel.is_empty()) {
+        return copy_out(&*archive::cached(&file)?, &rel, to);
+    }
     let m = fs::symlink_metadata(from)?;
     if m.is_dir() {
         fs::create_dir_all(to)?;
@@ -1415,6 +1500,31 @@ pub fn copy_recursive(from: &Path, to: &Path) -> io::Result<()> {
     } else {
         copy_file_preserving(from, to)
     }
+}
+
+/// Whether `p` is a folder on disk or a folder inside an archive.
+fn is_folder(p: &Path) -> bool {
+    p.is_dir() || archive::split(&p.to_string_lossy()).filter(|(_, rel)| !rel.is_empty()).is_some_and(|(file, rel)| archive::cached(&file).is_ok_and(|a| a.is_dir(&rel)))
+}
+
+/// Unpacks a file or folder of an archive to `to`, keeping modification times.
+fn copy_out(a: &Archive, rel: &str, to: &Path) -> io::Result<()> {
+    let meta = a.meta(rel).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{rel} not found in {}", a.path.display())))?;
+    if meta.is_dir {
+        fs::create_dir_all(to)?;
+        for (name, _) in a.children(rel).unwrap_or_default() {
+            copy_out(a, &child_rel(rel, name), &to.join(name))?;
+        }
+    } else {
+        if let Some(p) = to.parent() {
+            fs::create_dir_all(p)?;
+        }
+        fs::write(to, a.read(rel)?)?;
+    }
+    if let Some(ms) = meta.modified {
+        let _ = set_mtime(to, ms);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1435,6 +1545,8 @@ pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>)
         .map(|a| {
             let to = Path::new(&a.to);
             let from = a.from.as_deref().map(Path::new);
+            // Archives are read-only: nothing is written inside or moved out of one (copies out are fine).
+            let from_member = a.from.as_deref().is_some_and(archive::is_member);
             let need_from = || from.ok_or_else(|| io::Error::other(format!("{} without source", a.op)));
             let backup_target = || -> io::Result<()> {
                 match backup {
@@ -1443,10 +1555,12 @@ pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>)
                 }
             };
             let res: io::Result<()> = match a.op.as_str() {
+                _ if archive::is_member(&a.to) => Err(archive::read_only_error(&a.to)),
+                "move" | "rename" if from_member => Err(archive::read_only_error(a.from.as_deref().unwrap_or_default())),
                 "copy" => need_from().and_then(|f| {
                     backup_target()?;
                     // Replacing a folder with a file (or vice versa) requires removal first.
-                    if to.exists() && to.is_dir() != f.is_dir() {
+                    if to.exists() && to.is_dir() != is_folder(f) {
                         remove(to, use_trash)?;
                     }
                     copy_recursive(f, to)
@@ -2227,5 +2341,83 @@ mod tests {
         write(&p.join("src/a.txt"), "newer");
         assert!(execute(&[act("move", Some(&p.join("src/a.txt")), &p.join("dst/a.txt"))], false, Some(&spec))[0].ok);
         assert_eq!(fs::read_to_string(p.join("dst/a~.txt")).unwrap(), "new");
+    }
+
+    use crate::archive::tests::write_zip;
+
+    #[test]
+    fn archive_files_compare_as_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let zip = d.path().join("a.zip");
+        write_zip(&zip, &[("same.txt", b"same"), ("sub/changed.txt", b"left"), ("sub/only-in-zip.txt", b"z")]);
+        let dir = d.path().join("R");
+        write(&dir.join("same.txt"), "same");
+        write(&dir.join("sub/changed.txt"), "right");
+        let (zs, ds) = (zip.to_string_lossy().into_owned(), dir.to_string_lossy().into_owned());
+        let o = FolderOptions { criteria: "binary".into(), ..Default::default() };
+        let r = compare_folders(&zs, &ds, &o).unwrap();
+        assert_eq!(find(&r.root, "same.txt").status, Status::Same);
+        assert_eq!(find(&r.root, "sub/changed.txt").status, Status::Diff);
+        assert_eq!(find(&r.root, "sub/only-in-zip.txt").status, Status::Left);
+        assert_eq!(r.summary.left_only, 1);
+        // A folder inside an archive is a base folder too, with `/` or `\` separators.
+        let sub = compare_folders(&format!("{zs}/sub"), &dir.join("sub").to_string_lossy(), &o).unwrap();
+        assert_eq!(sub.root.children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["changed.txt", "only-in-zip.txt"]);
+        assert!(compare_folders(&format!("{zs}\\sub"), &ds, &o).is_ok());
+        assert!(compare_folders(&format!("{zs}/same.txt"), &ds, &o).is_err());
+        // Zips store CRCs, so CRC comparison needs no unpacking; rules-based compares the text.
+        let crc = compare_folders(&zs, &ds, &FolderOptions { criteria: "crc".into(), ..Default::default() }).unwrap();
+        assert_eq!(find(&crc.root, "sub/changed.txt").content, Some(Content::DifferentBinary));
+        let rules = compare_folders(&zs, &ds, &FolderOptions { criteria: "rules".into(), ..Default::default() }).unwrap();
+        assert_eq!(find(&rules.root, "same.txt").content, Some(Content::SameBinary));
+    }
+
+    #[test]
+    fn expand_archives_shows_archives_inside_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let (l, r) = (d.path().join("L"), d.path().join("R"));
+        fs::create_dir_all(&l).unwrap();
+        fs::create_dir_all(&r).unwrap();
+        write_zip(&l.join("app.jar"), &[("A.class", b"one"), ("META-INF/MANIFEST.MF", b"m")]);
+        write_zip(&r.join("app.jar"), &[("A.class", b"two"), ("META-INF/MANIFEST.MF", b"m")]);
+        write_zip(&l.join("lib.zip"), &[("x.txt", b"x")]);
+        let (ls, rs) = (l.to_string_lossy().into_owned(), r.to_string_lossy().into_owned());
+        let plain = compare_folders(&ls, &rs, &FolderOptions { criteria: "binary".into(), ..Default::default() }).unwrap();
+        let jar = find(&plain.root, "app.jar");
+        assert!(!jar.dir && jar.children.is_empty());
+        let o = FolderOptions { criteria: "binary".into(), expand_archives: true, ..Default::default() };
+        let expanded = compare_folders(&ls, &rs, &o).unwrap();
+        let jar = find(&expanded.root, "app.jar");
+        assert!(jar.dir);
+        assert_eq!(jar.status, Status::Diff);
+        assert_eq!(find(&expanded.root, "app.jar/A.class").status, Status::Diff);
+        assert_eq!(find(&expanded.root, "app.jar/META-INF/MANIFEST.MF").status, Status::Same);
+        assert_eq!(find(&expanded.root, "lib.zip/x.txt").status, Status::Left);
+        // Refreshing one item inside an expanded archive finds it again.
+        let item = compare_item(&ls, &rs, "app.jar/A.class", &o).unwrap();
+        assert_eq!(item.status, Status::Diff);
+    }
+
+    #[test]
+    fn archives_are_read_only_but_files_copy_out() {
+        let d = tempfile::tempdir().unwrap();
+        let zip = d.path().join("a.zip");
+        write_zip(&zip, &[("dir/f.txt", b"inside")]);
+        let member = zip.join("dir/f.txt");
+        let out = d.path().join("out/f.txt");
+        let res = execute(&[act("copy", Some(&member), &out)], false, None);
+        assert!(res[0].ok, "{:?}", res[0].error);
+        assert_eq!(fs::read_to_string(&out).unwrap(), "inside");
+        for a in [act("copy", Some(&out), &zip.join("dir/new.txt")), act("delete", None, &member), act("move", Some(&member), &d.path().join("m.txt"))] {
+            let res = execute(&[a], false, None);
+            assert!(!res[0].ok);
+            assert!(res[0].error.as_deref().unwrap_or_default().contains("read-only"), "{:?}", res[0].error);
+        }
+        assert_eq!(crate::archive::cached(&zip).unwrap().read("dir/f.txt").unwrap(), b"inside");
+        // A folder copies out into an existing folder without replacing what is already there.
+        write(&d.path().join("out2/dir/keep.txt"), "keep");
+        assert!(execute(&[act("copy", Some(&zip.join("dir")), &d.path().join("out2/dir"))], false, None)[0].ok);
+        assert_eq!(fs::read_to_string(d.path().join("out2/dir/f.txt")).unwrap(), "inside");
+        assert!(d.path().join("out2/dir/keep.txt").exists());
     }
 }

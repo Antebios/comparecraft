@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 
 pub fn read_bytes(path: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-    let mut f = fs::File::open(path)?;
+    let mut f = fs::File::open(crate::archive::resolve(path)?)?;
     f.seek(SeekFrom::Start(offset))?;
     let mut buf = Vec::with_capacity(len.min(1 << 20));
     f.take(len as u64).read_to_end(&mut buf)?;
@@ -326,6 +326,8 @@ pub struct HexAlignment {
 }
 
 pub fn hex_align(left: &str, right: &str, align: HexAlign) -> io::Result<HexAlignment> {
+    let (left, right) = (crate::archive::resolve(left)?, crate::archive::resolve(right)?);
+    let (left, right) = (&*left.to_string_lossy(), &*right.to_string_lossy());
     let ls = fs::metadata(left)?.len();
     let rs = fs::metadata(right)?.len();
     let big = ls.max(rs) > ALIGN_MEMORY_LIMIT;

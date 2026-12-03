@@ -879,13 +879,16 @@ impl<'a> Script<'a> {
         }
         let (lp, rp) = (Path::new(&left), Path::new(&right));
         self.log.info(&format!("Load comparison: {left} <-> {right}"));
-        if lp.is_file() && rp.is_file() {
+        // Two archives compare as folders of their contents; any other two files as files.
+        if lp.is_file() && rp.is_file() && !(crate::archive::is_archive(lp) && crate::archive::is_archive(rp)) {
             self.loaded = Loaded::Files { left, right };
             return Ok(());
         }
-        if !lp.is_dir() || !rp.is_dir() {
+        // A base is a folder, or what stands in for one: a snapshot, an archive or a folder inside an archive.
+        let folderish = |p: &str| folder::open_source(p).is_ok_and(|l| l.is_some());
+        if !folderish(&left) || !folderish(&right) {
             self.loaded = Loaded::None;
-            let which = if !lp.is_dir() { "base" } else { "comparison" };
+            let which = if !folderish(&left) { "base" } else { "comparison" };
             return Err(Fail::Fatal(EXIT_LOAD, format!("Unable to load {which} folder")));
         }
         match folder::compare_folders(&left, &right, &self.opts) {
@@ -1528,7 +1531,11 @@ impl<'a> Script<'a> {
                     continue;
                 }
                 let n = count_files(&from);
-                let res = to.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| folder::copy_recursive(&from, &to));
+                let res = if crate::archive::is_member(&to.to_string_lossy()) {
+                    Err(crate::archive::read_only_error(&to.to_string_lossy()))
+                } else {
+                    to.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| folder::copy_recursive(&from, &to))
+                };
                 match res {
                     Ok(()) => {
                         count += n.max(1);
@@ -1615,6 +1622,9 @@ fn count_items(p: &Path) -> usize {
 }
 
 fn remove_path(p: &Path, recycle: bool) -> std::io::Result<()> {
+    if crate::archive::is_member(&p.to_string_lossy()) {
+        return Err(crate::archive::read_only_error(&p.to_string_lossy()));
+    }
     if recycle {
         return trash::delete(p).map_err(|e| std::io::Error::other(e.to_string()));
     }

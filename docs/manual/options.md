@@ -171,7 +171,7 @@ Each of these asks for confirmation before the operation is carried out. All are
 
 ## Archive Types
 
-This page lists the archive types CompareCraft knows: Zip (`*.zip;*.jar;*.war`), Tar (`*.tar`), Gzip (`*.gz;*.tgz`) and 7-Zip (`*.7z`). Archives are compared as files. Browsing archive contents as folders is not supported yet.
+This page lists the archive types CompareCraft knows: Zip (`*.zip;*.jar;*.war;*.ear`), Tar (`*.tar`), Gzip (`*.gz;*.tgz`) and 7-Zip (`*.7z`). Zip archives can be browsed as folders in Folder Compare, read-only; see [Archives](folder-compare.md#archives). The other types are compared as files.
 
 ## Toolbars, Shortcuts
 

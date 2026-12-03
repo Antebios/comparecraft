@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
-import { getCurrentWindow, message } from "./host";
+import { getCurrentWindow, isEmbedded, message } from "./host";
+import { isArchiveFile, isArchiveMember } from "./archivePath";
 import { api, basename, type LaunchSpec, type Session, type ViewKind } from "./api";
 import { setSetting, settings, type WorkspaceTab } from "./settings";
 import type { ComparisonListener, ComparisonStatus } from "./comparisonStatus";
@@ -219,10 +220,14 @@ export async function openAuto(paths: string[], forceKind?: ViewKind, onComparis
       const first = infos.find((i) => i.exists) ?? infos[0];
       if (!first) kind = "text";
       else if (first.isDir) kind = "folder";
+      // Two archive files compare as folders of their contents (desktop only).
+      else if (!isEmbedded() && infos.length > 1 && infos.every((i) => i.exists && isArchiveFile(i.path))) kind = "folder";
       else kind = (["text", "hex", "table", "picture"].includes(first.kind) ? first.kind : "text") as ViewKind;
     }
   }
-  return openTab({ kind, paths, onComparison });
+  // Items inside archives are read-only.
+  const readOnly = paths.map(isArchiveMember);
+  return openTab({ kind, paths, onComparison, ...(readOnly.some(Boolean) ? { readOnly } : {}) });
 }
 
 export async function openSpec(spec: LaunchSpec) {

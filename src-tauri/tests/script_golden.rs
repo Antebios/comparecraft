@@ -360,6 +360,33 @@ folder-report layout:summary output-to:after.txt
 }
 
 #[test]
+fn archives_load_as_folders_and_sync_out_read_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let zip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/archive/sample.zip");
+    fs::copy(&zip, root.join("sample.zip")).unwrap();
+    write(&root.join("R/docs/readme.txt"), "Hello from the zip\nother\n");
+    let script = "log normal log.txt
+option confirm:yes-to-all
+criteria binary
+load @ROOT@/sample.zip @ROOT@/R
+expand all
+folder-report layout:summary output-to:before.txt
+sync update:left->right
+load @ROOT@/sample.zip/docs @ROOT@/R/docs
+sync mirror:right->left
+";
+    let (_, log) = run_script(root, script, &[]);
+    let before = fs::read_to_string(root.join("before.txt")).unwrap();
+    assert!(before.contains("Left Orphan Files (1)") && before.contains("data.bin"), "{before}");
+    assert!(before.contains("Difference Files (1)") && before.contains("docs/readme.txt"), "{before}");
+    // Files copy out of the archive, but nothing is written into it.
+    assert_eq!(fs::read(root.join("R/data.bin")).ok(), Some(vec![0, 1, 2, 3, 0xff]), "{log}");
+    assert!(log.contains("read-only"), "{log}");
+    assert_eq!(fs::read(root.join("sample.zip")).unwrap(), fs::read(&zip).unwrap());
+}
+
+#[test]
 fn log_switch_and_load_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

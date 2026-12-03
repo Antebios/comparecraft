@@ -150,6 +150,8 @@ export interface FolderOptions {
   respectGitignore?: boolean;
   /** Pair left-only and right-only files with identical contents as moved/renamed. */
   detectMoves?: boolean;
+  /** Show archive files (zip, jar, war, ear) as folders of their contents. Desktop only. */
+  expandArchives?: boolean;
 }
 export interface FolderComparisonProgress {
   requestId: string;

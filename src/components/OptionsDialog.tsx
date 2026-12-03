@@ -6,6 +6,7 @@ import { allCommands, chordOf, displayKeys, labelOf } from "../commands";
 import { COLOR_VARS, DEFAULT_SETTINGS, replaceSettings, snapshotSettings, type BackupKind, type Settings } from "../settings";
 import { trapFocus } from "./common";
 import EditorFontPicker from "./EditorFontPicker";
+import { ARCHIVE_EXTS } from "../archivePath";
 
 export type OptionsPage =
   | "startup" | "tabs" | "colors" | "text" | "nextdiff" | "backups" | "fileops" | "archives" | "shortcuts" | "openwith" | "tweaks";
@@ -520,8 +521,8 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
 
               <Match when={page() === "archives"}>
                 <p class="muted">
-                  Archives are compared as files. Browsing archive contents as
-                  folders is not supported yet.
+                  Zip archives can be browsed as folders in Folder Compare (read-only): use one as a base folder, or set
+                  Session Settings › Handling › Handle archives to As folders. The other types are compared as files.
                 </p>
                 <table class="opt-table">
                   <thead>
@@ -534,17 +535,17 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
                   <tbody>
                     <For
                       each={[
-                        ["Zip", "*.zip;*.jar;*.war"],
-                        ["Tar", "*.tar"],
-                        ["Gzip", "*.gz;*.tgz"],
-                        ["7-Zip", "*.7z"],
+                        ["Zip", ARCHIVE_EXTS.map((e) => `*.${e}`).join(";"), "As folders (read-only)"],
+                        ["Tar", "*.tar", "As files"],
+                        ["Gzip", "*.gz;*.tgz", "As files"],
+                        ["7-Zip", "*.7z", "As files"],
                       ]}
                     >
-                      {([t, m]) => (
-                        <tr class="muted">
+                      {([t, m, status]) => (
+                        <tr classList={{ muted: status === "As files" }}>
                           <td>{t}</td>
                           <td>{m}</td>
-                          <td>As files</td>
+                          <td>{status}</td>
                         </tr>
                       )}
                     </For>

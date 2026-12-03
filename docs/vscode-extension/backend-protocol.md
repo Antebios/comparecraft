@@ -92,7 +92,7 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
          "criteria", "timeToleranceSecs", "include", "exclude", "includeFolders",
          "otherFilters", "excludeHidden", "flatten", "ignoreDst", "ignoreTz",
          "ignoreCaseNames", "followSymlinks", "dotNamesFirst", "align",
-         "respectGitignore", "detectMoves"
+         "respectGitignore", "detectMoves", "expandArchives"
        ]
      },
      "limits": { "maxMessageBytes": 67108864, "maxConcurrentRequests": 4, "maxQueuedRequests": 64, "maxLinesPerSide": 2000000 }
@@ -172,8 +172,10 @@ object. Its optional fields are `criteria` (`timesize`, `size`, `binary`,
 `crc` or `rules`), `timeToleranceSecs`, `include`, `exclude`, `includeFolders`,
 `otherFilters`, `excludeHidden`, `flatten`, `ignoreDst`, `ignoreTz`,
 `ignoreCaseNames`, `followSymlinks`, `dotNamesFirst`, `align`,
-`respectGitignore` and `detectMoves` (both default `false`; see
-`capabilities.folderOptions`).
+`respectGitignore`, `detectMoves` and `expandArchives` (all default `false`; see
+`capabilities.folderOptions`). `expandArchives` lists zip, jar, war and ear
+files as folders of their contents (read-only); `left` and `right` may also
+name an archive file or a folder inside one (`/path/a.zip/dir`).
 `dotNamesFirst` defaults to `true`: folders sort before files, with dot-prefixed
 names first within each group. Set it to `false` for alphabetical sorting within
 each group; item comparisons still retain the requested item order.
