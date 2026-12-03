@@ -291,6 +291,28 @@ async fn hex_align(left: String, right: String, align: hex::HexAlign) -> CmdResu
     blocking(move || hex::hex_align(&left, &right, align).map_err(s)).await
 }
 
+fn from_base64(data: &str) -> CmdResult<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| format!("Invalid byte data: {e}"))
+}
+
+/// Aligns edited Hex Compare buffers, sent as base64.
+#[tauri::command]
+async fn hex_align_data(left: String, right: String, align: hex::HexAlign) -> CmdResult<hex::HexAlignment> {
+    blocking(move || Ok(hex::align_buffers(&from_base64(&left)?, &from_base64(&right)?, align))).await
+}
+
+/// Saves bytes (base64) to a file, as Hex Compare does after editing.
+#[tauri::command]
+async fn write_bytes(path: String, data: String, backup: bool, backup_kind: Option<String>, backup_dir: Option<String>) -> CmdResult<fileio::PathInfo> {
+    blocking(move || {
+        let bytes = from_base64(&data)?;
+        let spec = backup.then(|| fileio::BackupSpec { kind: backup_kind.unwrap_or_default(), dir: backup_dir });
+        fileio::save_bytes(&path, &bytes, spec.as_ref()).map_err(s)?;
+        Ok(fileio::path_info(&path))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn pix_compare(
     left: String,
@@ -488,6 +510,8 @@ pub fn run(spec: cli::LaunchSpec, solo: bool) {
             new_window,
             read_bytes,
             hex_align,
+            hex_align_data,
+            write_bytes,
             pix_compare,
             pix_image,
             compare_tables,

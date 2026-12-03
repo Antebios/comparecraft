@@ -42,7 +42,8 @@ setHost({
   },
   open: async () => null,
   save: async () => null,
-  readText: async () => "",
+  // Paste reads back what the page last copied.
+  readText: async () => (window as unknown as { clipboardText?: string }).clipboardText ?? "",
   writeText: async (text: string) => {
     (window as unknown as { clipboardText?: string }).clipboardText = text;
     window.dispatchEvent(new CustomEvent("comparecraft-test-clipboard", { detail: { text } }));
