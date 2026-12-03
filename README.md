@@ -79,8 +79,9 @@ and line endings, and write `.bak` backups.
 
 ### 🔀 Text Merge
 **3-way merge** (left, base, right → output). Non-conflicting changes merge automatically; for each conflict
-choose left, right, both or base. The output pane is editable, and conflict navigation takes you from one to
-the next.
+choose left, right, both or base, or turn on **Favor Left/Right Changes** (`-favorleft` / `-favorright`) to settle
+every conflict one way; **Ignore Same Changes** hides changes both sides made identically. The output pane is
+editable, and conflict navigation takes you from one to the next.
 
 </td>
 </tr>

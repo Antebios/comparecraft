@@ -51,6 +51,8 @@ the right version
 
 When there are no more conflicts or changes, the status bar says so.
 
+**View > Ignore Same Changes** shows a change made the same way on both sides as unchanged: it loses its highlight and **Next/Previous Difference Section** skip it. The change is still merged into the output. The status bar says how many such changes are hidden. The setting is remembered per tab.
+
 ## Resolve a conflict
 
 Select the section, then choose what to put in the output:
