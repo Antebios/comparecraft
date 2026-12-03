@@ -5,11 +5,13 @@
 export const ARCHIVE_TYPES = [
   { type: "Zip", masks: ["*.zip", "*.jar", "*.war", "*.ear"] },
   { type: "Tar", masks: ["*.tar", "*.tar.gz", "*.tgz", "*.tar.bz2", "*.tbz2", "*.tbz", "*.tar.xz", "*.txz"] },
+  { type: "7-Zip", masks: ["*.7z"] },
+  { type: "RAR", masks: ["*.rar"] },
   { type: "Gzip, bzip2, xz (one file)", masks: ["*.gz", "*.bz2", "*.xz"] },
 ] as const;
 
 /** Last extensions that mark an archive (".tar.gz" ends in "gz"). */
-export const ARCHIVE_EXTS = ["zip", "jar", "war", "ear", "tar", "tgz", "tbz2", "tbz", "txz", "gz", "bz2", "xz"] as const;
+export const ARCHIVE_EXTS = ["zip", "jar", "war", "ear", "tar", "tgz", "tbz2", "tbz", "txz", "7z", "rar", "gz", "bz2", "xz"] as const;
 
 /** Path segments, split at `/` and `\`. */
 const segments = (path: string) => path.split("/").flatMap((s) => s.split("\\")).filter(Boolean);

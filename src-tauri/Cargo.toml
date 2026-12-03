@@ -55,8 +55,12 @@ tar = { version = "0.4", default-features = false }
 bzip2 = "0.6"
 flate2 = "1"
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
+rars = { version = "0.13", default-features = false }
 
 [dev-dependencies]
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["bzip2", "deflate", "ppmd", "compress"] }
+rars = { version = "0.13", default-features = false, features = ["write"] }
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz", "encoder"] }
 tempfile = "3"
 

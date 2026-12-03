@@ -382,15 +382,17 @@ These archives can be browsed like folders. Everything inside an archive is read
 | --- | --- |
 | Zip | `.zip`, `.jar`, `.war`, `.ear` |
 | Tar | `.tar`, and tar compressed with gzip (`.tar.gz`, `.tgz`), bzip2 (`.tar.bz2`, `.tbz2`, `.tbz`) or xz (`.tar.xz`, `.txz`) |
+| 7-Zip | `.7z` |
+| RAR | `.rar` (RAR 1.3 to RAR 7; not encrypted archives or multi-volume sets) |
 | One compressed file | `.gz`, `.bz2`, `.xz`: shown as a folder holding the decompressed file (`app.log.gz` holds `app.log`) |
 
-Tar archives are listed by reading them through once. The first time a file's contents are needed, the whole archive is unpacked to a temporary folder, so opening a large compressed tar can take a moment. Symbolic and hard links inside tar archives are not shown.
+Tar archives are listed by reading them through once. For tar, 7-Zip and RAR archives, the first time a file's contents are needed the whole archive is unpacked to a temporary folder, so opening a large one can take a moment. Symbolic and hard links inside tar and RAR archives are not shown.
 
 - **An archive as a base folder:** type or browse to an archive file in a path bar, or run `comparecraft a.zip folderB`. Two archive files opened together (from Home, the command line or a folder comparison) are compared as folders of their contents.
 - **A folder inside an archive:** write the path as if the archive were a folder, for example `/work/app.jar/META-INF` (on Windows `C:\work\app.jar\META-INF`). The same works for a single file, for example to open `app.jar/META-INF/MANIFEST.MF` in Text Compare.
 - **Archives inside the compared folders:** set **Session Settings › Handling › Handle archives** to **As folders**. Archive files (including single `.gz`, `.bz2` and `.xz` files) then show as folders that expand to their contents. Archives inside archives stay files.
 
-Comparing works as for other files. Zip files store a CRC for each file, so **CRC comparison** of zip files needs no unpacking. For tar and compressed files, and for **Binary** and **Rules-based** comparison, the files are unpacked and read.
+Comparing works as for other files. Zip and 7-Zip files store a CRC for each file, so **CRC comparison** of their files needs no unpacking. For tar, RAR and compressed files, and for **Binary** and **Rules-based** comparison, the files are unpacked and read.
 
 Double-click a file inside an archive to open it in a file view. It is unpacked to a temporary folder and opens read-only (marked **RO**).
 
@@ -430,7 +432,7 @@ Options shown greyed out are not supported yet.
 - **Follow symbolic links** (off by default).
 - **Automatic refresh every N seconds**: refreshes the comparison automatically (at least every 5 seconds).
 
-**Handle archives** chooses how archive files (zip, tar and compressed files) inside the compared folders are shown: **As files** (default) or **As folders** of their contents. See [Archives](#archives).
+**Handle archives** chooses how archive files (zip, tar, 7z, RAR and compressed files) inside the compared folders are shown: **As files** (default) or **As folders** of their contents. See [Archives](#archives).
 
 ### Name Filters and Other Filters
 

@@ -1,12 +1,13 @@
 //! Archives read as folders, read-only: zip (and jar, war, ear), tar (plain or compressed
-//! with gzip, bzip2 or xz), and single files compressed with gzip, bzip2 or xz.
+//! with gzip, bzip2 or xz), 7z, RAR, and single files compressed with gzip, bzip2 or xz.
 //!
 //! A path inside an archive is written like a path inside a folder: `x/a.zip/dir/file`
 //! (or with `\` separators). Folder Compare lists an archive through [`Archive::children`];
 //! file views open a member through [`resolve`], which unpacks it to a temporary cache.
 //!
 //! Zip entries are read one at a time. Tar and compressed files have no index to jump to,
-//! so the first read unpacks the whole archive once; later reads come from that copy.
+//! and 7z and RAR archives are usually solid, so the first read of those unpacks the whole
+//! archive once; later reads come from that copy.
 
 use crate::folder::Meta;
 use std::collections::{BTreeMap, HashMap};
@@ -32,6 +33,8 @@ pub enum Format {
     Tar(Codec),
     /// One compressed file, shown as a folder holding it.
     Single(Codec),
+    SevenZ,
+    Rar,
 }
 
 /// Archive name endings, longest first so `.tar.gz` wins over `.gz`.
@@ -48,6 +51,8 @@ const SUFFIXES: &[(&str, Format)] = &[
     (".jar", Format::Zip),
     (".war", Format::Zip),
     (".ear", Format::Zip),
+    (".7z", Format::SevenZ),
+    (".rar", Format::Rar),
     (".bz2", Format::Single(Codec::Bzip2)),
     (".gz", Format::Single(Codec::Gzip)),
     (".xz", Format::Single(Codec::Xz)),
@@ -125,6 +130,15 @@ fn member_rel(name: &Path) -> Option<String> {
         })
         .collect();
     parts.filter(|p| !p.is_empty()).map(|p| p.join("/"))
+}
+
+/// Milliseconds since the epoch of a system time.
+fn system_ms(t: std::time::SystemTime) -> Option<i64> {
+    let ms = match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).ok()?,
+        Err(e) => -i64::try_from(e.duration().as_millis()).ok()?,
+    };
+    Some(ms)
 }
 
 /// The decompressed stream of a file.
@@ -244,6 +258,38 @@ impl Archive {
                 tree.add_file(inner, Meta { is_dir: false, len, modified, crc: None, protected: false });
                 files.insert(inner.to_string(), 0);
             }
+            Format::SevenZ => {
+                let reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(|e| data_error(path, e))?;
+                for e in reader.archive().files.iter().filter(|e| !e.is_anti_item) {
+                    let Some(rel) = member_rel(Path::new(&e.name.replace('\\', "/"))) else { continue };
+                    let modified = e.has_last_modified_date.then(|| system_ms(e.last_modified_date.into())).flatten();
+                    if e.is_directory {
+                        tree.add_dir(&rel, modified);
+                        continue;
+                    }
+                    let crc = e.has_crc.then(|| e.crc as u32);
+                    tree.add_file(&rel, Meta { is_dir: false, len: e.size, modified, crc, protected: false });
+                    files.insert(rel, 0);
+                }
+            }
+            Format::Rar => {
+                let rar = rars::ArchiveReader::read_path(path).map_err(|e| data_error(path, e))?;
+                for m in rar.members() {
+                    let m = &m.meta;
+                    if m.is_redirection {
+                        continue;
+                    }
+                    let name = String::from_utf8_lossy(&m.name).replace('\\', "/");
+                    let Some(rel) = member_rel(Path::new(&name)) else { continue };
+                    let modified = m.modification_time().map(|t| t.unix_seconds() * 1000);
+                    if m.is_directory {
+                        tree.add_dir(&rel, modified);
+                        continue;
+                    }
+                    tree.add_file(&rel, Meta { is_dir: false, len: m.unpacked_size, modified, crc: None, protected: false });
+                    files.insert(rel, 0);
+                }
+            }
         }
         Ok(Archive { path: path.to_path_buf(), format, dirs: tree.into_dirs(), files, unpacked: OnceLock::new() })
     }
@@ -317,6 +363,33 @@ impl Archive {
             Format::Single(codec) => {
                 let rel = self.files.keys().next().cloned().unwrap_or_default();
                 write(&rel, &mut decoder(codec, fs::File::open(&self.path)?)).map_err(|e| data_error(&self.path, e))?;
+            }
+            Format::SevenZ => {
+                let mut reader = sevenz_rust2::ArchiveReader::open(&self.path, sevenz_rust2::Password::empty()).map_err(|e| data_error(&self.path, e))?;
+                reader
+                    .for_each_entries(|e, r| {
+                        let rel = member_rel(Path::new(&e.name.replace('\\', "/")));
+                        match rel.filter(|rel| !e.is_directory && !e.is_anti_item && self.files.contains_key(rel)) {
+                            Some(rel) => write(&rel, r)?,
+                            None => drop(io::copy(r, &mut io::sink())?),
+                        }
+                        Ok(true)
+                    })
+                    .map_err(|e| data_error(&self.path, e))?;
+            }
+            Format::Rar => {
+                let rar = rars::ArchiveReader::read_path(&self.path).map_err(|e| data_error(&self.path, e))?;
+                rar.extract_to(None, |m| {
+                    let name = String::from_utf8_lossy(m.name_bytes()).replace('\\', "/");
+                    let target = member_rel(Path::new(&name)).filter(|rel| !m.is_directory && self.files.contains_key(rel));
+                    let Some(rel) = target else { return Ok(Box::new(io::sink()) as Box<dyn io::Write>) };
+                    let out = tmp.join(rel);
+                    if let Some(p) = out.parent() {
+                        fs::create_dir_all(p)?;
+                    }
+                    Ok(Box::new(io::BufWriter::new(fs::File::create(out)?)) as Box<dyn io::Write>)
+                })
+                .map_err(|e| data_error(&self.path, e))?;
             }
             Format::Zip => return Err(io::Error::other("zip archives are read entry by entry")),
         }
@@ -487,6 +560,57 @@ pub(crate) mod tests {
         fs::write(path, compress(codec, &b.into_inner().unwrap())).unwrap();
     }
 
+    /// Writes a 7z with the given (name, contents) members; a name ending in `/` is a folder.
+    pub(crate) fn write_7z(path: &Path, members: &[(&str, &[u8])]) {
+        let mut w = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+        for (name, data) in members {
+            match name.strip_suffix('/') {
+                Some(dir) => drop(w.push_archive_entry::<&[u8]>(sevenz_rust2::ArchiveEntry::new_directory(dir), None).unwrap()),
+                None => drop(w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file(name), Some(*data)).unwrap()),
+            }
+        }
+        w.finish().unwrap();
+    }
+
+    /// Writes a RAR 5 archive with the given (name, contents) members; a name ending in `/` is a folder.
+    pub(crate) fn write_rar(path: &Path, members: &[(&str, &[u8])]) {
+        let mut b = rars::Builder::new(rars::ArchiveVersion::Rar50);
+        let t = Some(rars::Timestamp::from_unix_seconds(1_700_000_000));
+        for (name, data) in members {
+            match name.strip_suffix('/') {
+                Some(dir) => b.add_directory(dir.as_bytes().to_vec(), t, None).unwrap(),
+                None => b.add_bytes(name.as_bytes().to_vec(), data.to_vec(), t, None).unwrap(),
+            }
+        }
+        fs::write(path, b.to_bytes().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn reads_7z_and_rar_archives() {
+        let d = tempfile::tempdir().unwrap();
+        let members: &[(&str, &[u8])] = &[("src/", b""), ("src/main.rs", b"fn main() {}\n"), ("README", b"hi\n"), ("docs/a/b.txt", b"deep")];
+        let p7 = d.path().join("a.7z");
+        write_7z(&p7, members);
+        let rar = d.path().join("a.rar");
+        write_rar(&rar, members);
+        for p in [&p7, &rar] {
+            let a = Archive::open(p).unwrap();
+            let names: Vec<_> = a.children("").unwrap().iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(names, ["README", "docs", "src"], "{}", p.display());
+            assert_eq!(a.meta("src/main.rs").unwrap().len, 13, "{}", p.display());
+            assert_eq!(a.read("src/main.rs").unwrap(), b"fn main() {}\n", "{}", p.display());
+            assert_eq!(a.read("docs/a/b.txt").unwrap(), b"deep", "{}", p.display());
+            let out = resolve(&format!("{}/README", p.to_string_lossy())).unwrap();
+            assert_eq!(fs::read(out).unwrap(), b"hi\n", "{}", p.display());
+        }
+        assert_eq!(Archive::open(&p7).unwrap().meta("README").unwrap().crc, Some(crc32fast::hash(b"hi\n")));
+        assert_eq!(Archive::open(&rar).unwrap().meta("README").unwrap().modified, Some(1_700_000_000_000));
+        fs::write(d.path().join("bad.7z"), b"not 7z").unwrap();
+        assert!(Archive::open(&d.path().join("bad.7z")).is_err());
+        fs::write(d.path().join("bad.rar"), b"not rar").unwrap();
+        assert!(Archive::open(&d.path().join("bad.rar")).is_err());
+    }
+
     #[test]
     fn lists_members_as_folders() {
         let d = tempfile::tempdir().unwrap();
@@ -517,6 +641,8 @@ pub(crate) mod tests {
         assert_eq!(f("x.bz2"), Some(Format::Single(Codec::Bzip2)));
         assert_eq!(f("x.xz"), Some(Format::Single(Codec::Xz)));
         assert_eq!(f("app.ear"), Some(Format::Zip));
+        assert_eq!(f("x.7Z"), Some(Format::SevenZ));
+        assert_eq!(f("x.rar"), Some(Format::Rar));
         assert_eq!(f(".gz"), None);
         assert_eq!(f("a.txt"), None);
         assert!(!has_archive_ext("tarball"));

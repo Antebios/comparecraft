@@ -8,6 +8,11 @@ const LOAD_TIMEOUT_MS = 15000;
 const SAMPLE_ZIP = resolve("tests/fixtures/archive/sample.zip");
 /** A gzipped tar holding docs/readme.txt. */
 const SAMPLE_TAR_GZ = resolve("tests/fixtures/archive/sample.tar.gz");
+/** A 7z and a RAR 5 archive, each holding docs/readme.txt ("Hello from the 7z" / "the rar"). */
+const SOLID_SAMPLES = [
+  { kind: "7z", file: resolve("tests/fixtures/archive/sample.7z") },
+  { kind: "rar", file: resolve("tests/fixtures/archive/sample.rar") },
+] as const;
 const view = (page: Page) => page.locator(".tab-view:visible");
 const open = (page: Page, kind: string, paths: string[]) => page.goto(`/tests/ui/?spec=${encodeURIComponent(JSON.stringify({ kind, paths }))}`);
 
@@ -28,6 +33,16 @@ test("a file inside a tar.gz opens read-only in Text Compare", async ({ page, fo
   await open(page, "text", [`${SAMPLE_TAR_GZ}/docs/readme.txt`, other]);
   await expect(view(page).locator(".trow", { hasText: "second line" })).toBeVisible({ timeout: LOAD_TIMEOUT_MS });
   await expect(view(page).locator(".pathbar").first().getByTitle("Read-only")).toBeVisible();
+});
+
+SOLID_SAMPLES.forEach(({ kind, file }) => {
+  test(`a file inside a ${kind} opens read-only in Text Compare`, async ({ page, folders }) => {
+    const other = join(folders.right, "readme.txt");
+    await writeFile(other, `Hello from the ${kind}\nchanged line\n`);
+    await open(page, "text", [`${file}/docs/readme.txt`, other]);
+    await expect(view(page).locator(".trow", { hasText: "second line" })).toBeVisible({ timeout: LOAD_TIMEOUT_MS });
+    await expect(view(page).locator(".pathbar").first().getByTitle("Read-only")).toBeVisible();
+  });
 });
 
 test("a binary file inside a zip opens in Hex Compare", async ({ page, folders }) => {

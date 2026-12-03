@@ -522,7 +522,7 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
               <Match when={page() === "archives"}>
                 <p class="muted">
                   These archives can be browsed as folders in Folder Compare (read-only): use one as a base folder, or set
-                  Session Settings › Handling › Handle archives to As folders. 7-Zip archives are compared as files.
+                  Session Settings › Handling › Handle archives to As folders.
                 </p>
                 <table class="opt-table">
                   <thead>
@@ -533,14 +533,9 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
                     </tr>
                   </thead>
                   <tbody>
-                    <For
-                      each={[
-                        ...ARCHIVE_TYPES.map((a) => [a.type, a.masks.join(";"), "As folders (read-only)"]),
-                        ["7-Zip", "*.7z", "As files"],
-                      ]}
-                    >
+                    <For each={ARCHIVE_TYPES.map((a) => [a.type, a.masks.join(";"), "As folders (read-only)"])}>
                       {([t, m, status]) => (
-                        <tr classList={{ muted: status === "As files" }}>
+                        <tr>
                           <td>{t}</td>
                           <td>{m}</td>
                           <td>{status}</td>
