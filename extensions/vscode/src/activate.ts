@@ -382,7 +382,7 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
       const config = vscode.workspace.getConfiguration("comparecraft.backups");
       return config.get<boolean>("enabled", false) ? { kind: config.get<string>("kind", "nameExtBak"), folder: config.get<string>("folder", "") } : undefined;
     },
-    async openInDesktop(kind, paths, reason) {
+    async openInDesktop(kind, paths, reason, options) {
       require("desktop", paths);
       const app = desktop();
       const choice = await vscode.window.showInformationMessage(
@@ -391,13 +391,18 @@ export function activateCompareCraft(context: vscode.ExtensionContext, createPla
         { modal: true, ...(reason ? { detail: "Open it in the installed desktop app instead?" } : {}) }, "Open in Desktop App"
       );
       if (choice !== "Open in Desktop App") return;
+      if (options) {
+        for (const file of paths.filter(Boolean)) {
+          if (await dirtyDocument(file)) throw new Error(`Save or revert the unsaved VS Code document ${file} before opening this comparison in the desktop app.`);
+        }
+      }
       if (kind === "folder" || kind === "sync") {
         if (paths.length !== 2 || paths.some(file => !file)) throw new Error("Choose both folders before opening the desktop comparison.");
         const resources = await Promise.all(paths.map(file => host.resource(file)));
         if (resources.some(resource => resource.kind !== "folder")) throw new Error("Choose two folders for this desktop comparison.");
         await host.assertSaved(resources);
       }
-      await host.launch(paths.length === 0 ? [] : app.viewArguments(kind, paths));
+      await host.launch(paths.length === 0 ? [] : app.viewArguments(kind, paths, options));
     },
     async showReport(report) {
       // Like the desktop app, locally: the default browser. A remote host's files aren't this computer's.

@@ -181,6 +181,8 @@ test("desktop fallbacks request the matching viewer type", () => {
   assert.deepEqual(desktopViewArguments("hex", [a, b]), ["-fv=hex", "--", a, b]);
   assert.deepEqual(desktopViewArguments("patch", [a]), ["-fv=patch", "--", a]);
   assert.deepEqual(desktopViewArguments("bogus", [a, b]), ["--", a, b]);
+  assert.deepEqual(desktopViewArguments("text", [a, b], { titles: ["Left\nrevision", "Working copy"], readOnly: [true, false] }),
+    ["-fv=text", "-title1=Left revision", "-ro1", "-title2=Working copy", "--", a, b]);
 });
 
 test("persisted and webview specs are validated before use", () => {

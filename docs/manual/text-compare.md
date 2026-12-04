@@ -54,6 +54,13 @@ The number of context lines (3 by default) is set with **Context lines (Show Con
 
 **≈ Ignore unimportant** (**View > Ignore Unimportant Differences**) treats unimportant differences as equal, so that they are not shown as differences and Next Difference skips them. It is off by default.
 
+## Line numbers
+
+Line numbers are shown by default. Choose **View > Line Numbers** to show or
+hide them on both sides of the current tab. The choice is saved with the
+session and works in both the desktop app and VS Code extension. Gaps opposite
+inserted or deleted lines have no number.
+
 ## Wrap long lines
 
 Long lines wrap at word boundaries to fit the panes, so you can read them without scrolling sideways. A word that is wider than the pane is split. The left and right sides of a wrapped line stay side by side: each line takes as many rows as the longer of its two sides. The details pane wraps too.

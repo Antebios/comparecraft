@@ -158,6 +158,7 @@ export const vscodeHost: Host = {
   capabilities,
   folderComparisonOnly: true,
   openDesktopFolder: () => request("desktopFolder"),
+  openDesktopSession: () => request("desktopSession"),
   invoke: (cmd, args) => request("invoke", { cmd, args: args ?? {} }),
   listen: async <T>(event: string, handler: EventCallback<T>): Promise<UnlistenFn> => {
     const set = listeners.get(event) ?? new Set();

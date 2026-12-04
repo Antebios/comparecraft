@@ -197,6 +197,31 @@ async function embeddedPanels(api: TestApi, tempDirectory: string, node: string,
     .catch(error => { console.log(JSON.stringify({ b: realB, state: panel.state, received: panel.received })); throw error; });
   assert.equal(panel.panel.title, "embedded a.txt ↔ embedded b.txt");
 
+  const openInDesktop = panels.host.openInDesktop;
+  const desktopCalls: unknown[][] = [];
+  panels.host.openInDesktop = async (...args) => { desktopCalls.push(args); };
+  const restored = panels.open({
+    paths: [a, b], titles: [], readOnly: [], options: {}, restore: [["unsaved"], null],
+  });
+  const revision = panels.open({
+    paths: ["", b], titles: ["HEAD", null], readOnly: [true, false], options: { content: [["revision"], null] },
+  });
+  try {
+    await panel.handle("desktopSession", { paths: ["ignored"], kind: "ignored" });
+    assert.equal(desktopCalls.length, 1);
+    assert.equal(desktopCalls[0]![0], "text");
+    assert.deepEqual(desktopCalls[0]![1], panel.state.spec.paths);
+    assert.deepEqual(desktopCalls[0]![3], panel.state.spec);
+    await assert.rejects(restored.handle("desktopSession", {}), /Save the changes/);
+    await assert.rejects(revision.handle("desktopSession", {}), /Save each comparison side/);
+    assert.equal(desktopCalls.length, 1, "unsaved or revision-only sides never launch");
+  } finally {
+    panels.host.openInDesktop = openInDesktop;
+    restored.panel.dispose();
+    revision.panel.dispose();
+  }
+  console.log("PASS: current-session desktop launch uses host-owned paths and metadata and refuses unsaved or revision-only sides.");
+
   // Concurrent panels are independent.
   await vscode.commands.executeCommand("comparecraft.compareSelectedEmbedded", vscode.Uri.file(b), [vscode.Uri.file(b), vscode.Uri.file(a)]);
   const second = await until("a second panel", () => panels.count === 2 && panels.all.find(item => item !== panel));

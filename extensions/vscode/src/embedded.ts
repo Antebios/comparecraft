@@ -108,7 +108,7 @@ export interface EmbeddedHost {
   /** Why an operation isn't available for these paths here (see policy.ts), or undefined. */
   denial(operation: Operation, paths?: readonly string[]): Denial | undefined;
   /** Offers to open a view the embedded panel does not provide in the desktop app; `reason` says why. */
-  openInDesktop(kind: string, paths: readonly string[], reason?: string): Promise<void>;
+  openInDesktop(kind: string, paths: readonly string[], reason?: string, options?: Pick<EmbeddedSpec, "titles" | "readOnly">): Promise<void>;
   /** Called after a merge result is written; offers explicit review and staging. */
   afterMergeSaved(file: string): Promise<void>;
   /** Asks in a modal dialog; resolves to the chosen button, or undefined when cancelled. */
@@ -749,6 +749,17 @@ export class EmbeddedPanel {
       case "desktopFolder":
         if (!isFolderKind(this.spec.kind)) throw new Error("This action requires a folder panel.");
         await this.owner.host.openInDesktop(this.spec.kind, this.spec.paths);
+        return null;
+      case "desktopSession":
+        assertAllowed(this.owner.host.denial("desktop", this.spec.paths));
+        if (this.dirty.some(Boolean) || this.spec.restore?.some(side => side !== null)) {
+          throw new Error("Save the changes in this comparison before opening it in the desktop app.");
+        }
+        if (!this.spec.paths.length || this.spec.paths.some(file => !file)) {
+          throw new Error("Save each comparison side to a file before opening it in the desktop app. Clipboard and revision-only sides cannot be opened directly.");
+        }
+        await this.owner.host.openInDesktop(this.spec.kind ?? "text", this.spec.paths,
+          "Open this comparison's saved files in the installed CompareCraft desktop app? View settings and merge choices stay in VS Code.", this.spec);
         return null;
       case "openTab": {
         const kind = requireString(p.kind, "view kind");

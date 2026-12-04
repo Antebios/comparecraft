@@ -159,6 +159,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const vp = useViewport(() => paneL);
   const wordWrap = () => (tab().options.wordWrap as boolean | undefined) ?? settings.textWordWrap;
   const toggleWordWrap = () => updateTab(tab().id, { options: { ...tab().options, wordWrap: !wordWrap() } });
+  const lineNumbers = () => tab().options.lineNumbers !== false;
+  const toggleLineNumbers = () => updateTab(tab().id, { options: { ...tab().options, lineNumbers: !lineNumbers() } });
   const metrics = [useWrapMetrics(() => rulerL), useWrapMetrics(() => rulerR)];
   const wrapOf = (s: Side) =>
     createMemo(() => {
@@ -1259,6 +1261,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     filterCmd("context", "Show Context"),
     filterCmd("same", "Show Same"),
     { id: "word-wrap", menu: "View", group: "wrap", label: "Word Wrap", keys: "Alt+Z", checked: wordWrap, run: toggleWordWrap },
+    { id: "line-numbers", menu: "View", group: "wrap", label: "Line Numbers", checked: lineNumbers, run: toggleLineNumbers },
     { id: "ignore-unimp", menu: "View", group: "rules", label: "Ignore Unimportant Differences", checked: ignoreUnimportant, run: () => setIgnoreUnimportant(!ignoreUnimportant()) },
   ]);
   const k = (id: string) => {
@@ -1395,14 +1398,14 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     return (
       <div
         class="tpane"
-        classList={{ wrapped: wordWrap() }}
+        classList={{ wrapped: wordWrap(), "no-line-numbers": !lineNumbers() }}
         id={`text-pane-${tab().id}-${s}`}
         ref={(el) => (s === 0 ? (paneL = el) : (paneR = el))}
         onScroll={(e) => onScroll(e.currentTarget, s === 0 ? paneR : paneL)}
       >
         <div
           class="tpane-inner"
-          style={{ height: `${layout().total * editorRowHeight()}px`, width: wordWrap() ? "100%" : `calc(${(s === 0 ? maxL() : maxR()) + 2}ch + 82px)` }}
+          style={{ height: `${layout().total * editorRowHeight()}px`, width: wordWrap() ? "100%" : `calc(${(s === 0 ? maxL() : maxR()) + 2}ch + ${lineNumbers() ? 82 : 24}px)` }}
         >
           <div class="wrap-ruler" aria-hidden="true" ref={(el) => (s === 0 ? (rulerL = el) : (rulerR = el))}>
             <span class="gut" />

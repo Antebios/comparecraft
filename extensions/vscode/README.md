@@ -312,6 +312,9 @@ uninstalling the extension.
 
 ## Text comparisons
 
+- Line numbers are shown by default in text comparisons and merges. Choose
+  **View > Line Numbers** in the comparison tab to show or hide them for that
+  tab; the choice is saved with the session.
 - Long lines wrap by default when VS Code's **Editor: Word Wrap**
   (`editor.wordWrap`) setting is on (any value other than `off`). Turn wrapping
   on or off for one tab with **↵ Wrap**, **View > Word Wrap** or `Alt+Z`.
@@ -349,7 +352,11 @@ other, and both are released together with the same version number.
 
 - **Open comparisons in the desktop app:** **Compare Selected in Desktop App**,
   **Open Active Diff in Desktop App**, **Resolve Conflict in Desktop App**, and
-  **Open in Desktop App** in folder tabs. Set `comparecraft.defaultMode` to
+  **Session > Open in Desktop App** in file comparison and merge tabs
+  (**Open in Desktop App** in folder tabs). Save changes first; every side must
+  have a file path, so clipboard and revision-only sides are not supported by
+  this tab action. It opens the saved files with their titles and read-only flags;
+  view settings and merge choices stay in VS Code. Set `comparecraft.defaultMode` to
   `desktop` to open every comparison there. This works in VS Code on your
   computer, in a trusted folder.
 - **Git in a terminal:** **Configure as Git Merge/Diff Tool...** makes `git difftool`

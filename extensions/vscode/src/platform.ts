@@ -11,6 +11,7 @@ import type { ExtensionState } from "./extensionState";
 import type { FileAccess } from "./fileAccess";
 import type { Operation } from "./policy";
 import type { SnapshotSession } from "./snapshots";
+import type { DesktopViewOptions } from "./desktopArgs";
 
 export interface LocatedHelper {
   readonly executable: string;
@@ -34,7 +35,7 @@ export interface DesktopApp {
   /** Lets the user choose the desktop executable (Locate Desktop Executable). */
   locate(): Promise<void>;
   /** Arguments that open `paths` in a specific desktop view. */
-  viewArguments(kind: string, paths: readonly string[]): string[];
+  viewArguments(kind: string, paths: readonly string[], options?: DesktopViewOptions): string[];
 }
 
 /** What the Git commands need from the shared activation. */

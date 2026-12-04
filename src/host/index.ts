@@ -85,6 +85,7 @@ export interface Host {
   readonly folderComparisonOnly?: boolean;
   listFontFamilies?(): Promise<string[]>;
   openDesktopFolder?(): Promise<void>;
+  openDesktopSession?(): Promise<void>;
   invoke: typeof Core.invoke;
   listen: typeof Event.listen;
   ask: typeof Dialog.ask;
@@ -134,6 +135,11 @@ export const folderOps = (): FolderOps => current?.capabilities?.().folderOps ??
 export const openDesktopFolder = (): Promise<void> => {
   const action = host().openDesktopFolder;
   if (!action) return Promise.reject(new Error("Desktop folder launch is unavailable."));
+  return action();
+};
+export const openDesktopSession = (): Promise<void> => {
+  const action = host().openDesktopSession;
+  if (!action) return Promise.reject(new Error("Desktop session launch is unavailable."));
   return action();
 };
 

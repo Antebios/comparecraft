@@ -671,6 +671,9 @@ button.link {
 .tx {
   white-space: pre;
 }
+.no-line-numbers .ln {
+  display: none;
+}
 .trow.filler,
 .mcell.filler,
 .tcell.filler {

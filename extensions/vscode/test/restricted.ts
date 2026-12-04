@@ -71,6 +71,7 @@ async function runChecks(): Promise<void> {
     // Enforced in the extension, not only in the view: a direct write request is refused.
     await assert.rejects(panel.handle("invoke", { cmd: "save_text", args: { path: a, lines: ["changed"], finalNewline: true } }), /Restricted Mode/);
     await assert.rejects(panel.handle("runTool", { index: 0, name: "Record", left: a, right: b, files: [a, b] }), /Restricted Mode/);
+    await assert.rejects(panel.handle("desktopSession", {}), /Restricted Mode/);
     assert.equal(await readFile(a, "utf8"), "one\ntwo\n");
     panel.panel.dispose();
 

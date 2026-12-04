@@ -16,8 +16,16 @@ export function comparisonArguments(request: ComparisonRequest): string[] {
 /** Desktop `-fv` viewer types the extension can request. */
 export const DESKTOP_VIEWS = ["text", "merge", "edit", "patch", "hex", "table", "picture", "folder", "fmerge", "sync"] as const;
 
+export interface DesktopViewOptions {
+  readonly titles?: readonly (string | null)[];
+  readonly readOnly?: readonly boolean[];
+}
+
 /** Opens `paths` in a specific desktop view; unknown kinds let the desktop pick by file type. */
-export function desktopViewArguments(kind: string, paths: readonly string[]): string[] {
+export function desktopViewArguments(kind: string, paths: readonly string[], options: DesktopViewOptions = {}): string[] {
   const viewer = (DESKTOP_VIEWS as readonly string[]).includes(kind) ? [`-fv=${kind}`] : [];
-  return [...viewer, ...comparisonArguments({ sides: paths.map(item => ({ path: item })), solo: false })];
+  return [...viewer, ...comparisonArguments({
+    sides: paths.map((item, index) => ({ path: item, title: options.titles?.[index] ?? undefined, readOnly: options.readOnly?.[index] })),
+    solo: false,
+  })];
 }
