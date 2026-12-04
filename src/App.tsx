@@ -11,8 +11,11 @@ import { ONLINE_MANUAL, pageForView } from "./help/manual";
 import MenuBar, { ShortcutList } from "./components/MenuBar";
 import { PromptHost } from "./components/Prompt";
 import { ReplaceHost } from "./views/folderOps";
-import { ContextMenuHost } from "./components/ContextMenu";
-import { activate, closeAllTabs, closeTab, KIND_LABEL, openSpec, openTab, openWorkspace, restoreWorkspace, saveNamedWorkspace, saveWorkspace, state, tabTitle, type Tab } from "./store";
+import { ContextMenuHost, showContextMenu } from "./components/ContextMenu";
+import {
+  activate, canMoveTabs, closeAllTabs, closeTab, KIND_LABEL, moveTab, moveTabToNewWindow, openMovedTab, openSpec, openTab, openWorkspace,
+  restoreWorkspace, saveNamedWorkspace, saveWorkspace, state, tabTitle, type Tab,
+} from "./store";
 import { promptText } from "./components/Prompt";
 import { WorkspacesDialog } from "./components/WorkspacesDialog";
 import { ModalHost } from "./views/sessionMenu";
@@ -67,6 +70,9 @@ function TabView(props: { tab: Tab }) {
   );
 }
 
+/** How far past the tab bar a dragged tab goes before dropping it opens it in a new window. */
+const TEAR_OFF = 40;
+
 export default function App() {
   createEffect(() => {
     state.active;
@@ -118,6 +124,59 @@ export default function App() {
     activate(ids[(i + (dir === 1 ? 1 : ids.length - 1)) % ids.length]);
   };
   const activeTab = () => state.tabs.find((x) => x.id === state.active);
+
+  // Dragging a tab along the tab bar reorders it; dropping it away from the bar (or outside the
+  // window) moves it to a new window there.
+  const [tabDrag, setTabDrag] = createSignal<{ id: string; x: number; y: number; tear: boolean } | null>(null);
+  function startTabDrag(e: PointerEvent, t: Tab) {
+    if (e.button !== 0 || (e.target as Element).closest(".tab-close")) return;
+    const bar = (e.currentTarget as HTMLElement).parentElement!;
+    const [x0, y0] = [e.clientX, e.clientY];
+    let dragging = false;
+    const tears = (ev: PointerEvent) => {
+      if (!canMoveTabs()) return false;
+      const r = bar.getBoundingClientRect();
+      return ev.clientY < r.top - TEAR_OFF || ev.clientY > r.bottom + TEAR_OFF || ev.clientX < 0 || ev.clientX > window.innerWidth;
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+        dragging = true;
+        // Keeps the pointer events coming once it leaves the window.
+        try {
+          bar.setPointerCapture(e.pointerId);
+        } catch {
+          /* the pointer is already up */
+        }
+      }
+      const tear = tears(ev);
+      setTabDrag({ id: t.id, x: ev.clientX, y: ev.clientY, tear });
+      if (tear) return;
+      // The tab goes before the first other tab whose middle is right of the pointer.
+      const others = [...bar.querySelectorAll<HTMLElement>(".tab[data-tab-id]")].filter((o) => o.dataset.tabId !== t.id);
+      const index = others.findIndex((o) => {
+        const r = o.getBoundingClientRect();
+        return ev.clientX < r.left + r.width / 2;
+      });
+      moveTab(t.id, index < 0 ? others.length : index);
+    };
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      setTabDrag(null);
+      if (dragging && ev.type === "pointerup" && tears(ev)) void moveTabToNewWindow(t.id, { x: ev.screenX, y: ev.screenY });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  }
+  const draggedTab = () => {
+    const d = tabDrag();
+    return d?.tear ? state.tabs.find((x) => x.id === d.id) : undefined;
+  };
   const newSession = (kind: Tab["kind"]) => () => void openTab({ kind, paths: [] });
 
   /** Session › Load Workspace: closes the open tabs and opens the saved ones. */
@@ -168,6 +227,10 @@ export default function App() {
     { id: "next-tab", menu: "Session", group: "tabs", label: "Select Next Tab", keys: "Ctrl+Tab", run: () => cycleTab(1) },
     { id: "prev-tab", menu: "Session", group: "tabs", label: "Select Previous Tab", keys: "Shift+Ctrl+Tab", run: () => cycleTab(-1) },
     {
+      id: "move-tab-new-window", menu: "Session", group: "tabs", label: "Move Tab to New Window", visible: canMoveTabs,
+      enabled: () => !!activeTab(), run: () => { const t = activeTab(); if (t) void moveTabToNewWindow(t.id); },
+    },
+    {
       id: "close-tab", menu: "Session", group: "session", label: "Close Tab", keys: "Ctrl+W",
       enabled: () => !!activeTab(), run: () => { const t = activeTab(); if (t) void requestClose(t); },
     },
@@ -209,7 +272,10 @@ export default function App() {
   onMount(async () => {
     window.addEventListener("keydown", onKey);
     await loadSettings();
-    restoreWorkspace();
+    // A window opened for a tab dragged out of another one shows that tab, not the saved workspace.
+    const moved = canMoveTabs() ? await api.takeMovedTab().catch(() => null) : null;
+    if (moved) openMovedTab(moved);
+    else restoreWorkspace();
     const unlisten = await listen<LaunchSpec>("launch", (e) => void openSpec(e.payload));
     onCleanup(unlisten);
     const win = getCurrentWindow();
@@ -239,8 +305,11 @@ export default function App() {
           {(t) => (
             <div
               class="tab"
-              classList={{ active: state.active === t.id }}
+              classList={{ active: state.active === t.id, dragging: tabDrag()?.id === t.id }}
+              data-tab-id={t.id}
               onMouseDown={(e) => (e.button === 1 ? (e.preventDefault(), void requestClose(t)) : activate(t.id))}
+              onPointerDown={(e) => startTabDrag(e, t)}
+              onContextMenu={(e) => (activate(t.id), showContextMenu(e, t.id, ["move-tab-new-window", "-", "close-tab"]))}
               title={`${KIND_LABEL[t.kind]}\n${t.paths.filter(Boolean).join("\n")}`}
             >
               <span class="tab-kind">{KIND_LABEL[t.kind]}</span>
@@ -301,6 +370,14 @@ export default function App() {
       </Show>
       <Show when={dialog() === "profiles"}>
         <ProfilesDialog onClose={() => setDialog(null)} onDone={notify} />
+      </Show>
+      <Show when={draggedTab()}>
+        {(t) => (
+          <div class="tab-ghost" style={{ left: `${tabDrag()!.x + 14}px`, top: `${tabDrag()!.y + 14}px` }}>
+            <span class="tab-title">{tabTitle(t())}</span>
+            <span class="muted">Move to new window</span>
+          </div>
+        )}
       </Show>
       <Show when={toast()}>
         <div class="toast" onClick={() => setToast("")}>{toast()}</div>

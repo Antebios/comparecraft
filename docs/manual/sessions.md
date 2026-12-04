@@ -17,7 +17,7 @@ CompareCraft keeps the 50 most recent sessions. Older ones are removed automatic
 
 - **Session > New Session** opens an empty comparison of the kind you choose: **Folder Compare**, **Folder Sync**, **Folder Merge**, **Text Compare**, **Text Merge**, **Table Compare**, **Hex Compare** or **Picture Compare**.
 - **Session > New Tab** (`Ctrl+T`) and **Session > Home** (`Alt+Home`) show the Home view, where you can start a comparison or open a saved one.
-- **Session > New Window** opens a second CompareCraft window.
+- **Session > New Window** opens a second CompareCraft window. **Session > Move Tab to New Window** (or dragging a tab off the tab bar) moves the current comparison to one; see [Work with tabs](getting-started.md#work-with-tabs).
 
 ## Save a session
 

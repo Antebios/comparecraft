@@ -141,6 +141,8 @@ Every comparison opens in its own tab. Each tab shows the kind of view, the sess
 - Press `Ctrl+T` (**Session > New Tab**) to go to the Home view and start another comparison.
 - Press `Ctrl+Tab` and `Shift+Ctrl+Tab` to switch to the next or previous tab.
 - Click a tab's **✕**, middle-click the tab, or press `Ctrl+W` to close it.
+- Drag a tab along the tab bar to reorder the tabs.
+- Drag a tab off the tab bar and drop it anywhere else (outside the window, too) to move it to a new window there. Right-clicking a tab, or **Session > Move Tab to New Window**, does the same. The tab keeps its paths and settings; unsaved changes stay behind, so CompareCraft asks first when there are any.
 
 How tabs open and close can be changed on the [Tabs page of the Options](options.md#tabs).
 
