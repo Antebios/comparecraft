@@ -55,12 +55,41 @@ export interface Rules {
   neverAlignDiffs?: boolean;
   /** Text treated as equivalent when aligning ("Replacement…"); such differences are unimportant. */
   replacements?: Replacement[];
+  /** Reusable comparison-only environment and section rules; original text is never changed. */
+  textRules?: TextRule[];
 }
 
 export interface Replacement {
   from: string;
   to: string;
   regex?: boolean;
+}
+
+export interface TextRuleBase {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+export type TextRule =
+  | (TextRuleBase & { type: "tokens"; values: string[]; mode: "wholeToken" | "substring"; ignoreCase: boolean })
+  | (TextRuleBase & { type: "regex"; pattern: string; ignoreCase: boolean })
+  | (TextRuleBase & { type: "lines"; pattern: string; ignoreCase: boolean })
+  | (TextRuleBase & { type: "blocks"; startPattern: string; endPattern: string; ignoreCase: boolean });
+
+export interface TextRuleProfile {
+  id: string;
+  name: string;
+  revision: number;
+  rules: TextRule[];
+}
+
+export interface TextRuleLibrary {
+  schemaVersion: number;
+  revision: number;
+  profiles: TextRuleProfile[];
+  /** False in VS Code hosts that use extension-local state instead of the native shared file. */
+  shared?: boolean;
 }
 
 export const defaultRules = (): Rules => ({
@@ -363,6 +392,8 @@ export interface Session {
   saved: boolean;
   /** Locked sessions are not overwritten by Save Session. */
   locked?: boolean;
+  /** VS Code: the machine that saved a session of another machine ("SSH: build-box"), whose paths are its own. */
+  savedOn?: string;
 }
 
 export const api = {
@@ -372,6 +403,13 @@ export const api = {
   saveText: (f: { path: string; lines: string[]; encoding: string; bom: boolean; eol: string; finalNewline: boolean; backup: boolean; backupKind?: string; backupDir?: string | null }) =>
     invoke<PathInfo>("save_text", f),
   diffTexts: (left: string[], right: string[], rules: Rules) => invoke<DiffResult>("diff_texts", { left, right, rules }),
+  validateTextRules: (rules: Rules) => invoke<void>("validate_text_rules", { rules }),
+  loadTextRuleProfiles: (path?: string) =>
+    invoke<TextRuleLibrary>("load_text_rule_profiles", { path: path || null }),
+  saveTextRuleProfile: (path: string | undefined, expectedRevision: number, profile: TextRuleProfile) =>
+    invoke<TextRuleLibrary>("save_text_rule_profile", { path: path || null, expectedRevision, profile }),
+  deleteTextRuleProfile: (path: string | undefined, expectedRevision: number, id: string) =>
+    invoke<TextRuleLibrary>("delete_text_rule_profile", { path: path || null, expectedRevision, id }),
   mergeTexts: (base: string[], left: string[], right: string[], rules: Rules) =>
     invoke<MergeResult>("merge_texts", { base, left, right, rules }),
   compareFolders: (left: string, right: string, options: FolderOptions, requestId?: string) =>
@@ -461,7 +499,19 @@ export interface ShellStatus {
   warnings?: string[];
 }
 
+/** URI strings ("vscode-vfs://github/owner/repo/a.ts") name resources of virtual workspaces in VS Code. A
+ * Windows drive ("C:") has a one-letter "scheme", so file-system paths never match. */
+const isUri = (p: string) => /^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(p);
+
 export function basename(p: string): string {
+  if (isUri(p)) {
+    const last = p.replace(/[?#].*$/, "").split("/").filter(Boolean).pop() ?? p;
+    try {
+      return decodeURIComponent(last);
+    } catch {
+      return last;
+    }
+  }
   const parts = p.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? p;
 }
@@ -477,6 +527,7 @@ export function dirname(p: string): string {
 
 export function joinPath(root: string, rel: string): string {
   if (!rel) return root;
+  if (isUri(root)) return `${root.replace(/\/+$/, "")}/${rel.split("/").map(encodeURIComponent).join("/")}`;
   const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
   return root.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
 }

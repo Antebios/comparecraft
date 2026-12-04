@@ -1,4 +1,4 @@
-import { ask, folderComparisonOnly, message } from "../host";
+import { ask, canOpenDesktop, isEmbedded, message, openDesktopSession, reportsAvailable } from "../host";
 import { createSignal, Show, type JSX } from "solid-js";
 import { api, dirname, type ReportRequest } from "../api";
 import type { Command } from "../commands";
@@ -72,6 +72,19 @@ export async function saveSession(tab: Tab, notify?: (m: string) => void): Promi
 export function sessionCommands(o: SessionMenuOptions): Command[] {
   const t = o.tab;
   const cmds: Command[] = [
+    {
+      id: "desktop-session", menu: "Session", group: "using", label: "Open in Desktop App",
+      visible: () => isEmbedded() && canOpenDesktop() && !["folder", "sync"].includes(t().kind),
+      enabled: () => t().paths.length > 0 && t().paths.every(Boolean),
+      run: async () => {
+        try {
+          if (o.dirty?.()) throw new Error("Save the changes in this comparison before opening it in the desktop app.");
+          await openDesktopSession();
+        } catch (e) {
+          await errorBox(e);
+        }
+      },
+    },
     { id: "save-session", menu: "Session", group: "session", label: "Save Session", keys: "Shift+Ctrl+S", enabled: () => t().paths.some(Boolean), run: () => saveSession(t(), o.notify) },
     { id: "save-session-as", menu: "Session", group: "session", label: "Save Session As…", enabled: () => t().paths.some(Boolean), run: () => saveSessionAs(t(), o.notify) },
     {
@@ -96,9 +109,10 @@ export function sessionCommands(o: SessionMenuOptions): Command[] {
     },
   ];
   const r = o.report;
-  if (r && !(folderComparisonOnly() && t().kind === "folder"))
+  if (r)
     cmds.push({
       id: "session-report", menu: "Session", group: "report", label: `${o.title} Report…`,
+      visible: reportsAvailable,
       enabled: () => (r.enabled ? r.enabled() : t().paths.some(Boolean)),
       run: () => showModal(() => <ReportDialog kind={r.kind} title={tabTitle(t())} request={r.request} columns={r.columns?.()} onClose={closeModal} />),
     });

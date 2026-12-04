@@ -63,6 +63,8 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   const vpBot = useViewport(() => bottom);
   const wordWrap = () => (tab().options.wordWrap as boolean | undefined) ?? settings.textWordWrap;
   const toggleWordWrap = () => updateTab(tab().id, { options: { ...tab().options, wordWrap: !wordWrap() } });
+  const lineNumbers = () => tab().options.lineNumbers !== false;
+  const toggleLineNumbers = () => updateTab(tab().id, { options: { ...tab().options, lineNumbers: !lineNumbers() } });
   const wrapOf = (m: ReturnType<typeof useWrapMetrics>) =>
     createMemo(() => wrapper(wordWrap() && m.cols() ? { cols: m.cols(), tabSize: settings.tabSize, font: m.font(), charW: m.charW() } : null));
   const metrics = [useWrapMetrics(() => rulerTop), useWrapMetrics(() => rulerBot)];
@@ -84,7 +86,8 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     const errs: string[] = [];
     if (isEmbedded() && outputPath()) {
       try {
-        setOutFile(await api.loadText(outputPath()));
+        // A merge into a new file (Folder Merge output) has nothing to load yet.
+        setOutFile((await api.pathInfo(outputPath())).exists ? await api.loadText(outputPath()) : null);
       } catch (e) {
         setOutFile(null);
         setMessage(`Cannot read the result file: ${errText(e)}`);
@@ -319,6 +322,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     { id: "next-conflict", menu: "Search", group: "conflict", label: "Next Conflict Section", keys: "Alt+N", run: () => nav(1, true) },
     { id: "prev-conflict", menu: "Search", group: "conflict", label: "Previous Conflict Section", keys: "Alt+P", run: () => nav(-1, true) },
     { id: "word-wrap", menu: "View", group: "wrap", label: "Word Wrap", keys: "Alt+Z", checked: wordWrap, run: toggleWordWrap },
+    { id: "line-numbers", menu: "View", group: "wrap", label: "Line Numbers", checked: lineNumbers, run: toggleLineNumbers },
   ]);
 
   function setPath(i: number, p: string) {
@@ -373,6 +377,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   return (
     <div
       class="view"
+      classList={{ "no-line-numbers": !lineNumbers() }}
       ref={(el) => dropTarget(el, sideDrop({
         el: () => el, folders: false, sides: 3, apply: setInputs,
         // The panes show left, base and right from left to right.

@@ -7,7 +7,7 @@ import { fixedLayout, layoutRange, PROBE, rowLayout, useWrapMetrics, wrapper } f
 import { mapOffset, ordered, type TextPos, type TextSel } from "../textSelection";
 import { dropTarget, sideDrop } from "../fileDrop";
 import { showContextMenu } from "../components/ContextMenu";
-import { externalCommands, shellWords } from "../components/external";
+import { externalCommands, openWithTools, type OpenWithTool } from "../components/external";
 import FindBar from "../components/FindBar";
 import { promptText } from "../components/Prompt";
 import { displayKeys, registerCommands, type Command, type MenuRef } from "../commands";
@@ -62,7 +62,7 @@ function normCuts(cs: Cut[], nl: number, nr: number): Cut[] {
 /** Compares each manually aligned segment separately and joins the results. */
 async function diffSegments(l: string[], r: string[], rules: Rules, cs: Cut[]): Promise<DiffResult> {
   const pts = normCuts(cs, l.length, r.length);
-  if (!pts.length) return api.diffTexts(l, r, rules);
+  if (!pts.length || rules.textRules?.some((rule) => rule.enabled && rule.type === "blocks")) return api.diffTexts(l, r, rules);
   const b = [{ l: 0, r: 0 }, ...pts, { l: l.length, r: r.length }];
   const parts = await Promise.all(b.slice(1).map((e, i) => api.diffTexts(l.slice(b[i].l, e.l), r.slice(b[i].r, e.r), rules)));
   const out: DiffResult = { rows: [], hunks: [], important: 0, unimportant: 0, sameLines: 0, identical: true };
@@ -117,6 +117,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const [dirty, setDirty] = createSignal<[boolean, boolean]>([false, false]);
   const [errors, setErrors] = createSignal<[string, string]>(["", ""]);
   const [rules, setRules] = createSignal<Rules>({ ...defaultRules(), ...((tab().options.rules as Rules) ?? {}) });
+  const [ruleProfile, setRuleProfile] = createSignal<{ id: string; revision: number } | null>((tab().options.textRuleProfile as { id: string; revision: number } | undefined) ?? null);
   const [ignoreUnimportant, setIgnoreUnimportant] = createSignal((tab().options.ignoreUnimportant as boolean) ?? false);
   const [result, setResult] = createSignal<DiffResult | null>(null);
   const [filter, setFilter] = createSignal<Filter>("all");
@@ -159,6 +160,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const vp = useViewport(() => paneL);
   const wordWrap = () => (tab().options.wordWrap as boolean | undefined) ?? settings.textWordWrap;
   const toggleWordWrap = () => updateTab(tab().id, { options: { ...tab().options, wordWrap: !wordWrap() } });
+  const lineNumbers = () => tab().options.lineNumbers !== false;
+  const toggleLineNumbers = () => updateTab(tab().id, { options: { ...tab().options, lineNumbers: !lineNumbers() } });
   const metrics = [useWrapMetrics(() => rulerL), useWrapMetrics(() => rulerR)];
   const wrapOf = (s: Side) =>
     createMemo(() => {
@@ -241,6 +244,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         const res = applyIgnored(await diffSegments(l, r, rules(), cuts()), l, r);
         if (t === token) {
           setResult(res);
+          setMessage(rules().textRules?.some((rule) => rule.enabled && rule.type === "blocks") && cuts().length
+            ? "Manual alignment cuts are bypassed while block rules are active."
+            : "");
           publish(textStatus(res));
           if (goFirst && res.hunks.length) {
             goFirst = false;
@@ -341,6 +347,12 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   createEffect(on(rules, (r) => {
     updateTab(tab().id, { options: { ...tab().options, rules: r } });
     recompute();
+  }, { defer: true }));
+  createEffect(on(ruleProfile, (profile) => {
+    const options = { ...tab().options };
+    if (profile) options.textRuleProfile = profile;
+    else delete options.textRuleProfile;
+    updateTab(tab().id, { options });
   }, { defer: true }));
   createEffect(on(ignoreUnimportant, (v) => updateTab(tab().id, { options: { ...tab().options, ignoreUnimportant: v } }), { defer: true }));
   createEffect(() => updateTab(tab().id, { dirty: dirty()[0] || dirty()[1] }));
@@ -1150,12 +1162,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   }
 
   /** User-defined Open With applications (%1 / %2 = left / right file, %F = both). */
-  function runOpenWith(command: string) {
+  function runOpenWith(tool: OpenWithTool) {
     const [p1, p2] = [tab().paths[0] ?? "", tab().paths[1] ?? ""];
-    const files = [p1, p2].filter(Boolean);
-    const words = shellWords(command).flatMap((w) => (w === "%F" ? files : [w.replaceAll("%1", p1).replaceAll("%2", p2).replaceAll("%F", files.join(" "))]));
-    if (!words.length) return;
-    api.spawnCommand(words[0], words.slice(1)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
+    tool.run(p1, p2, [p1, p2].filter(Boolean)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
   }
 
   const sidePath = () => tab().paths[selSide()] || undefined;
@@ -1205,8 +1214,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
       id: "open-with", menu: "File", group: "open", label: "Open With",
       submenu: () => [
         "open-default", "reveal", "-", "ow-edit", "ow-patch",
-        ...(settings.openWith.length ? ["-" as const] : []),
-        ...settings.openWith.map((a, i): Command => ({ id: `ow-user-${i}`, menu: "File", label: a.name, run: () => runOpenWith(a.command) })),
+        ...(openWithTools().length ? ["-" as const] : []),
+        ...openWithTools().map((t, i): Command => ({ id: `ow-user-${i}`, menu: "File", label: t.name, run: () => runOpenWith(t) })),
       ],
       run: () => {},
     },
@@ -1262,6 +1271,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     filterCmd("context", "Show Context"),
     filterCmd("same", "Show Same"),
     { id: "word-wrap", menu: "View", group: "wrap", label: "Word Wrap", keys: "Alt+Z", checked: wordWrap, run: toggleWordWrap },
+    { id: "line-numbers", menu: "View", group: "wrap", label: "Line Numbers", checked: lineNumbers, run: toggleLineNumbers },
     { id: "ignore-unimp", menu: "View", group: "rules", label: "Ignore Unimportant Differences", checked: ignoreUnimportant, run: () => setIgnoreUnimportant(!ignoreUnimportant()) },
   ]);
   const k = (id: string) => {
@@ -1398,14 +1408,14 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     return (
       <div
         class="tpane"
-        classList={{ wrapped: wordWrap() }}
+        classList={{ wrapped: wordWrap(), "no-line-numbers": !lineNumbers() }}
         id={`text-pane-${tab().id}-${s}`}
         ref={(el) => (s === 0 ? (paneL = el) : (paneR = el))}
         onScroll={(e) => onScroll(e.currentTarget, s === 0 ? paneR : paneL)}
       >
         <div
           class="tpane-inner"
-          style={{ height: `${layout().total * editorRowHeight()}px`, width: wordWrap() ? "100%" : `calc(${(s === 0 ? maxL() : maxR()) + 2}ch + 82px)` }}
+          style={{ height: `${layout().total * editorRowHeight()}px`, width: wordWrap() ? "100%" : `calc(${(s === 0 ? maxL() : maxR()) + 2}ch + ${lineNumbers() ? 82 : 24}px)` }}
         >
           <div class="wrap-ruler" aria-hidden="true" ref={(el) => (s === 0 ? (rulerL = el) : (rulerR = el))}>
             <span class="gut" />
@@ -1597,7 +1607,14 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         />
       </Show>
       <Show when={showRules()}>
-        <RulesPanel rules={rules()} onChange={setRules}>
+        <RulesPanel
+          rules={rules()}
+          onChange={setRules}
+          validate={api.validateTextRules}
+          profilePath={settings.textRuleLibraryPath}
+          profileRef={ruleProfile()}
+          onProfileChange={setRuleProfile}
+        >
           <label>
             <input type="checkbox" checked={backup()} onChange={(e) => setBackup(e.currentTarget.checked)} /> Create backup on save
           </label>
@@ -1679,6 +1696,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         {(r) => (
           <ReplacementDialog
             initial={r()}
+            rules={rules()}
+            validate={api.validateTextRules}
             onClose={() => setReplacing(null)}
             onOk={(rep) => {
               setReplacing(null);

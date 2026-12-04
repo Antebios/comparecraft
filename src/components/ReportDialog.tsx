@@ -1,4 +1,4 @@
-import { save as saveDialog, writeText, openPath } from "../host";
+import { isEmbedded, save as saveDialog, writeText, openPath } from "../host";
 import { createSignal, For, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { api, type ReportRequest, type ReportSpec } from "../api";
@@ -145,7 +145,10 @@ export function ReportDialog(props: {
   onClose: () => void;
 }) {
   const k = props.kind;
-  const [s, set] = createStore<State>(loadState(k, props.columns));
+  // VS Code can't print: embedded reports are HTML (to view in a browser and print there) or plain text.
+  const printing = !isEmbedded();
+  const initial = loadState(k, props.columns);
+  const [s, set] = createStore<State>(!printing && initial.output === "printer" ? { ...initial, output: "html" } : initial);
   const [title, setTitle] = createSignal(props.title);
   const [msg, setMsg] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -186,8 +189,9 @@ export function ReportDialog(props: {
   const browser = () =>
     run("Generating", async () => {
       const p = await api.makeReport(props.request(), spec(), "browser");
-      await openPath(p);
-      setMsg("Report opened in the browser.");
+      // Embedded hosts show the report themselves (a browser locally, a tab in remote windows).
+      if (p) await openPath(p);
+      setMsg(p ? "Report opened in the browser." : "Report opened.");
     });
   const printPreview = () =>
     run("Generating", async () => {
@@ -294,7 +298,7 @@ export function ReportDialog(props: {
           <legend>Output options:</legend>
           <div class="report-out">
             <div class="report-out-kinds">
-              {radio("output", "printer", "Printer", plainOnly)}
+              <Show when={printing}>{radio("output", "printer", "Printer", plainOnly)}</Show>
               {radio("output", "html", "HTML report", plainOnly)}
               {radio("output", "plain", "Plain text", plainOnly)}
             </div>

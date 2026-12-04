@@ -6,6 +6,30 @@
 folder panels now open inside VS Code with a folder-capable helper.
 Phases B-E remain future work; no remote support or folder mutations were enabled.
 
+**Update 2026-11-28:** the [host support work](host-support-plan.md) on
+`feature/vscode-workspaces` delivered most of Phases C and D for comparison-only
+folders: the extension runs in the workspace extension host with a helper
+bundled for that host, resources keep their URI identity, and folder panels
+work in Remote-SSH and Dev Containers windows (verified), in Restricted Mode,
+and for virtual workspaces from bounded copies. What Phase D still needs is
+listed under that phase. Phases B and E (folder mutations) remain future work.
+
+**Update: Copy to Right/Left.** Folder panels now copy files and folders from one
+compared folder into the other, the first folder mutation (part of Phases B and E).
+The extension host performs it on the folders' own disk, locally and in remote
+windows; the helper stays read-only. See [Copy to Right/Left](#copy-to-rightleft-delivered)
+for the prerequisites it meets. Move, delete, rename, touch, synchronization and
+the other Phase B operations remain future work.
+
+**Update 2026-11-29: Phases B and E delivered.** Folder panels now offer the
+desktop app's folder operations in every environment: copy and move (to the
+other side or another folder), delete, rename, new folder, touch, attributes,
+Folder Sync, Folder Merge, reports, snapshots and external Open With tools,
+locally, in remote windows, in virtual workspaces and in VS Code for the Web
+(without the helper, on folders listed through VS Code and compared by the
+WebAssembly engine). See [Phases B and E (delivered)](#phases-b-and-e-delivered)
+and the decisions in [decisions.md](decisions.md#host-support).
+
 This is the portable source of truth for continuing the planning session on
 another computer or in another agent session. It complements, rather than
 replaces, the existing extension [plan](plan.md), [handoff](handoff.md) and
@@ -39,7 +63,7 @@ comparison implementation or broaden the extension's current environment support
 | --- | --- |
 | REQ-001 | Open two local folders inside VS Code through existing compare, folder-picker, parent-folder and remembered-left commands in embedded mode. |
 | REQ-002 | Reuse folder tree/gutter, selection, filters, folder modes, navigation, comparison settings, refresh and CRC/Binary/Rules-based presets. |
-| REQ-003 | Folder panels are comparison-only: no copy/move/delete/rename/touch, synchronization, folder merge, reports, snapshots or external Open With commands. Explicit desktop launch remains available. |
+| REQ-003 | Folder panels are comparison-only: no copy/move/delete/rename/touch, synchronization, folder merge, reports, snapshots or external Open With commands. Explicit desktop launch remains available. *Since amended: the folder operations are available where the host allows them; see [Phases B and E (delivered)](#phases-b-and-e-delivered).* |
 | REQ-004 | Open normal editable embedded file comparisons from folder rows; parent gutter results reflect saved disk contents, never unsaved editor text. |
 | REQ-005 | Persist presets/settings and named folder sessions in VS Code-specific storage, separate from desktop; restore panels after window reload. |
 | REQ-006 | Preserve local/trusted-workspace restrictions, read-only backend behavior, explicit errors, capability negotiation and bounded protocol messages. |
@@ -66,7 +90,7 @@ them at the host boundary. Retain current local/trust guards.
 desktop/file regressions pass. Capable helpers open folders without the
 unsupported prompt; persistence, errors and disk verdicts are accurate.
 
-### Phase B: full local folder workflows (future)
+### Phase B: full local folder workflows (delivered; see below)
 
 Add copy, move, delete, rename and synchronization. Decide separately whether
 folder merge, snapshots, reports and external commands accompany or follow this
@@ -84,7 +108,96 @@ Prerequisites:
 **Exit gate:** isolated local runtime tests verify deliberate destructive
 operations, permissions, dirty/changed files, partial failures and recovery UX.
 
-### Phase C: authority-aware remote foundations (future)
+### Copy to Right/Left (delivered)
+
+Folder panels offer **Copy to Right**, **Copy to Left** and **Copy to Side…** (row
+menu, toolbar, Ctrl+R/Ctrl+L) with the desktop app's dialogs: Copy to Side (with
+*Don't show again*) and Confirm File Replace for newer targets. How it meets the
+Phase B prerequisites (this first version; [Phases B and E](#phases-b-and-e-delivered)
+generalized it: `folderActions.ts`, policy operation `files`, capability `folderOps`):
+
+- **Capability:** policy operation `copy`, allowed for files on the extension
+  host's disk (VS Code desktop and remote windows) in a trusted workspace; refused
+  in Restricted Mode (trusting fixes it), for virtual resources and in browser VS
+  Code. Panels receive it as `folderCopy` (folder panels only) and the shared view
+  shows the copy commands only while it is true (`canCopyFolderItems`); otherwise
+  Ctrl+R and Ctrl+L still reach VS Code.
+- **Validated paths:** the host accepts only `copy` actions, each from inside one
+  folder of the panel's latest comparison into the other, never between
+  overlapping items; `item_info` answers only for paths inside those folders.
+  The copier (now [folderActions.ts](../../extensions/vscode/src/folderActions.ts)) refuses
+  targets whose existing folders resolve outside the receiving folder, never
+  writes through a symbolic link, and refuses linked source folders.
+- **No deletion:** copies merge into existing folders and replace files, as in the
+  desktop app, but never replace a file with a folder or a folder with a file, so
+  trash and backups aren't needed; requested backups are refused.
+- **Dirty documents:** an item whose source or target contains unsaved VS Code
+  documents or unsaved CompareCraft sides is refused; nothing is saved implicitly.
+- **Fidelity:** copies keep permissions and modification times (set to the middle
+  of the source's millisecond, which Node 20 would otherwise lose about half the
+  time), so the next comparison shows them as the same.
+- **Partial success and cancellation:** each item succeeds or fails on its own and
+  the view reports failures and refreshes; copies that take longer than a second
+  show a cancellable notification.
+
+Evidence: extension unit tests (policy, validation, the copier on disk with
+symbolic links and Node 20 timestamps), integration tests in VS Code (copies the
+helper then compares as the same with zero time tolerance, refusals, unsaved
+files, and the actual webview's row menu copying a file), Restricted Mode and
+virtual workspace refusals, the remote smoke test (copies on the remote host) and
+shared UI tests. Not included at the time: Copy to Folder (targets outside the
+compared folders), copies for virtual workspaces, backups, and every other Phase B
+operation; all of these followed.
+
+### Phases B and E (delivered)
+
+Delivered on `feature/vscode-workspaces` on 2026-11-29, in every environment
+(local, Remote-SSH, WSL, Dev Containers and other remotes, virtual workspaces,
+VS Code for the Web):
+
+- **Operations:** Copy and Move to Side or to Folder, Delete (with Delete
+  Permanently), Rename, New Folder, Touch and Attributes, with the desktop app's
+  dialogs, run by the extension host on the folders' file system
+  ([folderActions.ts](../../extensions/vscode/src/folderActions.ts) with disk and
+  provider storages). The helper stays read-only.
+- **Capabilities:** policy operation `files` (trusted workspaces); the panel's
+  `folderOps` capability tells the view which commands it may show (`change`,
+  `trash`, `times`, `attributes`, `windows`, `sync`, `merge`, `snapshots`) and the
+  host enforces every request.
+- **Prerequisites met:** paths validated against the compared folders, and other
+  targets only when chosen in the panel's VS Code dialog or confirmed; no writes
+  through symbolic links; unsaved items refused; desktop previews and replace
+  confirmations; backups (`comparecraft.backups.*`); trash per host (VS Code's
+  trash, Windows Recycle Bin through PowerShell, WSL `/mnt` items to the Windows
+  Recycle Bin, XDG home trash) or a question before deleting permanently;
+  per-item results, cancellation and refresh.
+- **Folder Sync and Merge:** the helper's `folder.planSync` and `folder.merge`
+  (or the WebAssembly tree methods) plan; the panel runs the plan as file
+  operations.
+- **Reports and snapshots:** the helper's `report.make` and `folder.snapshot`
+  (or `report.makeData` and `folder.snapshotTree`); files are written only where
+  the panel's Save dialog was answered.
+- **External tools:** `comparecraft.externalTools` (machine scope), run without a
+  shell on the extension host's computer for the panel's files.
+
+Evidence: extension unit tests, VS Code integration tests (including Restricted
+Mode, virtual workspaces and the WebAssembly engine without a helper), the
+browser suite, shared UI tests, Rust tests (including parity of the WebAssembly
+trees with the disk comparisons and of `report.makeData` with `report.make`), and
+`npm run test:remote` over Remote-SSH and Dev Containers (file operations with the
+XDG trash and with a bind-mounted workspace that has none, sync, merge, snapshots,
+reports, external tools). WSL, Remote-SSH to Windows hosts and openvscode-server
+have manual checklists in [handoff-host-support.md](handoff-host-support.md#manual-checklists).
+
+### Phase C: authority-aware remote foundations (delivered by host support)
+
+Delivered: workspace extension placement, helper per owning machine (bundled in
+platform packages), URI identity for non-`file` resources, remote drops mapped
+to remote paths, desktop launch and OS reveal refused remotely. Saved sessions
+record their machine (remote kind, host name, WSL distribution or dev container
+workspace folder; remote extension hosts can't see the remote authority) and
+lists label other machines' sessions. Cross-authority comparisons are not
+designed.
 
 Do not simply remove remote guards. First design resource identity and execution:
 
@@ -105,7 +218,15 @@ Do not simply remove remote guards. First design resource identity and execution
 **Exit gate:** resource identities and execution locations are explicit and
 tested, with local behavior preserved.
 
-### Phase D: remote comparison-only support (future)
+### Phase D: remote comparison-only support (partly delivered by host support)
+
+Verified 2026-11-28 by `npm run test:remote` (see
+[handoff-host-support.md](handoff-host-support.md)): Remote-SSH and Dev Containers
+windows scan remote folders with the bundled helper; since 2026-11-29 the same
+test also runs every folder operation, sync, merge, snapshots, reports and
+external tools there. Still to verify in real environments: saved-disk child
+verdicts, session restoration and reconnect UX remotely, and WSL (needs Windows;
+see the [WSL checklist](handoff-host-support.md#wsl-h019)).
 
 Proposed incremental rollout, with a real-environment gate for each:
 
@@ -118,7 +239,7 @@ Proposed incremental rollout, with a real-environment gate for each:
 
 **Exit gate per environment:** actual remote extension-host tests prove folder
 comparison, filters/presets, saved-disk child verdicts, storage/restoration and
-reconnect UX. Keep mutations disabled for comparison-only authorities.
+reconnect UX.
 
 ### Phase E: full remote workflows (eventual target)
 
@@ -126,6 +247,16 @@ Combine validated Phase B operations with Phase D authorities. Enable
 copy/move/delete/rename/synchronization per environment only after verifying
 remote permissions, dirty files, stale sources/destinations, backup/trash,
 partial execution and interrupted connections.
+
+Delivered for **Copy to Right/Left**: the extension host runs on the remote
+computer, so a copy is an operation on that computer's own disk, never a transfer
+between computers. `npm run test:remote` copies a file in Remote-SSH and Dev
+Containers windows; WSL still needs a Windows check. Like an interrupted desktop
+copy, a connection lost mid-copy can leave a partial copy; a refresh shows it.
+
+Delivered for every operation on 2026-11-29 ([Phases B and E](#phases-b-and-e-delivered)):
+each runs on the computer that has the files, never as a transfer between
+computers, and deletes use that computer's recycle bin or ask first.
 
 Use explicit capabilities and confirmations. Local operation success is not
 evidence of remote safety. Cross-host copy/sync, remote external apps and desktop
@@ -490,14 +621,21 @@ unimplemented and require separately approved scope.
    or absolute build paths.
 4. Rebuild the helper and webview/extension, then repeat relevant checks on that
    machine. Point development User settings to the new machine's helper.
-5. Preserve Phase A local/comparison-only boundaries during maintenance.
+5. Preserve the [host policy](host-support-plan.md) (`src/policy.ts`) during
+   maintenance: every folder mutation stays behind its capability, trust and
+   approval checks in each environment.
 6. Record new validation results, deviations and blockers here.
-7. Obtain independent approval before starting Phases B-E.
+7. Phases B, C and E are delivered and Phase D partly (see
+   [Phases B and E](#phases-b-and-e-delivered) and
+   [Phase D](#phase-d-remote-comparison-only-support-partly-delivered-by-host-support)).
+   Finish Phase D's real-environment checks, and obtain approval before starting
+   new folder scope.
 
 Suggested resume prompt:
 
-> Read docs/vscode-extension/folder-comparison-roadmap.md and inspect the branch.
-> Phase A is implemented. Preserve its local, comparison-only boundaries and
-> desktop preset/border work. Rebuild and verify on this machine, then propose
-> the next requested phase for approval. Do not enable remote or folder mutations
-> without separately approved scope.
+> Read docs/vscode-extension/folder-comparison-roadmap.md and
+> docs/vscode-extension/handoff-host-support.md, and inspect the branch. Folder
+> panels, folder operations, sync, merge, reports and snapshots work in every
+> environment the host policy allows; Phase D's real-environment checks remain.
+> Preserve the policy checks and the desktop preset/border work. Rebuild and
+> verify on this machine, then propose the next requested change for approval.

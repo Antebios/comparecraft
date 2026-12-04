@@ -1,4 +1,4 @@
-import { api } from "../api";
+import { api, type Session } from "../api";
 import { displayKeys, type Command, type MenuRef } from "../commands";
 import { activate, openSession, type Tab } from "../store";
 import { Btn } from "./common";
@@ -10,11 +10,15 @@ export function dropDown(button: Element, scope: string, items: MenuRef[]) {
   showContextMenu(new MouseEvent("contextmenu", { clientX: r.left, clientY: r.bottom }), scope, items);
 }
 
-/** Lists the saved sessions of this view's kind; picking one opens it. */
+/** Lists the saved sessions of this view's kind; picking one opens it. Other machines' sessions (VS Code) come last. */
 export async function sessionsMenu(button: Element, tab: Tab) {
-  const list = (await api.listSessions().catch(() => [])).filter((s) => s.saved && s.kind === tab.kind).sort((a, b) => a.name.localeCompare(b.name));
-  const items: Command[] = list.length
-    ? list.map((s) => ({ id: `sess-${s.id}`, menu: "Session", label: s.name, run: () => openSession(s) }))
+  const list = (await api.listSessions().catch(() => [])).filter((s) => s.saved && s.kind === tab.kind);
+  const byName = (a: Session, b: Session) => a.name.localeCompare(b.name);
+  const mine = list.filter((s) => !s.savedOn).sort(byName);
+  const others = list.filter((s) => s.savedOn).sort((a, b) => a.savedOn!.localeCompare(b.savedOn!) || byName(a, b));
+  const item = (s: Session): Command => ({ id: `sess-${s.id}`, menu: "Session", label: s.savedOn ? `${s.name} (${s.savedOn})` : s.name, run: () => openSession(s) });
+  const items: MenuRef[] = list.length
+    ? [...mine.map(item), ...(mine.length && others.length ? ["-" as const] : []), ...others.map(item)]
     : [{ id: "sess-none", menu: "Session", label: "(No saved sessions)", enabled: () => false, run: () => {} }];
   dropDown(button, tab.id, items);
 }

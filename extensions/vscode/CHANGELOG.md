@@ -4,6 +4,55 @@ The extension is released together with the CompareCraft desktop app and uses
 the same version numbers. Earlier changes are listed in the
 [GitHub releases](https://github.com/Antebios/comparecraft/releases).
 
+## Unreleased
+
+### Added
+
+- CompareCraft works in remote windows (Remote - SSH, WSL, Dev Containers):
+  comparisons, folder comparisons and Git commands run on the remote computer.
+- Restricted Mode: comparisons open read-only. Saving, Git commands and the
+  desktop app become available when you trust the folder, without reopening tabs.
+- Virtual workspaces, such as a GitHub repository opened without cloning: files
+  are compared and saved through VS Code, and folders are compared from a
+  temporary copy (up to 20,000 files and 512 MB).
+- VS Code for the Web (vscode.dev, github.dev): text, Hex, Table and Picture
+  comparisons, folder comparisons, Folder Sync and Merge, snapshots and reports
+  with CompareCraft's WebAssembly engine.
+- The extension package for each platform includes the comparison helper, so
+  the desktop app is now optional. Other platforms compare files and folders
+  with the WebAssembly engine.
+- Folder comparisons in VS Code offer the desktop app's file operations in every
+  environment: copy and move to the other side or another folder, delete, rename,
+  new folder, touch and attributes. Copies keep their modification times on disk;
+  replaced files can be backed up (`comparecraft.backups.*`). Changing files needs
+  a trusted folder.
+- Delete uses the recycle bin of the computer the files are on: VS Code's trash
+  locally, the Recycle Bin on Windows hosts, the Windows Recycle Bin for WSL's
+  Windows drives, and the home folder's trash on Linux hosts. Elsewhere it asks
+  before deleting permanently.
+- Folder Sync (**CompareCraft: Synchronize Folders...**) and Folder Merge
+  (**CompareCraft: Merge Folders...**) in VS Code tabs.
+- Reports of file and folder comparisons: **View in Browser** opens your browser,
+  or a report tab in remote windows and VS Code for the Web (**CompareCraft: Save
+  Report As...**).
+- Folder snapshots: **Save Snapshot...** in folder tabs and **CompareCraft: Save
+  Folder Snapshot...**; `.ccsnap` files compare like folders.
+- External tools: programs in `comparecraft.externalTools` appear under
+  **Open With** in text and folder comparisons and run without a shell where the
+  extension runs. **Open with Default Application** opens files in your
+  computer's applications in local windows, and in VS Code elsewhere.
+- Saved sessions remember the machine they were saved on; other machines'
+  sessions are labeled, and names are unique per machine.
+- Releases are also published to Open VSX (VSCodium, code-server, Gitpod) when
+  its token is configured.
+
+### Changed
+
+- **Check Embedded Backend** reports which engine compares (bundled helper,
+  desktop helper, configured helper or WebAssembly) and the environment.
+- Commands that aren't available in the current environment explain why, for
+  example the desktop app in a remote window.
+
 ## 0.6.0
 
 ### Added

@@ -1,4 +1,4 @@
-import { folderComparisonOnly, listen, message, openDesktopFolder, open as openDialog } from "../host";
+import { canOpenDesktop, folderComparisonOnly, folderOps, listen, message, openDesktopFolder, open as openDialog, opensInOS, reportsAvailable, type FolderOps } from "../host";
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import {
@@ -25,9 +25,9 @@ import { folderLooks, lookOf, type FolderLook } from "../folderLook";
 import { dropTarget, sideDrop } from "../fileDrop";
 import type { ComparisonListener } from "../comparisonStatus";
 import { showContextMenu } from "../components/ContextMenu";
-import { externalCommands, shellWords, sideOf } from "../components/external";
+import { externalCommands, openWithTools, sideOf, type OpenWithTool } from "../components/external";
 import { promptText } from "../components/Prompt";
-import { displayKeys, isEnabled, IS_MAC, registerCommands, type Command, type MenuRef } from "../commands";
+import { displayKeys, isEnabled, isVisible, IS_MAC, registerCommands, type Command, type MenuRef } from "../commands";
 import { backupSpec, comparisonPresetWarnings, rememberFilter, saveComparisonPresetSettings, setSetting, settings } from "../settings";
 import { BUILTIN_PRESETS, presetDescription, resolvePresetState, type ComparisonPreset, type ComparisonPresetState } from "../comparisonPresets";
 import ComparisonPresetToolbar from "../components/ComparisonPresetToolbar";
@@ -35,6 +35,7 @@ import ComparisonPresetsDialog from "../components/ComparisonPresetsDialog";
 import { openAuto, openTab, persistSession, setSessionsVersion, tabTitle, updateTab, type Tab } from "../store";
 import { folderInfo } from "../components/InfoDialog";
 import { ReportDialog, type ReportKind } from "../components/ReportDialog";
+import { SnapshotDialog } from "../components/ToolsDialogs";
 import { SessionSaveButton } from "../components/SessionTools";
 import { saveSession as saveNamedSession, sessionCommands } from "./sessionMenu";
 import FolderSettingsDialog, { defaultViewSettings, filterText, parseFilterText, type FolderViewSettings, type SettingsTab } from "./folderSettings";
@@ -207,12 +208,19 @@ const ROW_MENU: MenuRef[] = [
 ];
 const BACKGROUND_MENU: MenuRef[] = ["cto-cancel", "-", "refresh", "full-refresh", "-", "new-folder", "-", "select-all", "expand", "collapse", "-", "legend"];
 
-/** Remove commands entirely so context menus and custom/remapped shortcuts cannot expose them. */
-const COMPARISON_ONLY_UNSUPPORTED = new Set([
-  "session-report", "merge-bases", "sync-bases", "ow-sync", "open-default", "reveal",
-  "copy-side", "move-side", "copy-folder", "move-folder", "delete", "rename", "attributes", "touch", "new-folder",
-  "report", "sync-menu", "update-right", "update-left", "update-both", "mirror-right", "mirror-left",
-  "copy-right", "copy-left", "move-right", "move-left", "delete-perm",
+/**
+ * Embedded folder views show file operations and reports only while the host allows them (`folderOps`,
+ * `reportsAvailable`); hidden commands can't run from context menus or shortcuts either.
+ */
+const REPORT_COMMANDS = new Set(["session-report", "report"]);
+const NEEDS: Record<string, (ops: FolderOps) => boolean> = Object.fromEntries([
+  ...["copy-side", "copy-right", "copy-left", "move-side", "move-right", "move-left", "copy-folder", "move-folder", "delete", "delete-perm", "rename", "new-folder"]
+    .map((id) => [id, (o: FolderOps) => o.change]),
+  ["touch", (o: FolderOps) => o.change && o.times],
+  ["attributes", (o: FolderOps) => o.change && o.attributes],
+  ...["sync-menu", "update-right", "update-left", "update-both", "mirror-right", "mirror-left", "sync-bases", "ow-sync"]
+    .map((id) => [id, (o: FolderOps) => o.sync]),
+  ["merge-bases", (o: FolderOps) => o.merge],
 ]);
 
 export default function FolderCompare(props: { tab: Tab; active: boolean }) {
@@ -936,15 +944,18 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   };
 
   function deleteDialog(permanent: boolean) {
+    const trash = folderOps().trash;
     const del = (sides: SideName[], useTrash: boolean) => {
       const actions: Action[] = sides.flatMap((s) => sideItems(s).map((n) => ({ op: "delete" as const, to: sidePath(n, s), rel: n.rel, dir: n.dir, size: treeBytes(n, s) })));
       void execute(actions, useTrash && !permanent);
     };
-    if (!settings.confirmDelete) return del(sidesOn().filter((s) => sideItems(s).length), settings.useTrash);
+    // Without the dialog, a host without a recycle bin asks before deleting permanently.
+    if (!settings.confirmDelete) return del(sidesOn().filter((s) => sideItems(s).length), settings.useTrash || !trash);
     show(() => (
       <DeleteDialog
         counts={counts()}
         permanent={permanent}
+        trash={trash}
         onClose={closeDialog}
         onStart={(sides, useTrash) => {
           closeDialog();
@@ -983,7 +994,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
       <AttributesDialog
         counts={counts()}
         modes={infos.map((i) => i.mode)}
-        windows={IS_WINDOWS}
+        windows={folderOps().windows}
         onClose={closeDialog}
         onStart={(mode, mask) => {
           closeDialog();
@@ -1411,7 +1422,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   }
 
   const openSync = (mode?: string) => {
-    if (comparisonOnly) return;
+    if (comparisonOnly && !folderOps().sync) return;
     setSyncMode(mode);
     setSyncOpen(true);
   };
@@ -1484,16 +1495,13 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   }
 
   /** User-defined Open With applications (Tools › Options › Open With). */
-  function runOpenWith(command: string) {
+  function runOpenWith(tool: OpenWithTool) {
     const items = effSel();
     const files = sidesOn().flatMap((s) => sideItems(s).map((n) => sidePath(n, s)));
     const n = items.length === 1 ? items[0] : undefined;
     const p1 = n?.left ? sidePath(n, "left") : files[0] ?? "";
     const p2 = n?.right ? sidePath(n, "right") : files[1] ?? "";
-    const words = shellWords(command).flatMap((w) => (w === "%F" ? files : [w.replaceAll("%1", p1).replaceAll("%2", p2).replaceAll("%F", files.join(" "))]));
-    if (!words.length) return;
-    log(`Open With: ${words.join(" ")}`);
-    api.spawnCommand(words[0], words.slice(1)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
+    tool.run(p1, p2, files).then((line) => line && log(`Open With: ${line}`), (e) => setMessage(`Open With failed: ${errText(e)}`));
   }
 
   /* ---------- Commands ---------- */
@@ -1511,8 +1519,15 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     id, menu: "Actions", hidden: true, label, visible: () => (dirs ? nFolders() > 0 && !nFiles() : nFiles() > 0 && !nFolders()), enabled: () => !!pairPaths(), run: () => openWith(kind),
   });
   const singleFolder = () => (single()?.dir ? single() : undefined);
-  const ext = externalCommands(() => (single() && singleSide() ? sidePath(single()!, singleSide()!) : undefined), setMessage).map(
-    (c): Command => ({ ...c, menu: "Actions", hidden: true, label: c.id === "open-default" ? "Associated Application" : c.label }),
+  const ext = externalCommands(() => (single() && singleSide() ? sidePath(single()!, singleSide()!) : undefined), setMessage).map((c): Command =>
+    c.id === "open-default"
+      ? {
+        ...c, menu: "Actions", hidden: true, label: "Associated Application",
+        // VS Code's editor (where this computer's applications can't open items) opens files, not folders.
+        caption: () => (opensInOS() ? "Associated Application" : "VS Code Editor"),
+        enabled: () => !!c.enabled?.() && (opensInOS() || !single()?.dir),
+      }
+      : { ...c, menu: "Actions", hidden: true },
   );
   const syncCmd = (id: string, label: string, keys?: string): Command => ({ id, menu: "Actions", hidden: true, label, keys, enabled: () => idle() && basesDiffer(), run: () => openSync(id) });
 
@@ -1529,6 +1544,11 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
       : [{ id: "session-report", menu: "Session" as const, group: "report", label: "Folder Compare Report…", enabled: idle, run: folderReport }]),
     { id: "merge-bases", menu: "Session", group: "using", label: "Merge Base Folders", visible: () => !isSync, enabled: basesDiffer, run: () => openTab({ kind: "fmerge", paths: [left(), right(), "", left()] }) },
     { id: "sync-bases", menu: "Session", group: "using", label: isSync ? "Compare Base Folders" : "Sync Base Folders", enabled: () => !!left() && !!right(), run: () => openTab({ kind: isSync ? "folder" : "sync", paths: [left(), right()], options: JSON.parse(JSON.stringify(tab().options)) }) },
+    // The desktop app has Save Snapshot in its Tools menu.
+    {
+      id: "save-snapshot", menu: "Session", group: "using", label: "Save Snapshot…", visible: () => comparisonOnly && folderOps().snapshots,
+      run: () => show(() => <SnapshotDialog left={left() || undefined} right={right() || undefined} options={JSON.parse(JSON.stringify(opts))} onClose={closeDialog} onDone={setMessage} />),
+    },
     { id: "browse-base", menu: "Session", group: "nav", label: "Browse for Folder", submenu: () => ["browse-left", "browse-right"], run: () => {} },
     { id: "browse-left", menu: "Session", hidden: true, label: "Left Side…", run: () => browseBase(0) },
     { id: "browse-right", menu: "Session", hidden: true, label: "Right Side…", run: () => browseBase(1) },
@@ -1591,10 +1611,10 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     {
       id: "open-with", menu: "Actions", group: "open", label: "Open With",
       submenu: () => [
-        ...(comparisonOnly ? [] : ["open-default", "reveal", "-"]),
+        "open-default", "reveal", "-",
         "ow-folder", "ow-sync", "ow-text", "ow-hex", "ow-table", "ow-picture",
-        ...(!comparisonOnly && settings.openWith.length ? ["-" as const] : []),
-        ...(comparisonOnly ? [] : settings.openWith.map((a, i): Command => ({ id: `ow-user-${i}`, menu: "Actions", label: a.name, enabled: () => effSel().length > 0, run: () => runOpenWith(a.command) }))),
+        ...(openWithTools().length ? ["-" as const] : []),
+        ...openWithTools().map((t, i): Command => ({ id: `ow-user-${i}`, menu: "Actions", label: t.name, enabled: () => effSel().length > 0, run: () => runOpenWith(t) })),
       ],
       run: () => {},
     },
@@ -1732,10 +1752,16 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
       },
     },
   ];
-  const cmds = availableCommands.filter((c) => !comparisonOnly || !COMPARISON_ONLY_UNSUPPORTED.has(c.id));
+  const cmds = !comparisonOnly
+    ? availableCommands
+    : availableCommands.map((c): Command => {
+        const needs = NEEDS[c.id];
+        const allowed = needs ? () => needs(folderOps()) : REPORT_COMMANDS.has(c.id) ? reportsAvailable : undefined;
+        return allowed ? { ...c, visible: () => allowed() && isVisible(c) } : c;
+      });
   if (comparisonOnly) cmds.push({
     id: "desktop-folder", menu: "Session", group: "using", label: "Open Folder Comparison in Desktop App",
-    enabled: () => !!left() && !!right(), run: desktopFolder,
+    enabled: () => !!left() && !!right(), visible: canOpenDesktop, run: desktopFolder,
   });
   registerCommands(tab().id, cmds);
 
@@ -1806,7 +1832,9 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         <div class="filterbar" role="note">
           <span>Folder comparison reads saved files on disk.</span>
           <span class="spacer" />
-          <Btn title="Open Folder Comparison in Desktop App" onClick={desktopFolder} disabled={!left() || !right()}>Open in Desktop App</Btn>
+          <Show when={canOpenDesktop()}>
+            <Btn title="Open Folder Comparison in Desktop App" onClick={desktopFolder} disabled={!left() || !right()}>Open in Desktop App</Btn>
+          </Show>
         </div>
       </Show>
       <div class="toolbar">
@@ -1829,11 +1857,13 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
           onRun={(preset) => void runPreset(preset)} onManage={managePresets}
           onDialog={() => runCmd("compare-contents")} dialogEnabled={cmdOn("compare-contents")} />
         <span class="sep" />
-        <Show when={!comparisonOnly}>
+        <Show when={!comparisonOnly || folderOps().change}>
         <Btn title="Copy to Left" kbd={displayKeys("Ctrl+L")} onClick={() => runCmd("copy-left")} disabled={!cmdOn("copy-left")}>⇐ Copy</Btn>
         <Btn title="Copy to Right" kbd={displayKeys("Ctrl+R")} onClick={() => runCmd("copy-right")} disabled={!cmdOn("copy-right")}>Copy ⇒</Btn>
         <Btn title="Delete…" kbd={displayKeys("Del")} onClick={() => runCmd("delete")} disabled={!cmdOn("delete")}>🗑 Delete</Btn>
         <span class="sep" />
+        </Show>
+        <Show when={!comparisonOnly || folderOps().sync}>
         <Btn title="Synchronize folders" onClick={() => openSync()} disabled={!result()}>⇆ Sync…</Btn>
         </Show>
         <Btn title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>⚖ Rules</Btn>
@@ -2019,7 +2049,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
           </div>
         </Modal>
       </Show>
-      <Show when={!comparisonOnly && syncOpen()}>
+      <Show when={(!comparisonOnly || folderOps().sync) && syncOpen()}>
         <SyncDialog
           left={left()}
           right={right()}
@@ -2052,7 +2082,9 @@ function SyncDialog(props: { left: string; right: string; mode?: string; options
   const [mode, setMode] = createSignal(props.mode ?? "update-right");
   const [plan, setPlan] = createSignal<Action[] | null>(null);
   const [busy, setBusy] = createSignal(false);
-  const [useTrash, setUseTrash] = createSignal(settings.useTrash);
+  // Hosts without a recycle bin delete permanently (the dialog says so).
+  const trashHere = folderOps().trash;
+  const [useTrash, setUseTrash] = createSignal(trashHere && settings.useTrash);
   // Started from a selection, the reference synchronizes the selected items only.
   const [selOnly, setSelOnly] = createSignal(props.scope.length > 0);
   const [err, setErr] = createSignal("");
@@ -2125,6 +2157,12 @@ function SyncDialog(props: { left: string; right: string; mode?: string; options
           </Show>
         </Show>
       </div>
+      <Show when={!trashHere && shown().some((a) => a.op === "delete")}>
+        <div class="op-note">These folders have no recycle bin: deleted items can't be restored.</div>
+      </Show>
+      <Show when={!folderOps().times && shown().some((a) => a.op === "copy")}>
+        <div class="op-note">Modification times aren't kept here: copied items get the current time.</div>
+      </Show>
       <div class="modal-actions">
         <Show when={props.scope.length}>
           <label>
@@ -2132,7 +2170,7 @@ function SyncDialog(props: { left: string; right: string; mode?: string; options
           </label>
         </Show>
         <label>
-          <input type="checkbox" checked={useTrash()} onChange={(e) => setUseTrash(e.currentTarget.checked)} /> Delete to trash
+          <input type="checkbox" checked={useTrash()} disabled={!trashHere} onChange={(e) => setUseTrash(e.currentTarget.checked)} /> Delete to trash
         </label>
         <span class="spacer" />
         <span class="muted">

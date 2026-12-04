@@ -1,7 +1,10 @@
-import { open, readFile, stat } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import type { SessionMachine } from "./sessionMachines";
 import type { SideInput } from "./contracts";
+import { toBase64, type FileAccess } from "./fileAccess";
+import { CancelledError } from "./folderActions";
+import { basename, dirname, extname, fileUrlToPath, isAbsolutePath, isUriString, joinPath, pathKey, samePath, withinFolder } from "./paths";
+
+export { pathKey } from "./paths";
 
 /** Same cap as the desktop `read_bytes` command. */
 export const MAX_READ_BYTES = 4 << 20;
@@ -14,33 +17,22 @@ const MIME: Record<string, string> = {
 };
 
 /** Reads up to 4 MB at `offset` as base64, like the desktop `read_bytes` command. */
-export async function readBytes(file: string, offset: number, len: number): Promise<string> {
-  const handle = await open(file, "r");
-  try {
-    const buffer = Buffer.alloc(Math.min(len, MAX_READ_BYTES));
-    let filled = 0;
-    while (filled < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, offset + filled);
-      if (bytesRead === 0) break;
-      filled += bytesRead;
-    }
-    return buffer.subarray(0, filled).toString("base64");
-  } finally {
-    await handle.close();
-  }
+export async function readBytes(files: FileAccess, file: string, offset: number, len: number): Promise<string> {
+  return toBase64(await files.read(file, offset, Math.min(len, MAX_READ_BYTES)));
 }
 
 /** Returns a picture as a data URL using the desktop's extension-to-MIME map. */
-export async function readDataUrl(file: string, limit = MAX_DATA_URL_BYTES): Promise<{ url: string; size: number }> {
-  const info = await stat(file);
-  if (!info.isFile()) throw new Error(`${file} is not a file.`);
-  if (info.size > limit) throw new Error(`${path.basename(file)} is too large to show in VS Code (${info.size} bytes; the limit is ${limit}).`);
-  const bytes = await readFile(file);
-  const mime = MIME[path.extname(file).slice(1).toLowerCase()] ?? "application/octet-stream";
-  return { url: `data:${mime};base64,${bytes.toString("base64")}`, size: bytes.length };
+export async function readDataUrl(files: FileAccess, file: string, limit = MAX_DATA_URL_BYTES): Promise<{ url: string; size: number }> {
+  const info = await files.stat(file);
+  if (!info) throw new Error(`${file} was not found.`);
+  if (info.type !== "file") throw new Error(`${file} is not a file.`);
+  if (info.size > limit) throw new Error(`${basename(file)} is too large to show in VS Code (${info.size} bytes; the limit is ${limit}).`);
+  const bytes = await files.readFile(file);
+  const mime = MIME[extname(file).slice(1).toLowerCase()] ?? "application/octet-stream";
+  return { url: `data:${mime};base64,${toBase64(bytes)}`, size: bytes.length };
 }
 
-/** Read-only views the embedded panel shows from files on disk. */
+/** Read-only views the embedded panel shows from files. */
 export const FILE_VIEWS = ["hex", "table", "picture", "patch"] as const;
 export type FileView = typeof FILE_VIEWS[number];
 export const isFileView = (kind: unknown): kind is FileView => FILE_VIEWS.includes(kind as FileView);
@@ -54,14 +46,6 @@ export function pairViewKind(infos: readonly { exists: boolean; isDir: boolean; 
   const kind = infos.find(info => info.exists)?.kind;
   return kind === "hex" || kind === "table" || kind === "picture" ? kind : undefined;
 }
-
-/** Helper methods each read-only view needs; older helpers lack them. */
-export const VIEW_METHODS: Record<FileView, readonly string[]> = {
-  hex: ["hex.align"],
-  table: ["table.compare"],
-  picture: ["pix.compare", "pix.image"],
-  patch: [],
-};
 
 export const FOLDER_METHODS = ["folder.compare", "folder.compareItems", "file.quickCompare"] as const;
 
@@ -93,13 +77,21 @@ export function unsupportedFolderOptions(advertised: readonly string[] | undefin
   return supportedFolderOptions(Object.fromEntries(WEBVIEW_FOLDER_OPTIONS.map(key => [key, true])), advertised).dropped;
 }
 
+/** Folder snapshots (`.ccsnap`) stand in for the folders they record as sides of folder panels. */
+export const isSnapshotPath = (file: string): boolean => /\.ccsnap$/i.test(basename(file));
+
+/** Panels of folders: comparisons, syncs and merges. */
+export type FolderKind = "folder" | "sync" | "fmerge";
+export const isFolderKind = (kind: unknown): kind is FolderKind => kind === "folder" || kind === "sync" || kind === "fmerge";
+
 /** Initial state of an embedded text comparison; also the persisted webview state. */
 export interface EmbeddedSpec {
   /**
    * Defaults to a two-sided text comparison. A merge has paths [current, incoming, base, result].
-   * Hex, table and picture compare two files read-only; a patch shows one file.
+   * Hex, table and picture compare two files read-only; a patch shows one file. A folder sync is a folder
+   * comparison that opens the Folder Sync dialog; a folder merge has paths [left, right, base, output].
    */
-  readonly kind?: "text" | "merge" | "folder" | FileView;
+  readonly kind?: "text" | "merge" | FolderKind | FileView;
   readonly paths: string[];
   readonly titles: (string | null)[];
   readonly readOnly: boolean[];
@@ -122,6 +114,8 @@ export interface EmbeddedSessionRecord {
   modified: number;
   saved: boolean;
   locked?: boolean;
+  /** Where it was saved (see sessionMachines.ts); absent in sessions saved before machines were recorded. */
+  machine?: SessionMachine;
 }
 
 export function readEmbeddedSessions(value: unknown): EmbeddedSessionRecord[] {
@@ -202,10 +196,12 @@ export function parseSpec(value: unknown): EmbeddedSpec {
   if (!isObject(value)) throw new Error("Invalid embedded comparison state.");
   const { paths, titles = [], readOnly = [], options = {}, restore, kind = "text", output } = value;
   if (isFileView(kind)) return fileViewSpec(kind, paths, titles, options);
-  if (kind === "folder") {
-    if (!Array.isArray(paths) || paths.length !== 2 || !paths.every(item =>
-      typeof item === "string" && (item === "" || path.isAbsolute(item))) || !paths.some(Boolean)) {
-      throw new Error("Folder comparisons need two absolute sides and at least one folder.");
+  if (isFolderKind(kind)) {
+    // A merge has left, right, base (optional) and output folders; the others two sides.
+    const count = kind === "fmerge" ? 4 : 2;
+    if (!Array.isArray(paths) || paths.length !== count || !paths.every(item =>
+      typeof item === "string" && (item === "" || isAbsolutePath(item))) || !paths.some(Boolean)) {
+      throw new Error(kind === "fmerge" ? "Folder merges need left, right, base and output paths (absolute or empty)." : "Folder comparisons need two absolute sides and at least one folder.");
     }
     if (!Array.isArray(titles) || !titles.every(item => item === null || typeof item === "string")) throw new Error("Invalid comparison titles.");
     if (!isObject(options)) throw new Error("Invalid folder options.");
@@ -214,12 +210,12 @@ export function parseSpec(value: unknown): EmbeddedSpec {
     if (sessionId !== undefined && typeof sessionId !== "string") throw new Error("Invalid folder session identity.");
     if (sessionName !== undefined && typeof sessionName !== "string") throw new Error("Invalid folder session name.");
     if (locked !== undefined && typeof locked !== "boolean") throw new Error("Invalid folder session lock.");
-    return { paths, titles, options, readOnly: [true, true], kind, ...(typeof sessionId === "string" ? { sessionId } : {}),
+    return { paths, titles, options, readOnly: paths.map(() => true), kind, ...(typeof sessionId === "string" ? { sessionId } : {}),
       ...(typeof sessionName === "string" ? { sessionName } : {}), ...(typeof locked === "boolean" ? { locked } : {}) };
   }
   if (kind !== "text" && kind !== "merge") throw new Error("Invalid embedded view kind.");
   const merge = kind === "merge";
-  if (!Array.isArray(paths) || paths.length > (merge ? 4 : 2) || !paths.every(item => typeof item === "string" && (item === "" || path.isAbsolute(item)))) {
+  if (!Array.isArray(paths) || paths.length > (merge ? 4 : 2) || !paths.every(item => typeof item === "string" && (item === "" || isAbsolutePath(item)))) {
     throw new Error(merge ? "Embedded merges need up to four absolute file paths." : "Embedded comparisons need up to two absolute file paths.");
   }
   if (merge && (typeof paths[3] !== "string" || paths[3] === "")) throw new Error("An embedded merge needs a result file.");
@@ -248,7 +244,7 @@ export function parseSpec(value: unknown): EmbeddedSpec {
 /** Read-only views keep only their files, titles and view options; nothing is ever written. */
 function fileViewSpec(kind: FileView, paths: unknown, titles: unknown, options: unknown): EmbeddedSpec {
   const count = kind === "patch" ? 1 : 2;
-  if (!Array.isArray(paths) || paths.length > count || !paths.every(item => typeof item === "string" && (item === "" || path.isAbsolute(item)))) {
+  if (!Array.isArray(paths) || paths.length > count || !paths.every(item => typeof item === "string" && (item === "" || isAbsolutePath(item)))) {
     throw new Error(kind === "patch" ? "An embedded patch view needs one absolute file path." : `An embedded ${kind} comparison needs up to two absolute file paths.`);
   }
   if (kind === "patch" && !paths[0]) throw new Error("An embedded patch view needs one absolute file path.");
@@ -284,14 +280,9 @@ export function textFileFromBuffer(file: string, text: string, eol: "\n" | "\r\n
   };
 }
 
-export const pathKey = (file: string) => {
-  const resolved = path.resolve(file);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-};
-
 export class ConflictError extends Error {
   constructor(file: string) {
-    super(`${path.basename(file)} changed in VS Code or on disk after it was loaded into this comparison. Reload (F5) to compare against the current text before saving.`);
+    super(`${basename(file)} changed in VS Code or on disk after it was loaded into this comparison. Reload (F5) to compare against the current text before saving.`);
     this.name = "ConflictError";
   }
 }
@@ -337,6 +328,186 @@ export function unsupportedCommand(command: string): Error {
   return new Error(`"${command}" is not available in the embedded comparison. Use CompareCraft: Open Desktop App for this feature.`);
 }
 
+/** A validated folder file operation (see `parseFolderActions`); the shared UI's desktop `Action`. */
+export type FolderAction =
+  | { readonly op: "copy" | "move"; readonly from: string; readonly to: string; readonly rel: string }
+  | { readonly op: "delete"; readonly to: string; readonly rel: string }
+  | { readonly op: "rename"; readonly from: string; readonly to: string; readonly rel: string }
+  | { readonly op: "mkdir"; readonly to: string; readonly rel: string }
+  | { readonly op: "touch"; readonly to: string; readonly rel: string; readonly time?: number; readonly from?: string; readonly recursive: boolean }
+  | { readonly op: "chmod"; readonly to: string; readonly rel: string; readonly mode: number; readonly mask: number };
+
+export interface ParsedFolderActions {
+  readonly actions: FolderAction[];
+  /** Copy and move targets outside the compared folders; the host asks before writing there. */
+  readonly outside: string[];
+}
+
+/** A file or folder name: no separators, NUL, "." or "..". */
+export const isValidName = (name: string): boolean => name.length > 0 && name !== "." && name !== ".." && !/[\\/\u0000]/.test(name);
+
+const MAX_TIME = 8.64e15;
+
+/**
+ * Validates a folder panel's file operations (the desktop `execute_actions` request): every item a request
+ * changes, reads from or deletes lies strictly inside one of the panel's compared folders (`roots`).
+ * Copies and moves may also target other folders, which are returned in `outside` for the host to approve.
+ * Renames stay in their folder; copies and moves never overlap their source.
+ */
+export function parseFolderActions(value: unknown, roots: readonly string[]): ParsedFolderActions {
+  if (!Array.isArray(value)) throw new Error("Invalid file operations.");
+  const compared = roots.filter(Boolean);
+  const inside = (file: string) => compared.some(root => withinFolder(root, file));
+  const outside: string[] = [];
+  const actions = value.map((item): FolderAction => {
+    const action = requireObject(item, "file operation");
+    const rel = requireString(action.rel, "relative path");
+    const to = requireAbsolute(action.to, "target");
+    const own = (file: string, what: string) => {
+      if (!inside(file)) throw new Error(`${rel || file}: the ${what} isn't inside the compared folders.`);
+      return file;
+    };
+    switch (action.op) {
+      case "copy":
+      case "move": {
+        const from = own(requireAbsolute(action.from, "source"), "source");
+        if (samePath(from, to) || withinFolder(from, to) || withinFolder(to, from)) throw new Error(`${rel}: the source and target overlap.`);
+        if (!inside(to)) outside.push(to);
+        return { op: action.op, from, to, rel };
+      }
+      case "delete":
+        return { op: "delete", to: own(to, "item"), rel };
+      case "rename": {
+        const from = own(requireAbsolute(action.from, "source"), "item");
+        if (pathKey(dirname(from)) !== pathKey(dirname(to)) || !isValidName(basename(to))) throw new Error(`${rel}: a new name can't move the item to another folder.`);
+        if (basename(from) === basename(to)) throw new Error(`${rel}: the name didn't change.`);
+        return { op: "rename", from, to, rel };
+      }
+      case "mkdir":
+        if (!isValidName(basename(to))) throw new Error(`Invalid folder name: ${basename(to)}`);
+        return { op: "mkdir", to: own(to, "new folder"), rel };
+      case "touch": {
+        const recursive = action.recursive === true;
+        if (action.from !== undefined) return { op: "touch", to: own(to, "item"), rel, from: own(requireAbsolute(action.from, "source"), "source"), recursive };
+        if (typeof action.time !== "number" || !Number.isFinite(action.time) || Math.abs(action.time) > MAX_TIME) throw new Error(`${rel}: invalid time.`);
+        return { op: "touch", to: own(to, "item"), rel, time: action.time, recursive };
+      }
+      case "chmod": {
+        const bits = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0o7777;
+        if (!bits(action.mode) || !bits(action.mask)) throw new Error(`${rel}: invalid permissions.`);
+        return { op: "chmod", to: own(to, "item"), rel, mode: action.mode as number, mask: action.mask as number };
+      }
+      default:
+        throw new Error(`Unknown file operation "${String(action.op)}".`);
+    }
+  });
+  return { actions, outside };
+}
+
+/** Backup naming of the desktop app (`fileio::backup_path`). */
+/** Folder Sync modes (`folder.planSync`). */
+export const SYNC_MODES = ["update-right", "update-left", "update-both", "mirror-right", "mirror-left"] as const;
+
+/** An action of a sync plan; `from` and `to` are absolute. */
+export interface PlannedAction {
+  readonly op: string;
+  readonly from?: string;
+  readonly to: string;
+  readonly rel: string;
+  readonly dir: boolean;
+  readonly size: number;
+}
+
+/** Plans made on local copies of virtual folders name the copies; this names the folders they came from. */
+export function mapPlanPaths<T extends PlannedAction>(actions: readonly T[], local: readonly string[], original: readonly string[]): T[] {
+  const map = (file: string): string => {
+    for (const [index, folder] of local.entries()) {
+      const source = original[index];
+      if (source === undefined || folder === source) continue;
+      if (samePath(folder, file)) return source;
+      if (withinFolder(folder, file)) return joinPath(source, file.slice(folder.replace(/[\\/]+$/, "").length + 1).split(/[\\/]/).join("/"));
+    }
+    return file;
+  };
+  return actions.map(action => ({ ...action, to: map(action.to), ...(action.from !== undefined ? { from: map(action.from) } : {}) }));
+}
+
+export type BackupKind = "nameTildeExt" | "nameExtTilde" | "nameExtBak" | "tildeNameExt" | "nameBak" | "nameBakExt" | "folder";
+export const BACKUP_KINDS: readonly BackupKind[] = ["nameExtBak", "nameTildeExt", "nameExtTilde", "tildeNameExt", "nameBak", "nameBakExt", "folder"];
+
+/**
+ * Where a backup of `file` goes, as in the desktop app: for "abc.txt", nameTildeExt "abc~.txt", nameExtTilde
+ * "abc.txt~", nameExtBak "abc.txt.bak" (the default), tildeNameExt "~abc.txt", nameBak "abc.bak", nameBakExt
+ * "abc.bak.txt", and folder: `dir`/"abc.txt". A relative `dir` is resolved against the file's folder; an absolute
+ * one is used as it is (file-system paths only).
+ */
+export function backupPath(file: string, kind: string, dir?: string | null): string {
+  const name = basename(file);
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1) : undefined;
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const parent = dirname(file);
+  const sibling = (base: string) => joinPath(parent, base);
+  switch (kind) {
+    case "nameTildeExt":
+      return sibling(ext !== undefined ? `${stem}~.${ext}` : `${name}~`);
+    case "nameExtTilde":
+      return sibling(`${name}~`);
+    case "tildeNameExt":
+      return sibling(`~${name}`);
+    case "nameBak":
+      return sibling(`${stem}.bak`);
+    case "nameBakExt":
+      return sibling(ext !== undefined ? `${stem}.bak.${ext}` : `${name}.bak`);
+    case "folder": {
+      const folder = dir?.trim();
+      if (!folder) return sibling(`${name}.bak`);
+      if (isAbsolutePath(folder)) {
+        if (isUriString(file) || isUriString(folder)) throw new Error("Backup folders for these files must be relative to the file's folder.");
+        return joinPath(folder, name);
+      }
+      const parts = folder.split(/[\\/]+/).filter(Boolean);
+      if (parts.some(part => part === "." || part === "..")) throw new Error(`The backup folder "${folder}" must not contain "." or "..".`);
+      return joinPath(joinPath(parent, parts.join("/")), name);
+    }
+    default:
+      return sibling(`${name}.bak`);
+  }
+}
+
+/**
+ * A panel's local copies of virtual folders. Jobs that make or read them run one at a time, because a new
+ * copy replaces the folders another job reads. Closing the panel refuses new and waiting jobs, tells the
+ * running one to stop (`closed`), and removes the copies once no job uses them, so none is left behind.
+ */
+export class CopyLease {
+  private jobs: Promise<unknown> = Promise.resolve();
+  private released: Promise<void> | undefined;
+
+  constructor(private readonly release: () => Promise<void>) {}
+
+  /** True once the panel closed; a copy in progress stops at its next check. */
+  get closed(): boolean {
+    return this.released !== undefined;
+  }
+
+  /** Runs `job` after the earlier ones; rejects with `CancelledError` once the panel has closed. */
+  run<T>(job: () => Promise<T>): Promise<T> {
+    const turn = this.jobs.then(() => {
+      if (this.closed) throw new CancelledError("The comparison");
+      return job();
+    });
+    this.jobs = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /** Removes the copies after the running job ends; later calls return the same promise. */
+  close(): Promise<void> {
+    this.released ??= this.jobs.then(() => this.release());
+    return this.released;
+  }
+}
+
 /** Converts Tauri dialog filters to VS Code's `{ name: extensions }` form. */
 export function dialogFilters(value: unknown): Record<string, string[]> | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -355,28 +526,44 @@ export function requireString(value: unknown, name: string): string {
 /** Most items accepted from one drag and drop. */
 export const MAX_DROP_ITEMS = 16;
 
-/** Local paths of URIs dropped on a webview (from the VS Code Explorer or editor tabs). */
-export function dropPaths(value: unknown): string[] {
+/**
+ * Paths of URIs dropped on a webview (from the VS Code Explorer or editor tabs): file-system paths for
+ * `file:` URIs where `native` (Node extension hosts), URI strings for other providers. The webview runs in
+ * the VS Code window, so in a remote window it reports files of the remote host as
+ * `vscode-remote://<remoteName>+<host>/path`; those become paths on this (remote) extension host.
+ */
+export function dropPaths(value: unknown, options: { native?: boolean; remoteName?: string } = { native: true }): string[] {
   if (!Array.isArray(value) || !value.length || value.length > MAX_DROP_ITEMS || !value.every(item => typeof item === "string" && item.length <= 8192)) {
     throw new Error("Invalid dropped items.");
   }
-  return value.map(uri => {
+  return value.map((uri: string) => {
     let url: URL;
     try {
-      url = new URL(uri as string);
+      url = new URL(uri);
     } catch {
       throw new Error(`Invalid dropped item: ${uri}`);
     }
-    if (url.protocol !== "file:") throw new Error("Only local files can be dropped.");
-    const file = fileURLToPath(url);
-    if (!path.isAbsolute(file)) throw new Error(`Invalid dropped item: ${uri}`);
+    const scheme = url.protocol.slice(0, -1).toLowerCase();
+    if (scheme === "untitled") throw new Error("Untitled documents can't be dropped; use Select Text as Left or Compare with Clipboard.");
+    let file = uri;
+    if (scheme === "vscode-remote") {
+      const authority = decodeURIComponent(url.host);
+      if (!options.remoteName || authority.split("+")[0] !== options.remoteName) throw new Error("Only files of this window's host can be dropped.");
+      file = fileUrlToPath(`file://${url.pathname}`);
+    } else if (scheme === "file" && options.native) {
+      file = fileUrlToPath(uri);
+    } else if (!url.pathname && !url.host) {
+      throw new Error(`Invalid dropped item: ${uri}`);
+    }
+    if (!isAbsolutePath(file)) throw new Error(`Invalid dropped item: ${uri}`);
     return file;
   });
 }
 
+/** An absolute file-system path or a URI string (see `paths.ts`). */
 export function requireAbsolute(value: unknown, name = "path"): string {
   const file = requireString(value, name);
-  if (!path.isAbsolute(file)) throw new Error(`The ${name} must be absolute: ${file}`);
+  if (!isAbsolutePath(file)) throw new Error(`The ${name} must be absolute: ${file}`);
   return file;
 }
 
@@ -392,11 +579,15 @@ export function requireObject(value: unknown, name: string): Record<string, unkn
 
 /** Panel title: the side names, or one name when both sides show the same file. */
 export function titleOf(spec: EmbeddedSpec): string {
-  if (spec.kind === "merge") return `Merge: ${path.basename(spec.paths[3] ?? "") || "result"}`;
-  if (spec.kind === "patch") return `Patch: ${spec.titles[0] || path.basename(spec.paths[0] ?? "") || "Untitled"}`;
-  const names = [0, 1].map(side => spec.titles[side] || (spec.paths[side] ? path.basename(spec.paths[side]!) : "Untitled"));
+  if (spec.kind === "merge") return `Merge: ${basename(spec.paths[3] ?? "") || "result"}`;
+  if (spec.kind === "fmerge") {
+    const [left, right] = [0, 1].map(side => spec.titles[side] || (spec.paths[side] ? basename(spec.paths[side]!) : "Untitled"));
+    return `Folder Merge: ${left} ↔ ${right}`;
+  }
+  if (spec.kind === "patch") return `Patch: ${spec.titles[0] || basename(spec.paths[0] ?? "") || "Untitled"}`;
+  const names = [0, 1].map(side => spec.titles[side] || (spec.paths[side] ? basename(spec.paths[side]!) : "Untitled"));
   const pair = names[0] === names[1] ? names[0]! : `${names[0]} ↔ ${names[1]}`;
-  const prefix = { hex: "Hex", table: "Table", picture: "Picture", folder: "Folder" }[spec.kind as string];
+  const prefix = { hex: "Hex", table: "Table", picture: "Picture", folder: "Folder", sync: "Sync" }[spec.kind as string];
   return prefix ? `${prefix}: ${pair}` : pair;
 }
 
@@ -413,14 +604,14 @@ export async function specFromInputs(inputs: readonly Input[], loadDisk: (file: 
   const paths: string[] = [], titles: (string | null)[] = [], readOnly: boolean[] = [], content: (string[] | null)[] = [];
   for (const input of inputs) {
     if (input.kind === "path" && !input.readOnly) {
-      if (!path.isAbsolute(input.path)) throw new Error(`The path must be absolute: ${input.path}`);
+      if (!isAbsolutePath(input.path)) throw new Error(`The path must be absolute: ${input.path}`);
       paths.push(input.path);
       titles.push(input.title ?? null);
       readOnly.push(false);
       content.push(null);
     } else {
       paths.push("");
-      titles.push(input.title ?? (input.kind === "path" ? `${path.basename(input.path)} (read-only)` : input.name));
+      titles.push(input.title ?? (input.kind === "path" ? `${basename(input.path)} (read-only)` : input.name));
       readOnly.push(true);
       content.push(input.kind === "path" ? await loadDisk(input.path)
         : splitLines(typeof input.content === "string" ? input.content : new TextDecoder().decode(input.content)));
@@ -431,11 +622,11 @@ export async function specFromInputs(inputs: readonly Input[], loadDisk: (file: 
 
 async function mergeSpec(inputs: readonly Input[], loadDisk: (file: string) => Promise<string[]>): Promise<EmbeddedSpec> {
   const result = inputs[3]!;
-  if (result.kind !== "path" || result.readOnly || !path.isAbsolute(result.path)) throw new Error("An embedded merge needs a writable result file.");
+  if (result.kind !== "path" || result.readOnly || !isAbsolutePath(result.path)) throw new Error("An embedded merge needs a writable result file.");
   const paths: string[] = [], titles: (string | null)[] = [], readOnly: boolean[] = [], content: string[][] = [];
   for (const input of inputs.slice(0, 3)) {
     paths.push("");
-    titles.push(input.title ?? (input.kind === "path" ? path.basename(input.path) : input.name));
+    titles.push(input.title ?? (input.kind === "path" ? basename(input.path) : input.name));
     readOnly.push(true);
     content.push(input.kind === "path" ? await loadDisk(input.path)
       : splitLines(typeof input.content === "string" ? input.content : new TextDecoder().decode(input.content)));
@@ -444,4 +635,64 @@ async function mergeSpec(inputs: readonly Input[], loadDisk: (file: string) => P
   titles.push(result.title ?? null);
   readOnly.push(false);
   return { kind: "merge", paths, titles, readOnly, options: { content } };
+}
+
+const escapeText = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+
+/** The report as a page without scripts: its HTML under a strict content security policy, or plain text. */
+export function reportPage(report: { readonly content: string; readonly html: boolean; readonly title: string }): string {
+  // Custom report style sheets (https) and inlined pictures still load; nothing else does.
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline' https:; font-src data: https:;">`;
+  if (!report.html) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}<title>${escapeText(report.title)}</title></head>`
+      + `<body><pre style="white-space: pre-wrap; font-family: var(--vscode-editor-font-family)">${escapeText(report.content)}</pre></body></html>`;
+  }
+  const head = /<head(\s[^>]*)?>/i.exec(report.content);
+  if (!head) return `${csp}${report.content}`;
+  const end = head.index + head[0].length;
+  return `${report.content.slice(0, end)}${csp}${report.content.slice(end)}`;
+}
+
+/** An external tool (`comparecraft.externalTools`). */
+export interface ExternalTool {
+  readonly name: string;
+  readonly command: string;
+}
+
+/** The valid tools of a `comparecraft.externalTools` value. */
+export function readExternalTools(value: unknown): ExternalTool[] {
+  return Array.isArray(value) ? value.filter((tool): tool is ExternalTool =>
+    isObject(tool) && typeof tool.name === "string" && tool.name.trim() !== "" && typeof tool.command === "string" && tool.command.trim() !== "") : [];
+}
+
+/** Splits a command line into words; double or single quotes group words (as the desktop app's Open With). */
+export function shellWords(command: string): string[] {
+  const out: string[] = [];
+  const word = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = word.exec(command))) out.push(match[1] ?? match[2] ?? match[3]!);
+  return out;
+}
+
+/** The program and arguments of a tool for these files: `%1`/`%2` are the left/right file, `%F` all files. */
+export function toolCommand(command: string, left: string, right: string, files: readonly string[]): string[] {
+  return shellWords(command).flatMap(word => (word === "%F" ? [...files] : [word.replaceAll("%1", left).replaceAll("%2", right).replaceAll("%F", files.join(" "))]));
+}
+
+/** The files a report request (`make_report`) names: a pair's sides, or the selected files' sides. */
+export function reportFiles(request: Record<string, unknown>): string[] {
+  const named = (file: unknown): file is string => typeof file === "string" && file !== "";
+  if (request.type === "pair") return [request.left, request.right].filter(named);
+  if (request.type === "files" && Array.isArray(request.files)) {
+    return request.files.flatMap(item => (Array.isArray(item) ? [item[1], item[2]].filter(named) : []));
+  }
+  return [];
+}
+
+/** What reports made without the helper leave out: they can't read the disk behind a folder report. */
+export function reportOmissions(request: Record<string, unknown>, spec: Record<string, unknown>): string[] {
+  if (request.type !== "folder" || !Array.isArray(spec.options)) return [];
+  const options = new Set(spec.options);
+  return ([["include-file-links", "links to file reports"], ["column-crc", "CRCs"], ["column-attributes", "attributes"]] as const)
+    .filter(([option]) => options.has(option)).map(([, what]) => what);
 }

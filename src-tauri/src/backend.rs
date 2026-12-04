@@ -2,12 +2,14 @@
 //!
 //! JSON-RPC 2.0 over stdin/stdout with `Content-Length` framing. The contract (limits, error codes,
 //! lifecycle) is documented in `docs/vscode-extension/backend-protocol.md`; keep the two in sync.
-//! Every method is read-only: the helper never writes, deletes or executes anything.
+//! Profile-library methods mutate only the explicit user-level text-rule library; comparison paths
+//! never write, delete or execute files.
 
-use crate::{diff, fileio, folder, hex, merge, pix, quick, table};
-use serde::de::DeserializeOwned;
+use crate::protocol::{self, folder_options, params, safe_relative_path, to_value, OPTION_FIELDS};
+use crate::{fileio, folder, folder_merge, hex, pix, quick, report, snapshot, table};
+use crate::text_rule_profiles;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -21,15 +23,15 @@ pub const MAX_MESSAGE_BYTES: usize = 64 << 20;
 pub const MAX_HEADER_BYTES: usize = 8 << 10;
 pub const MAX_CONCURRENT: usize = 4;
 pub const MAX_QUEUED: usize = 64;
-pub const MAX_LINES_PER_SIDE: usize = 2_000_000;
-/// Table files are parsed whole in memory; larger files get `LIMIT`.
-pub const MAX_TABLE_FILE_BYTES: u64 = 64 << 20;
-/// Picture files are decoded whole and returned as PNG data URLs; larger files get `LIMIT`.
-pub const MAX_PICTURE_FILE_BYTES: u64 = 64 << 20;
-pub const METHODS: [&str; 11] = [
+pub use crate::protocol::{code, RpcError, MAX_LINES_PER_SIDE, MAX_PICTURE_FILE_BYTES, MAX_TABLE_FILE_BYTES};
+pub const METHODS: [&str; 19] = [
     "path.info",
     "text.load",
     "text.diff",
+    "text.validateRules",
+    "textRuleProfiles.load",
+    "textRuleProfiles.save",
+    "textRuleProfiles.delete",
     "text.merge",
     "hex.align",
     "table.compare",
@@ -37,48 +39,15 @@ pub const METHODS: [&str; 11] = [
     "pix.image",
     "folder.compare",
     "folder.compareItems",
+    "folder.planSync",
+    "folder.merge",
+    "folder.snapshot",
     "file.quickCompare",
+    "report.make",
 ];
 
-pub mod code {
-    pub const PARSE_ERROR: i64 = -32700;
-    pub const INVALID_REQUEST: i64 = -32600;
-    pub const METHOD_NOT_FOUND: i64 = -32601;
-    pub const INVALID_PARAMS: i64 = -32602;
-    pub const INTERNAL: i64 = -32603;
-    pub const NOT_INITIALIZED: i64 = -32002;
-    pub const CANCELLED: i64 = -32800;
-    pub const UNSUPPORTED_PROTOCOL: i64 = -32010;
-    pub const IO: i64 = -32020;
-    pub const LIMIT: i64 = -32021;
-    pub const BUSY: i64 = -32022;
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct RpcError {
-    pub code: i64,
-    pub message: String,
-    pub data: Option<Value>,
-}
-
-impl RpcError {
-    fn new(code: i64, message: impl Into<String>) -> Self {
-        RpcError { code, message: message.into(), data: None }
-    }
-
-    fn with_data(mut self, data: Value) -> Self {
-        self.data = Some(data);
-        self
-    }
-
-    fn to_json(&self) -> Value {
-        let mut e = json!({ "code": self.code, "message": self.message });
-        if let Some(d) = &self.data {
-            e["data"] = d.clone();
-        }
-        e
-    }
-}
+/// Folder Sync modes (`folder.planSync`).
+const SYNC_MODES: [&str; 5] = ["update-right", "update-left", "update-both", "mirror-right", "mirror-left"];
 
 /// Diagnostics on stderr; stdout is reserved for protocol frames.
 #[derive(Clone, Copy, Debug, Default)]
@@ -175,25 +144,6 @@ struct PathParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DiffParams {
-    left: Vec<String>,
-    right: Vec<String>,
-    #[serde(default)]
-    rules: Option<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MergeParams {
-    base: Vec<String>,
-    left: Vec<String>,
-    right: Vec<String>,
-    #[serde(default)]
-    rules: Option<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct HexParams {
     left: String,
     right: String,
@@ -245,15 +195,56 @@ struct FolderItemsParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SyncParams {
+    left: String,
+    right: String,
+    mode: String,
+    #[serde(default)]
+    options: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MergeParams {
+    left: String,
+    right: String,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    output: Option<String>,
+    #[serde(default)]
+    options: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SnapshotParams {
+    folder: String,
+    #[serde(default)]
+    crc: bool,
+    #[serde(default = "yes")]
+    empty_dirs: bool,
+    #[serde(default)]
+    options: Option<Value>,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReportParams {
+    request: report::Request,
+    spec: report::DialogSpec,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct QuickCompareParams {
     left: String,
     right: String,
     mode: String,
-}
-
-fn params<T: DeserializeOwned>(value: Value) -> Result<T, RpcError> {
-    let value = if value.is_null() { Value::Object(Map::new()) } else { value };
-    serde_json::from_value(value).map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid params: {e}")))
 }
 
 fn absolute(path: &str) -> Result<(), RpcError> {
@@ -276,121 +267,21 @@ fn require_path_kind(path: &str, directory: bool) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// A folder side: an existing directory, or a snapshot file standing in for one.
+fn require_folder_side(path: &str) -> Result<(), RpcError> {
+    absolute(path)?;
+    if snapshot::is_snapshot(Path::new(path)) {
+        return Ok(());
+    }
+    require_path_kind(path, true)
+}
+
 fn require_readable_directory(path: &str) -> Result<(), RpcError> {
     let mut entries = std::fs::read_dir(path).map_err(|e| io_error(path, &e))?;
     if let Some(Err(e)) = entries.next() {
         return Err(io_error(path, &e));
     }
     Ok(())
-}
-
-fn safe_relative_path(path: &str, allow_empty: bool) -> bool {
-    if path.is_empty() {
-        return allow_empty;
-    }
-    if path.starts_with('/')
-        || path.contains('\\')
-        || path.contains(':')
-        || path.chars().any(char::is_control)
-    {
-        return false;
-    }
-    path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
-}
-
-fn reject_unknown_fields(value: &Value, path: &str, allowed: &[&str]) -> Result<(), RpcError> {
-    let Value::Object(object) = value else {
-        return Err(RpcError::new(code::INVALID_PARAMS, format!("{path} must be an object")));
-    };
-    if let Some(unknown) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
-        return Err(RpcError::new(code::INVALID_PARAMS, format!("unknown {path} field: {unknown}")));
-    }
-    Ok(())
-}
-
-/// Folder `options` fields this backend accepts; advertised in `initialize` so clients can leave out newer fields
-/// when talking to an older backend.
-const OPTION_FIELDS: &[&str] = &[
-    "criteria",
-    "timeToleranceSecs",
-    "include",
-    "exclude",
-    "includeFolders",
-    "otherFilters",
-    "excludeHidden",
-    "flatten",
-    "ignoreDst",
-    "ignoreTz",
-    "ignoreCaseNames",
-    "followSymlinks",
-    "dotNamesFirst",
-    "align",
-    "respectGitignore",
-    "detectMoves",
-];
-
-fn folder_options(value: Option<Value>) -> Result<folder::FolderOptions, RpcError> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(folder::FolderOptions::default());
-    };
-    const FILTER_FIELDS: &[&str] = &[
-        "kind",
-        "enabled",
-        "newer",
-        "days",
-        "date",
-        "larger",
-        "size",
-        "notContaining",
-        "text",
-        "caseSensitive",
-        "wholeWords",
-        "regex",
-    ];
-    const ALIGN_FIELDS: &[&str] = &["parent", "left", "right"];
-
-    reject_unknown_fields(&value, "options", OPTION_FIELDS)?;
-    if let Some(filters) = value.get("otherFilters") {
-        let filters = filters.as_array().ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "options.otherFilters must be an array"))?;
-        for filter in filters {
-            reject_unknown_fields(filter, "options.otherFilters[]", FILTER_FIELDS)?;
-        }
-    }
-    if let Some(alignments) = value.get("align") {
-        let alignments = alignments.as_array().ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "options.align must be an array"))?;
-        for alignment in alignments {
-            reject_unknown_fields(alignment, "options.align[]", ALIGN_FIELDS)?;
-            let parent = alignment.get("parent").and_then(Value::as_str).unwrap_or("");
-            let left = alignment.get("left").and_then(Value::as_str).unwrap_or("");
-            let right = alignment.get("right").and_then(Value::as_str).unwrap_or("");
-            if !safe_relative_path(parent, true) || !safe_relative_path(left, false) || left.contains('/')
-                || !safe_relative_path(right, false) || right.contains('/')
-            {
-                return Err(RpcError::new(code::INVALID_PARAMS, "alignment paths must use safe relative parent paths and single-segment names"));
-            }
-        }
-    }
-
-    let options: folder::FolderOptions = serde_json::from_value(value)
-        .map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid folder options: {e}")))?;
-    if !matches!(options.criteria.as_str(), "timesize" | "size" | "binary" | "crc" | "rules") {
-        return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid folder comparison criteria: {}", options.criteria)));
-    }
-    if options.time_tolerance_secs < 0 || options.time_tolerance_secs > i64::MAX / 1000 {
-        return Err(RpcError::new(code::INVALID_PARAMS, "timeToleranceSecs must be between 0 and i64::MAX / 1000"));
-    }
-    for filter in &options.other_filters {
-        if !matches!(filter.kind.as_str(), "date" | "size" | "content") {
-            return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid folder filter kind: {}", filter.kind)));
-        }
-        if filter.kind == "content" && filter.regex {
-            let pattern = if filter.whole_words { format!(r"\b(?:{})\b", filter.text) } else { filter.text.clone() };
-            let mut builder = regex::bytes::RegexBuilder::new(&pattern);
-            builder.case_insensitive(!filter.case_sensitive);
-            builder.build().map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid content filter regex: {e}")))?;
-        }
-    }
-    Ok(options)
 }
 
 fn quick_mode(mode: &str) -> Result<quick::QcMode, RpcError> {
@@ -401,29 +292,6 @@ fn quick_mode(mode: &str) -> Result<quick::QcMode, RpcError> {
         "binary" => Ok(quick::QcMode::Binary),
         _ => Err(RpcError::new(code::INVALID_PARAMS, format!("invalid quick comparison mode: {mode}"))),
     }
-}
-
-/// `Rules` ignores unknown fields for desktop compatibility; the protocol rejects them so typos are visible.
-fn rules(value: Option<Value>) -> Result<diff::Rules, RpcError> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(diff::Rules::default());
-    };
-    let Value::Object(given) = &value else {
-        return Err(RpcError::new(code::INVALID_PARAMS, "rules must be an object"));
-    };
-    let known = serde_json::to_value(diff::Rules::default()).unwrap_or_default();
-    if let Some(unknown) = given.keys().find(|k| known.get(k.as_str()).is_none()) {
-        return Err(RpcError::new(code::INVALID_PARAMS, format!("unknown rules field: {unknown}")));
-    }
-    serde_json::from_value(value).map_err(|e| RpcError::new(code::INVALID_PARAMS, format!("invalid rules: {e}")))
-}
-
-fn limit_lines(sides: &[&[String]]) -> Result<(), RpcError> {
-    if let Some(actual) = sides.iter().map(|s| s.len()).find(|n| *n > MAX_LINES_PER_SIDE) {
-        return Err(RpcError::new(code::LIMIT, format!("input has {actual} lines; the limit is {MAX_LINES_PER_SIDE}"))
-            .with_data(json!({ "limit": MAX_LINES_PER_SIDE, "actual": actual })));
-    }
-    Ok(())
 }
 
 fn io_error(path: &str, e: &io::Error) -> RpcError {
@@ -438,10 +306,6 @@ fn limit_file(path: &str, limit: u64) -> Result<(), RpcError> {
             .with_data(json!({ "limit": limit, "actual": actual })));
     }
     Ok(())
-}
-
-fn to_value<T: serde::Serialize>(value: T) -> Result<Value, RpcError> {
-    serde_json::to_value(value).map_err(|e| RpcError::new(code::INTERNAL, format!("could not encode result: {e}")))
 }
 
 /// Runs one engine method. Public so the method layer can be tested without framing.
@@ -495,8 +359,8 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
         }
         "folder.compare" => {
             let p: FolderParams = params(value)?;
-            require_path_kind(&p.left, true)?;
-            require_path_kind(&p.right, true)?;
+            require_folder_side(&p.left)?;
+            require_folder_side(&p.right)?;
             let options = folder_options(p.options)?;
             let result = folder::compare_folders(&p.left, &p.right, &options)
                 .map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
@@ -504,10 +368,12 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
         }
         "folder.compareItems" => {
             let p: FolderItemsParams = params(value)?;
-            require_path_kind(&p.left, true)?;
-            require_path_kind(&p.right, true)?;
-            require_readable_directory(&p.left)?;
-            require_readable_directory(&p.right)?;
+            for side in [&p.left, &p.right] {
+                require_folder_side(side)?;
+                if !snapshot::is_snapshot(Path::new(side)) {
+                    require_readable_directory(side)?;
+                }
+            }
             for rel in &p.rels {
                 if !safe_relative_path(rel, false) {
                     return Err(RpcError::new(code::INVALID_PARAMS, format!("item path must be a safe relative path: {rel:?}")));
@@ -516,6 +382,38 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             let options = folder_options(p.options)?;
             to_value(folder::compare_items(&p.left, &p.right, &p.rels, &options))
         }
+        "folder.planSync" => {
+            // Only plans: the client performs (or not) the returned actions.
+            let p: SyncParams = params(value)?;
+            require_folder_side(&p.left)?;
+            require_folder_side(&p.right)?;
+            if !SYNC_MODES.contains(&p.mode.as_str()) {
+                return Err(RpcError::new(code::INVALID_PARAMS, format!("invalid sync mode: {}", p.mode)));
+            }
+            let options = folder_options(p.options)?;
+            let actions = folder::plan_sync_folders(&p.left, &p.right, &options, &p.mode)
+                .map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
+            to_value(actions)
+        }
+        "folder.merge" => {
+            // Classifies changes only; the client copies the chosen versions into the output folder.
+            let p: MergeParams = params(value)?;
+            require_folder_side(&p.left)?;
+            require_folder_side(&p.right)?;
+            let base = p.base.filter(|b| !b.is_empty());
+            if let Some(base) = &base {
+                require_folder_side(base)?;
+            }
+            // The output folder may not exist yet; its files are only looked up.
+            let output = p.output.filter(|o| !o.is_empty());
+            if let Some(output) = &output {
+                absolute(output)?;
+            }
+            let options = folder_options(p.options)?;
+            let result = folder_merge::compare_merge(&p.left, &p.right, base.as_deref(), output.as_deref(), &options)
+                .map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
+            to_value(result)
+        }
         "file.quickCompare" => {
             let p: QuickCompareParams = params(value)?;
             require_path_kind(&p.left, false)?;
@@ -523,18 +421,41 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             let mode = quick_mode(&p.mode)?;
             Ok(json!(quick::quick_compare(Path::new(&p.left), Path::new(&p.right), mode)))
         }
-        "text.diff" => {
-            let p: DiffParams = params(value)?;
-            limit_lines(&[&p.left, &p.right])?;
-            let r = rules(p.rules)?;
-            to_value(diff::diff_lines(&p.left, &p.right, &r))
+        "folder.snapshot" => {
+            // The snapshot itself; the client writes the file.
+            let p: SnapshotParams = params(value)?;
+            require_path_kind(&p.folder, true)?;
+            let options = match p.options {
+                Some(options) if !options.is_null() => Some(folder_options(Some(options))?),
+                _ => None,
+            };
+            let file = snapshot::build(&p.folder, p.crc, p.empty_dirs, options.as_ref()).map_err(|e| io_error(&p.folder, &e))?;
+            let count = file.entries.len();
+            Ok(json!({ "snapshot": to_value(file)?, "count": count }))
         }
-        "text.merge" => {
-            let p: MergeParams = params(value)?;
-            limit_lines(&[&p.base, &p.left, &p.right])?;
-            let r = rules(p.rules)?;
-            to_value(merge::merge3(&p.base, &p.left, &p.right, &r))
+        "report.make" => {
+            // The report's content only; the client shows or saves it.
+            let p: ReportParams = params(value)?;
+            match &p.request {
+                report::Request::Pair { left, right, .. } => {
+                    // An empty side is text the viewer holds (`view`), not a file.
+                    for path in [left, right].into_iter().filter(|p| !p.is_empty()) {
+                        absolute(path)?;
+                    }
+                }
+                report::Request::Files { files, .. } => {
+                    for path in files.iter().flat_map(|(_, l, r)| [l, r]).flatten() {
+                        absolute(path)?;
+                    }
+                }
+                report::Request::Folder { .. } => {}
+            }
+            protocol::make_report(p.request, p.spec)
         }
+        "text.diff" => protocol::text_diff(value),
+        "text.validateRules" => protocol::text_validate_rules(value),
+        "textRuleProfiles.load" | "textRuleProfiles.save" | "textRuleProfiles.delete" => text_rule_profiles::dispatch(method, value),
+        "text.merge" => protocol::text_merge(value),
         #[cfg(test)]
         "test.sleep" => {
             std::thread::sleep(std::time::Duration::from_millis(value["ms"].as_u64().unwrap_or(0)));
@@ -728,7 +649,12 @@ pub fn serve<R: BufRead>(mut input: R, output: Box<dyn Write + Send>, log: Logge
                         Ok(json!({
                             "protocolVersion": PROTOCOL_VERSION,
                             "server": { "name": SERVER_NAME, "version": crate::APP_VERSION },
-                            "capabilities": { "methods": METHODS, "folderOptions": OPTION_FIELDS },
+                            "capabilities": {
+                                "methods": METHODS,
+                                "folderOptions": OPTION_FIELDS,
+                                "textRulesVersion": 1,
+                                "textProfilesVersion": 1
+                            },
                             "limits": {
                                 "maxMessageBytes": MAX_MESSAGE_BYTES,
                                 "maxConcurrentRequests": workers,
@@ -778,6 +704,7 @@ pub fn serve<R: BufRead>(mut input: R, output: Box<dyn Write + Send>, log: Logge
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff;
     use std::io::Cursor;
 
     #[derive(Clone, Default)]
@@ -955,11 +882,14 @@ mod tests {
         assert_eq!(inits[0]["result"]["server"]["name"], json!(SERVER_NAME));
         assert_eq!(inits[0]["result"]["capabilities"]["methods"], json!(METHODS));
         assert_eq!(inits[0]["result"]["capabilities"]["folderOptions"], json!(OPTION_FIELDS));
+        assert_eq!(inits[0]["result"]["capabilities"]["textProfilesVersion"], json!(1));
         assert_eq!(
             json!(METHODS),
             json!([
-                "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare", "pix.compare",
-                "pix.image", "folder.compare", "folder.compareItems", "file.quickCompare"
+                "path.info", "text.load", "text.diff", "text.validateRules", "textRuleProfiles.load",
+                "textRuleProfiles.save", "textRuleProfiles.delete", "text.merge", "hex.align", "table.compare", "pix.compare",
+                "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "folder.merge", "folder.snapshot",
+                "file.quickCompare", "report.make"
             ])
         );
         assert_eq!(inits[1]["error"]["code"], json!(code::INVALID_REQUEST));
@@ -998,7 +928,7 @@ mod tests {
         let strict = json!({ "ignoreCase": false, "ignoreLeadingWs": false, "ignoreTrailingWs": false, "ignoreEmbeddedWs": false, "ignoreBlankLines": false });
         let got = call("text.diff", json!({ "left": left, "right": right, "rules": strict.clone() })).unwrap();
         let rules: diff::Rules = serde_json::from_value(strict).unwrap();
-        assert_eq!(got, serde_json::to_value(diff::diff_lines(&left, &right, &rules)).unwrap());
+        assert_eq!(got, serde_json::to_value(diff::diff_lines(&left, &right, &rules).unwrap()).unwrap());
         assert_eq!(got["identical"], json!(false));
 
         let merged = call("text.merge", json!({ "base": ["x"], "left": ["x", "l"], "right": ["r", "x"] })).unwrap();
@@ -1118,8 +1048,117 @@ mod tests {
         assert!(got[0].is_object());
         assert!(got[1].is_null());
 
+        for mode in ["update-right", "update-left", "update-both", "mirror-right", "mirror-left"] {
+            let expected = serde_json::to_value(folder::plan_sync_folders(&left, &right, &options, mode).unwrap()).unwrap();
+            assert_eq!(call("folder.planSync", json!({ "left": left, "right": right, "mode": mode })).unwrap(), expected, "{mode}");
+        }
+        let plan = call("folder.planSync", json!({ "left": left, "right": right, "mode": "mirror-left", "options": { "criteria": "crc" } })).unwrap();
+        assert_eq!(plan, json!([{
+            "op": "delete", "to": Path::new(&left).join("left-only.txt").to_string_lossy(), "rel": "left-only.txt", "dir": false, "size": 5
+        }]));
+        assert_eq!(call("folder.planSync", json!({ "left": left, "right": right, "mode": "sideways" })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("folder.planSync", json!({ "left": left, "right": right })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(
+            call("folder.planSync", json!({ "left": left, "right": right, "mode": "update-right", "extra": 1 })).unwrap_err().code,
+            code::INVALID_PARAMS
+        );
+        assert_eq!(call("folder.planSync", json!({ "left": "relative", "right": right, "mode": "update-right" })).unwrap_err().code, code::INVALID_PARAMS);
+
+        // Folder Merge: the desktop classification, with or without a base and an output that doesn't exist yet.
+        let base = temp.path().join("base");
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("sub/a.txt"), b"old\n").unwrap();
+        let base = base.to_string_lossy().to_string();
+        let output = temp.path().join("output").to_string_lossy().to_string();
+        let expected = serde_json::to_value(folder_merge::compare_merge(&left, &right, Some(&base), Some(&output), &options).unwrap()).unwrap();
+        let got = call("folder.merge", json!({ "left": left, "right": right, "base": base, "output": output })).unwrap();
+        assert_eq!(got, expected);
+        assert_eq!(got["summary"]["both"], json!(1), "sub/a.txt changed the same way on both sides");
+        assert_eq!(got["summary"]["left"], json!(1), "left-only.txt was added on the left");
+        let two_way = call("folder.merge", json!({ "left": left, "right": right, "base": "", "output": null })).unwrap();
+        assert_eq!(two_way, serde_json::to_value(folder_merge::compare_merge(&left, &right, None, None, &options).unwrap()).unwrap());
+        assert_eq!(call("folder.merge", json!({ "left": left, "right": right, "base": output })).unwrap_err().code, code::IO);
+        assert_eq!(call("folder.merge", json!({ "left": left, "right": right, "output": "relative" })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("folder.merge", json!({ "left": left, "right": right, "extra": 1 })).unwrap_err().code, code::INVALID_PARAMS);
+        assert!(!Path::new(&output).exists());
+
+        // Nothing above changed either folder; the plans only describe the changes.
+        assert!(Path::new(&left).join("left-only.txt").exists());
+        assert!(!Path::new(&right).join("left-only.txt").exists());
         assert_eq!(std::fs::read(Path::new(&left).join("sub/a.txt")).unwrap(), left_contents);
         assert_eq!(std::fs::read(Path::new(&right).join("sub/a.txt")).unwrap(), right_contents);
+    }
+
+    #[test]
+    fn folder_snapshot_returns_the_snapshot_file_and_snapshots_stand_in_for_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let (left, right) = (temp.path().join("left"), temp.path().join("right"));
+        for folder in [&left, &right] {
+            std::fs::create_dir_all(folder.join("sub")).unwrap();
+            std::fs::create_dir_all(folder.join("empty")).unwrap();
+            std::fs::write(folder.join("sub/a.txt"), b"same\n").unwrap();
+        }
+        std::fs::write(left.join("only.txt"), b"left\n").unwrap();
+        let (left, right) = (left.to_string_lossy().to_string(), right.to_string_lossy().to_string());
+        let got = call("folder.snapshot", json!({ "folder": left, "crc": true })).unwrap();
+        let expected = snapshot::build(&left, true, true, None).unwrap();
+        assert_eq!(got["count"], json!(expected.entries.len()));
+        assert_eq!(got["snapshot"]["entries"], serde_json::to_value(&expected.entries).unwrap());
+        assert_eq!(got["snapshot"]["format"], json!(snapshot::FORMAT));
+        assert!(got["snapshot"]["entries"].as_array().unwrap().iter().any(|e| e["rel"] == "only.txt" && e["crc"].is_number()));
+        let filtered = call("folder.snapshot", json!({ "folder": left, "emptyDirs": false, "options": { "exclude": "only.txt" } })).unwrap();
+        let rels: Vec<&str> = filtered["snapshot"]["entries"].as_array().unwrap().iter().map(|e| e["rel"].as_str().unwrap()).collect();
+        assert_eq!(rels, ["sub", "sub/a.txt"]);
+        assert_eq!(call("folder.snapshot", json!({ "folder": "relative" })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("folder.snapshot", json!({ "folder": left, "extra": 1 })).unwrap_err().code, code::INVALID_PARAMS);
+        // A saved snapshot is compared like the folder it records.
+        let snap = temp.path().join("left.ccsnap");
+        std::fs::write(&snap, serde_json::to_vec(&got["snapshot"]).unwrap()).unwrap();
+        let snap = snap.to_string_lossy().to_string();
+        let compared = call("folder.compare", json!({ "left": snap, "right": right })).unwrap();
+        assert_eq!(compared["summary"]["leftOnly"], json!(1));
+        assert!(call("folder.compareItems", json!({ "left": snap, "right": right, "rels": ["sub/a.txt"] })).unwrap()[0].is_object());
+        assert_eq!(call("folder.planSync", json!({ "left": right, "right": snap, "mode": "mirror-right" })).unwrap(), json!([]), "a snapshot isn't changed");
+        let not_snapshot = temp.path().join("plain.txt");
+        std::fs::write(&not_snapshot, b"x").unwrap();
+        assert_eq!(call("folder.compare", json!({ "left": not_snapshot.to_string_lossy(), "right": right })).unwrap_err().code, code::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn report_make_returns_the_desktop_report_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p.to_string_lossy().to_string()
+        };
+        let (a, b) = (file("a.txt", b"one\ntwo\n"), file("b.txt", b"one\nthree\n"));
+        let spec = |output: &str| json!({ "layout": "side-by-side", "options": ["display-all"], "title": null, "outputOptions": [output], "css": null });
+        let pair = json!({ "type": "pair", "kind": "text", "left": a, "right": b });
+        let plain = call("report.make", json!({ "request": pair, "spec": { "layout": "side-by-side", "options": ["display-all"], "outputOptions": [] } })).unwrap();
+        assert_eq!(plain["html"], json!(false));
+        let request: report::Request = serde_json::from_value(pair.clone()).unwrap();
+        let expected = report::make(request, &serde_json::from_value::<report::DialogSpec>(json!({ "layout": "side-by-side", "options": ["display-all"], "outputOptions": [] })).unwrap().into_spec()).unwrap();
+        assert_eq!(plain["content"], json!(expected.content));
+        assert!(plain["content"].as_str().unwrap().contains("three"));
+        let html = call("report.make", json!({ "request": pair, "spec": spec("html-color") })).unwrap();
+        assert_eq!(html["html"], json!(true));
+        assert!(html["content"].as_str().unwrap().contains("<html"));
+        // Picture reports carry their images inline.
+        let png = |name: &str, px: [u8; 4]| file(name, &pix::encode_png(2, 1, &[px, px].concat()).unwrap());
+        let (p, q) = (png("p.png", [10, 20, 30, 255]), png("q.png", [200, 20, 30, 255]));
+        let picture = call("report.make", json!({ "request": { "type": "pair", "kind": "picture", "left": p, "right": q }, "spec": spec("html-color") })).unwrap();
+        assert!(picture["content"].as_str().unwrap().contains("data:image/png;base64,"));
+        // Folder reports describe the comparison they are given.
+        let root = folder::compare_folders(&dir.path().to_string_lossy(), &dir.path().to_string_lossy(), &folder::FolderOptions::default()).unwrap().root;
+        let folder_report = call("report.make", json!({
+            "request": { "type": "folder", "root": root, "leftBase": "/left base", "rightBase": "/right base", "options": {}, "expanded": [] },
+            "spec": { "layout": "summary", "options": ["display-all"], "outputOptions": [] }
+        })).unwrap();
+        assert!(folder_report["content"].as_str().unwrap().contains("/left base"));
+        assert_eq!(call("report.make", json!({ "request": { "type": "pair", "kind": "text", "left": "relative.txt", "right": b }, "spec": spec("html-color") })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("report.make", json!({ "request": { "type": "files", "files": [["a.txt", "relative", null]], "leftBase": "", "rightBase": "" }, "spec": spec("html-color") })).unwrap_err().code, code::INVALID_PARAMS);
+        assert_eq!(call("report.make", json!({ "request": pair, "spec": spec("html-color"), "extra": 1 })).unwrap_err().code, code::INVALID_PARAMS);
     }
 
     #[test]

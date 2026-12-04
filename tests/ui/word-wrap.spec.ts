@@ -20,6 +20,36 @@ const open = (page: Page, kind: string, paths: string[]) => page.goto(`/tests/ui
 
 const sentence = (n: number, tag = "") => Array.from({ length: n }, (_, i) => `word${i}`).join(" ") + tag;
 
+test("View line numbers toggles both text panes without changing alignment or file contents", async ({ page, folders }) => {
+  await settingsHost(page);
+  const left = ["first", sentence(100), "left only", "last"];
+  const right = ["first", sentence(100), "last"];
+  await folders.pair("numbers.txt", left.join("\n"), right.join("\n"));
+  await open(page, "text", [join(folders.left, "numbers.txt"), join(folders.right, "numbers.txt")]);
+  const panes = page.locator(".tab-view:visible .tpane");
+  await expect(panes.first().locator(".trow .ln").first()).toHaveText("1");
+  await expect(panes.last().locator(".trow.filler .ln")).toHaveText("");
+  const toggle = async (checked: boolean) => {
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    const item = page.getByRole("menuitemcheckbox", { name: "Line Numbers", exact: true });
+    await expect(item).toHaveAttribute("aria-checked", String(checked));
+    await item.click();
+  };
+  await toggle(true);
+  for (const pane of await panes.all()) await expect(pane.locator(".trow .ln").first()).toBeHidden();
+  await expect.poll(async () => {
+    const [l, r] = await rowBoxes(page);
+    return JSON.stringify(l) === JSON.stringify(r);
+  }).toBe(true);
+  await expect(panes.first().locator(".trow").last().locator(".tx")).toHaveText("last");
+  await page.getByRole("button", { name: "\u2302 CompareCraft", exact: true }).click();
+  await page.locator(".tab").filter({ hasText: "Text Compare" }).click();
+  await expect(panes.first().locator(".trow .ln").first()).toBeHidden();
+  await toggle(false);
+  await expect(panes.first().locator(".trow .ln").last()).toHaveText("4");
+  await expect(panes.last().locator(".trow .ln").last()).toHaveText("3");
+});
+
 /** Per pane: [top, height] of every rendered row, in document order. */
 const rowBoxes = (page: Page) =>
   page.locator(".tab-view:visible .tpane").evaluateAll((panes) =>
@@ -96,6 +126,14 @@ test("text merge and text edit wrap long lines", async ({ page, folders }) => {
   for (let i = 1; i < boxes.length; i++) expect(boxes[i][0]).toBe(boxes[i - 1][0] + boxes[i - 1][1]);
   expect(await top.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(page.locator(".tab-view:visible .mbottom .seg").first()).toBeVisible();
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Line Numbers", exact: true }).click();
+  await expect(top.locator(".mrow .mcell .ln").first()).toBeHidden();
+  await expect(page.locator(".tab-view:visible .mbottom .orow .ln").first()).toBeHidden();
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Line Numbers", exact: true }).click();
+  await expect(top.locator(".mrow .mcell .ln").first()).toBeVisible();
+  await expect(page.locator(".tab-view:visible .mbottom .orow .ln").first()).toBeVisible();
 
   await open(page, "edit", [join(folders.left, "m.txt")]);
   const area = page.locator(".tab-view:visible textarea.text-edit");

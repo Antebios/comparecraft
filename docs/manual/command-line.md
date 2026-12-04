@@ -299,6 +299,8 @@ git mergetool
 
 With `git difftool`, each changed file opens in its own window. When you close the window, git moves on to the next file. With `git mergetool`, the merge view opens with your version on the left, the other branch on the right, the common ancestor in the center and the file being merged as the output. Save the output and close the window to finish.
 
+In VS Code, **CompareCraft: Configure as Git Merge/Diff Tool…** writes this configuration for one repository or for all of them, using the `ccomp` of your desktop app installation, and **Remove Git Tool Configuration…** restores your earlier settings. The [VS Code extension](vscode-extension.md#compare-git-versions-and-resolve-conflicts) can also compare Git versions and resolve conflicts in VS Code tabs.
+
 `ccomp` is used instead of `comparecraft` because git needs a program that waits until you have finished. On Windows, give the full path if `ccomp` is not on the `PATH`, for example:
 
 ```bat

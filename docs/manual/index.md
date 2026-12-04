@@ -2,7 +2,7 @@
 
 CompareCraft compares, merges and synchronizes files and folders. It shows exactly what changed between two versions of a document, a data file, a binary file, a picture or a whole folder tree, and it lets you copy changes from one side to the other, edit files in place and bring folders into sync.
 
-CompareCraft runs on Linux, Windows and macOS.
+CompareCraft runs on Linux, Windows and macOS as a desktop app, and in VS Code as an extension that also works in remote windows, virtual workspaces and VS Code for the Web. Both show the same comparison views and find the same differences; see [Desktop App and VS Code](desktop-and-vscode.md) for what each one offers and how they work together.
 
 ![A Text Compare session with highlighted changes and a difference map showing the current viewport](images/text-compare-current.png)
 
@@ -24,6 +24,7 @@ CompareCraft also includes a plain text editor and a patch viewer, described in 
 ## Where to go next
 
 - New to CompareCraft? Start with [Getting Started](getting-started.md).
+- Use CompareCraft from your editor with the [VS Code Extension](vscode-extension.md), with or without the desktop app ([Desktop App and VS Code](desktop-and-vscode.md)).
 - Save and reopen your comparisons with [Sessions](sessions.md).
 - Limit a folder comparison to the files you care about with [Filters](filters.md).
 - Adjust colors, fonts, confirmations, backups and more in [Options](options.md).
@@ -33,7 +34,7 @@ CompareCraft also includes a plain text editor and a patch viewer, described in 
 
 ## Command line and automation
 
-CompareCraft can also be started from a terminal and driven by scripts:
+The desktop app can also be started from a terminal and driven by scripts:
 
 - [Command Line](command-line.md): start comparisons and open sessions from a terminal.
 - [Console Version](console.md): the console program for terminals and scripts.
