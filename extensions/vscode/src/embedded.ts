@@ -547,6 +547,9 @@ export class EmbeddedPanel {
           left: requireAbsolute(args.left, "left folder"), right: requireAbsolute(args.right, "right folder"),
           options: await this.owner.folderOptions(requireObject(args.options, "folder options"))
         });
+      case "cancel_folder_comparison":
+        // The backend protocol has no cancel; the view stops waiting and ignores the late result.
+        return false;
       case "compare_items":
         return this.backendRequest("folder.compareItems", {
           left: requireAbsolute(args.left, "left folder"), right: requireAbsolute(args.right, "right folder"),

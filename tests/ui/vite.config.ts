@@ -1,10 +1,18 @@
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import { appVersion } from "../../scripts/version.mjs";
-import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { access, constants, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { resolve, join, extname, sep } from "node:path";
 import { BackendClient } from "../../extensions/vscode/src/backend";
-import type { FNode, FolderResult, Summary } from "../../src/api";
+import type { FNode, FolderResult, SideAccess, Summary } from "../../src/api";
+
+/** Mirrors `folder::side_access` for plain folders, the only kind the folder mock compares. */
+async function sideAccess(path: string): Promise<SideAccess> {
+  if (!path?.trim()) return { editable: false, reason: "No folder loaded" };
+  const info = await stat(path).catch(() => null);
+  if (!info?.isDirectory()) return { editable: false, reason: "Folder not found" };
+  return access(path, constants.W_OK).then(() => ({ editable: true, reason: "" }), () => ({ editable: false, reason: "Folder is read-only" }));
+}
 
 async function folderResult(left: string, right: string, options: { dotNamesFirst?: boolean }): Promise<FolderResult> {
   const summary: Summary = { files: 0, same: 0, similar: 0, diff: 0, leftOnly: 0, rightOnly: 0, errors: 0 };
@@ -69,6 +77,8 @@ export default defineConfig({
             };
             let result: unknown;
             if (cmd === "compare_folders") result = await folderResult(args.left, args.right, args.options ?? {});
+            else if (cmd === "cancel_folder_comparison") result = true;
+            else if (cmd === "folder_side_access") result = await sideAccess(args.path);
             else if (cmd === "load_settings") result = {};
             else if (cmd === "list_sessions") result = [];
             else if (cmd === "find_session") result = null;

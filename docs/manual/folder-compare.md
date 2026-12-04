@@ -63,6 +63,7 @@ From top to bottom, the Folder Compare window has:
 - The **filter bar**, with the **Filters:** box and the **⛃ Filters** and **👁 Peek** buttons. See [Filters](filters.md).
 - The **path bars** for the left and right base folders.
 - The **two trees**. Each side has the columns **Name**, **Size** and **Modified**. A narrow status column between the sides shows a symbol for each row.
+- The **side status** under each pane: **Editing enabled**, or **Editing disabled** with the reason (no folder loaded, folder not found, folder is read-only, a snapshot, or a read-only comparison view in VS Code).
 - The **status bar**, with the number of files and how many are same, similar, different, left-only and right-only (plus moved pairs and errors, if any). When items are selected, it also shows how many are selected on each side.
 
 To hide the Size or Modified column, use **View > Columns**.
@@ -337,6 +338,7 @@ To see excluded items again, use **👁 Peek** or edit the filters. See [Filters
 - **Copy Filename** copies the full paths of the selected items to the clipboard.
 - **Ignored** marks the selected items as ignored: they are treated as same and shown with ◌. Choose it again to remove the mark.
 - **Refresh Selection** (`Shift+F5`) compares the selected items again.
+- **Actions > Stop** (or **■ Stop** on the toolbar or in the status bar while a comparison runs) stops a running comparison. If the folders haven't changed, the previous result stays on screen; otherwise the view is emptied. A large file that is being compared is finished first.
 - **Edit > Refresh** (`F5`, or **⟳ Refresh** on the toolbar) compares both folders again. **Edit > Full Refresh** (`Ctrl+F5`) also clears the Ignored marks.
 - **View > Log** shows a log of the operations and messages of this view. Click **Clear** to empty it.
 

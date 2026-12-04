@@ -190,6 +190,13 @@ export interface Side {
   size: number;
   modified: number | null;
 }
+/** Whether one side of a folder comparison can be changed (status under each pane). */
+export interface SideAccess {
+  editable: boolean;
+  /** Short explanation; empty for a writable folder. */
+  reason: string;
+}
+
 export interface FNode {
   name: string;
   rel: string;
@@ -376,6 +383,10 @@ export const api = {
     invoke<MergeResult>("merge_texts", { base, left, right, rules }),
   compareFolders: (left: string, right: string, options: FolderOptions, requestId?: string) =>
     invoke<FolderResult>("compare_folders", { left, right, options, requestId }),
+  /** Stops the folder comparison started with `requestId`; resolves to whether it was running. */
+  cancelFolderComparison: (requestId: string) => invoke<boolean>("cancel_folder_comparison", { requestId }),
+  /** Whether a base folder can be changed, and why not. */
+  folderSideAccess: (path: string) => invoke<SideAccess>("folder_side_access", { path }),
   planSync: (left: string, right: string, options: FolderOptions, mode: string) =>
     invoke<Action[]>("plan_sync", { left, right, options, mode }),
   compareFolderMerge: (left: string, right: string, base: string | null, output: string | null, options: FolderOptions) =>
