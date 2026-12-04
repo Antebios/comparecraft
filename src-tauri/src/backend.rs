@@ -2,11 +2,12 @@
 //!
 //! JSON-RPC 2.0 over stdin/stdout with `Content-Length` framing. The contract (limits, error codes,
 //! lifecycle) is documented in `docs/vscode-extension/backend-protocol.md`; keep the two in sync.
-//! Every method is read-only: the helper never writes, deletes or executes anything, except the empty
-//! temporary file `report.make` reads for a missing side (`report::empty_file`).
+//! Profile-library methods mutate only the explicit user-level text-rule library; comparison paths
+//! never write, delete or execute files.
 
 use crate::protocol::{self, folder_options, params, safe_relative_path, to_value, OPTION_FIELDS};
 use crate::{fileio, folder, folder_merge, hex, pix, quick, report, snapshot, table};
+use crate::text_rule_profiles;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -23,10 +24,14 @@ pub const MAX_HEADER_BYTES: usize = 8 << 10;
 pub const MAX_CONCURRENT: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub use crate::protocol::{code, RpcError, MAX_LINES_PER_SIDE, MAX_PICTURE_FILE_BYTES, MAX_TABLE_FILE_BYTES};
-pub const METHODS: [&str; 15] = [
+pub const METHODS: [&str; 19] = [
     "path.info",
     "text.load",
     "text.diff",
+    "text.validateRules",
+    "textRuleProfiles.load",
+    "textRuleProfiles.save",
+    "textRuleProfiles.delete",
     "text.merge",
     "hex.align",
     "table.compare",
@@ -448,6 +453,8 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             protocol::make_report(p.request, p.spec)
         }
         "text.diff" => protocol::text_diff(value),
+        "text.validateRules" => protocol::text_validate_rules(value),
+        "textRuleProfiles.load" | "textRuleProfiles.save" | "textRuleProfiles.delete" => text_rule_profiles::dispatch(method, value),
         "text.merge" => protocol::text_merge(value),
         #[cfg(test)]
         "test.sleep" => {
@@ -642,7 +649,12 @@ pub fn serve<R: BufRead>(mut input: R, output: Box<dyn Write + Send>, log: Logge
                         Ok(json!({
                             "protocolVersion": PROTOCOL_VERSION,
                             "server": { "name": SERVER_NAME, "version": crate::APP_VERSION },
-                            "capabilities": { "methods": METHODS, "folderOptions": OPTION_FIELDS },
+                            "capabilities": {
+                                "methods": METHODS,
+                                "folderOptions": OPTION_FIELDS,
+                                "textRulesVersion": 1,
+                                "textProfilesVersion": 1
+                            },
                             "limits": {
                                 "maxMessageBytes": MAX_MESSAGE_BYTES,
                                 "maxConcurrentRequests": workers,
@@ -870,10 +882,12 @@ mod tests {
         assert_eq!(inits[0]["result"]["server"]["name"], json!(SERVER_NAME));
         assert_eq!(inits[0]["result"]["capabilities"]["methods"], json!(METHODS));
         assert_eq!(inits[0]["result"]["capabilities"]["folderOptions"], json!(OPTION_FIELDS));
+        assert_eq!(inits[0]["result"]["capabilities"]["textProfilesVersion"], json!(1));
         assert_eq!(
             json!(METHODS),
             json!([
-                "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare", "pix.compare",
+                "path.info", "text.load", "text.diff", "text.validateRules", "textRuleProfiles.load",
+                "textRuleProfiles.save", "textRuleProfiles.delete", "text.merge", "hex.align", "table.compare", "pix.compare",
                 "pix.image", "folder.compare", "folder.compareItems", "folder.planSync", "folder.merge", "folder.snapshot",
                 "file.quickCompare", "report.make"
             ])
@@ -914,7 +928,7 @@ mod tests {
         let strict = json!({ "ignoreCase": false, "ignoreLeadingWs": false, "ignoreTrailingWs": false, "ignoreEmbeddedWs": false, "ignoreBlankLines": false });
         let got = call("text.diff", json!({ "left": left, "right": right, "rules": strict.clone() })).unwrap();
         let rules: diff::Rules = serde_json::from_value(strict).unwrap();
-        assert_eq!(got, serde_json::to_value(diff::diff_lines(&left, &right, &rules)).unwrap());
+        assert_eq!(got, serde_json::to_value(diff::diff_lines(&left, &right, &rules).unwrap()).unwrap());
         assert_eq!(got["identical"], json!(false));
 
         let merged = call("text.merge", json!({ "base": ["x"], "left": ["x", "l"], "right": ["r", "x"] })).unwrap();

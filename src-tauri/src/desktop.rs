@@ -3,7 +3,7 @@
 //! Compiled only with the `desktop` feature; the engine modules it calls are shared with `ccomp`,
 //! `comparecraft-backend` and the WebAssembly engine.
 
-use crate::{cli, diff, fileio, folder, folder_merge, fonts, hex, merge, pix, quick, report, sessions, settings, shell, snapshot, table};
+use crate::{cli, diff, fileio, folder, folder_merge, fonts, hex, merge, pix, quick, report, sessions, settings, shell, snapshot, table, text_rule_profiles};
 use base64::Engine;
 use serde::Serialize;
 use std::sync::Mutex;
@@ -59,7 +59,31 @@ async fn save_text(
 
 #[tauri::command]
 async fn diff_texts(left: Vec<String>, right: Vec<String>, rules: diff::Rules) -> CmdResult<diff::DiffResult> {
-    blocking(move || Ok(diff::diff_lines(&left, &right, &rules))).await
+    blocking(move || diff::diff_lines(&left, &right, &rules)).await
+}
+
+#[tauri::command]
+async fn validate_text_rules(rules: diff::Rules) -> CmdResult<()> {
+    blocking(move || diff::validate_rules(&rules)).await
+}
+
+#[tauri::command]
+async fn load_text_rule_profiles(path: Option<String>) -> CmdResult<text_rule_profiles::TextRuleLibrary> {
+    blocking(move || text_rule_profiles::load(path.as_deref()).map_err(s)).await
+}
+
+#[tauri::command]
+async fn save_text_rule_profile(
+    path: Option<String>,
+    expected_revision: u64,
+    profile: text_rule_profiles::TextRuleProfile,
+) -> CmdResult<text_rule_profiles::TextRuleLibrary> {
+    blocking(move || text_rule_profiles::save(path.as_deref(), expected_revision, profile).map_err(s)).await
+}
+
+#[tauri::command]
+async fn delete_text_rule_profile(path: Option<String>, expected_revision: u64, id: String) -> CmdResult<text_rule_profiles::TextRuleLibrary> {
+    blocking(move || text_rule_profiles::delete(path.as_deref(), expected_revision, &id).map_err(s)).await
 }
 
 #[tauri::command]
@@ -387,6 +411,10 @@ pub fn run(spec: cli::LaunchSpec, solo: bool) {
             load_text,
             save_text,
             diff_texts,
+            validate_text_rules,
+            load_text_rule_profiles,
+            save_text_rule_profile,
+            delete_text_rule_profile,
             merge_texts,
             compare_folders,
             plan_sync,

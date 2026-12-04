@@ -15,6 +15,7 @@ interface Exports {
 export interface WasmInfo {
   version: string;
   methods: string[];
+  capabilities?: { textRulesVersion?: number };
   limits: { maxLinesPerSide: number; maxDataBytes: number };
   /** Folder options of the tree methods (`folder.*Tree*`). */
   folderOptions?: string[];

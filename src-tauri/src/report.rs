@@ -531,7 +531,7 @@ fn load_text_cmp(l: &str, r: &str) -> Result<TextCmp, String> {
     let left = load(l, view(|v| v.left.clone()))?;
     let right = load(r, view(|v| v.right.clone()))?;
     let rules = view(|v| v.rules.clone()).unwrap_or_default();
-    let rows = diff::diff_lines(&left.lines, &right.lines, &rules).rows;
+    let rows = diff::diff_lines(&left.lines, &right.lines, &rules)?.rows;
     Ok(TextCmp { left, right, rows })
 }
 

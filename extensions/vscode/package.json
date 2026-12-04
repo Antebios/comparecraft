@@ -37,7 +37,8 @@
       "restrictedConfigurations": [
         "comparecraft.desktopPath",
         "comparecraft.backendPath",
-        "comparecraft.externalTools"
+        "comparecraft.externalTools",
+        "comparecraft.textRuleLibraryPath"
       ]
     },
     "virtualWorkspaces": {
@@ -555,6 +556,12 @@
           "type": "string",
           "default": "",
           "description": "Absolute path to the headless comparecraft-backend executable used by embedded mode, not its directory. Empty uses the helper bundled with this extension, then the one installed next to the desktop app, and otherwise the built-in WebAssembly engine. An invalid path fails without falling back. In a remote window this is a setting of the remote host.",
+          "scope": "machine"
+        },
+        "comparecraft.textRuleLibraryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to the shared text-rule profile library on the extension host. Empty uses the CompareCraft configuration folder; in WSL configure a Linux path that names the same mounted file as the desktop app.",
           "scope": "machine"
         },
         "comparecraft.externalTools": {

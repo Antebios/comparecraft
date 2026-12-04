@@ -54,6 +54,8 @@ export interface Settings {
   findCurrentWord: boolean;
   /** Soft-wraps long lines in text views (a tab's View > Word Wrap overrides it). */
   textWordWrap: boolean;
+  /** Optional absolute path to the shared text-rule profile library; empty uses the app config folder. */
+  textRuleLibraryPath: string;
   // Next difference
   nextDiffLoadFirst: boolean;
   nextDiffAfterCopy: boolean;
@@ -116,6 +118,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tabSize: 4,
   findCurrentWord: true,
   textWordWrap: true,
+  textRuleLibraryPath: "",
   nextDiffLoadFirst: false,
   nextDiffAfterCopy: false,
   nextDiffWrap: false,

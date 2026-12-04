@@ -2228,6 +2228,13 @@ kbd {
   gap: 6px;
   flex-basis: 100%;
 }
+.profile-update {
+  flex-basis: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg2);
+}
 .rep-chip {
   display: inline-flex;
   align-items: center;

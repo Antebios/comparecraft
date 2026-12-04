@@ -103,7 +103,9 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
      "server": { "name": "comparecraft-backend", "version": "0.1.0" },
      "capabilities": {
        "methods": [
-         "path.info", "text.load", "text.diff", "text.merge", "hex.align",
+         "path.info", "text.load", "text.diff", "text.validateRules",
+         "textRuleProfiles.load", "textRuleProfiles.save", "textRuleProfiles.delete",
+         "text.merge", "hex.align",
          "table.compare", "pix.compare", "pix.image", "folder.compare",
          "folder.compareItems", "folder.planSync", "folder.merge",
          "folder.snapshot", "file.quickCompare", "report.make"
@@ -161,18 +163,23 @@ JSON-RPC 2.0. Requests carry `id` (number or string), `method`, and optional
   positionally instead of aligning.
 - Any response above `maxMessageBytes` becomes `-32021`.
 
-### Methods (protocol 1, read-only)
+### Methods (protocol 1)
 
-The helper never writes, deletes, or executes anything (except the empty
-stand-in file of `report.make`, below). Writes stay in VS Code: document APIs
-for comparison sides (decision for T010) and the extension's file operations
-for folder actions, sync, merge and saved reports.
+The helper does not write comparison files or execute programs. The
+`textRuleProfiles.save` and `textRuleProfiles.delete` methods are the exception:
+they update the explicitly selected profile library. The empty stand-in file
+of `report.make` is also described below. Writes to compared documents, folder
+actions, sync, merge and saved reports stay in VS Code.
 
 | Method | Params | Result |
 |---|---|---|
 | `path.info` | `{ path }` (absolute) | `{ path, exists, isDir, size, modified, kind }` |
 | `text.load` | `{ path }` (absolute file) | `{ path, lines, encoding, bom, eol, finalNewline, size, modified, binary, readOnly }` using the desktop's decoding (BOM, UTF-16, legacy encodings) |
 | `text.diff` | `{ left: string[], right: string[], rules? }` | desktop `DiffResult`: `{ rows, hunks, important, unimportant, sameLines, identical }` |
+| `text.validateRules` | `{ rules }` | `null` when valid; invalid regexes and malformed text rules return `-32602` |
+| `textRuleProfiles.load` | `{ path? }` (absolute file, or omitted for the default configuration-folder library) | `{ schemaVersion, revision, profiles }` |
+| `textRuleProfiles.save` | `{ path?, expectedRevision, profile }` | Updated library; profile and library revisions are incremented after a successful save |
+| `textRuleProfiles.delete` | `{ path?, expectedRevision, id }` | Updated library; library revision is incremented after a successful delete |
 | `text.merge` | `{ base, left, right: string[], rules? }` | desktop `MergeResult`: `{ chunks, conflicts, changes }` |
 | `hex.align` | `{ left, right, align? }` (absolute files; `align` is `none`, `fast` or `complete`, default `complete`) | desktop `HexAlignment` (byte alignment rows and sizes) |
 | `table.compare` | `{ left, right, options? }` (absolute files; desktop `TableOptions`) | desktop `TableResult` |
@@ -274,6 +281,14 @@ implements them; clients must check capabilities before calling them.
 omitted field takes the engine default. Unknown fields are rejected as
 invalid params so typos are visible.
 
+The profile library uses schema version 1 and at most 100 profiles. Profile
+names are case-insensitively unique; each profile stores a revision and a
+snapshot of its text rules. Save and delete require the caller's current
+library revision, preventing lost updates. Writes are serialized with a lock
+file and replace the JSON file atomically, retaining a `.bak` copy. A stale
+revision or active lock returns `-32023`; the client should reload and retry
+only after resolving the reported conflict.
+
 ### Error codes
 
 | Code | Meaning |
@@ -289,6 +304,7 @@ invalid params so typos are visible.
 | -32020 | File system error (`data: { path, kind }`) |
 | -32021 | Input limit exceeded (`data: { limit, actual }`) |
 | -32022 | Server busy (queue full) |
+| -32023 | Profile library revision conflict or active lock |
 
 ## WebAssembly engine
 

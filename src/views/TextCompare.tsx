@@ -62,7 +62,7 @@ function normCuts(cs: Cut[], nl: number, nr: number): Cut[] {
 /** Compares each manually aligned segment separately and joins the results. */
 async function diffSegments(l: string[], r: string[], rules: Rules, cs: Cut[]): Promise<DiffResult> {
   const pts = normCuts(cs, l.length, r.length);
-  if (!pts.length) return api.diffTexts(l, r, rules);
+  if (!pts.length || rules.textRules?.some((rule) => rule.enabled && rule.type === "blocks")) return api.diffTexts(l, r, rules);
   const b = [{ l: 0, r: 0 }, ...pts, { l: l.length, r: r.length }];
   const parts = await Promise.all(b.slice(1).map((e, i) => api.diffTexts(l.slice(b[i].l, e.l), r.slice(b[i].r, e.r), rules)));
   const out: DiffResult = { rows: [], hunks: [], important: 0, unimportant: 0, sameLines: 0, identical: true };
@@ -117,6 +117,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const [dirty, setDirty] = createSignal<[boolean, boolean]>([false, false]);
   const [errors, setErrors] = createSignal<[string, string]>(["", ""]);
   const [rules, setRules] = createSignal<Rules>({ ...defaultRules(), ...((tab().options.rules as Rules) ?? {}) });
+  const [ruleProfile, setRuleProfile] = createSignal<{ id: string; revision: number } | null>((tab().options.textRuleProfile as { id: string; revision: number } | undefined) ?? null);
   const [ignoreUnimportant, setIgnoreUnimportant] = createSignal((tab().options.ignoreUnimportant as boolean) ?? false);
   const [result, setResult] = createSignal<DiffResult | null>(null);
   const [filter, setFilter] = createSignal<Filter>("all");
@@ -243,6 +244,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         const res = applyIgnored(await diffSegments(l, r, rules(), cuts()), l, r);
         if (t === token) {
           setResult(res);
+          setMessage(rules().textRules?.some((rule) => rule.enabled && rule.type === "blocks") && cuts().length
+            ? "Manual alignment cuts are bypassed while block rules are active."
+            : "");
           publish(textStatus(res));
           if (goFirst && res.hunks.length) {
             goFirst = false;
@@ -343,6 +347,12 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   createEffect(on(rules, (r) => {
     updateTab(tab().id, { options: { ...tab().options, rules: r } });
     recompute();
+  }, { defer: true }));
+  createEffect(on(ruleProfile, (profile) => {
+    const options = { ...tab().options };
+    if (profile) options.textRuleProfile = profile;
+    else delete options.textRuleProfile;
+    updateTab(tab().id, { options });
   }, { defer: true }));
   createEffect(on(ignoreUnimportant, (v) => updateTab(tab().id, { options: { ...tab().options, ignoreUnimportant: v } }), { defer: true }));
   createEffect(() => updateTab(tab().id, { dirty: dirty()[0] || dirty()[1] }));
@@ -1597,7 +1607,14 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         />
       </Show>
       <Show when={showRules()}>
-        <RulesPanel rules={rules()} onChange={setRules}>
+        <RulesPanel
+          rules={rules()}
+          onChange={setRules}
+          validate={api.validateTextRules}
+          profilePath={settings.textRuleLibraryPath}
+          profileRef={ruleProfile()}
+          onProfileChange={setRuleProfile}
+        >
           <label>
             <input type="checkbox" checked={backup()} onChange={(e) => setBackup(e.currentTarget.checked)} /> Create backup on save
           </label>
@@ -1679,6 +1696,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         {(r) => (
           <ReplacementDialog
             initial={r()}
+            rules={rules()}
+            validate={api.validateTextRules}
             onClose={() => setReplacing(null)}
             onOk={(rep) => {
               setReplacing(null);

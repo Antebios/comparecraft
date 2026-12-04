@@ -15,7 +15,7 @@ export interface BackendInfo {
   protocolVersion: number;
   server: { name: string; version: string };
   /** `folderOptions` lists the accepted folder option fields; helpers from v0.5.0 and earlier omit it. */
-  capabilities: { methods: string[]; folderOptions?: string[] };
+  capabilities: { methods: string[]; folderOptions?: string[]; textRulesVersion?: number; textProfilesVersion?: number };
   limits: { maxMessageBytes: number; maxConcurrentRequests: number; maxQueuedRequests: number; maxLinesPerSide: number };
 }
 

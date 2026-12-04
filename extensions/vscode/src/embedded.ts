@@ -26,6 +26,23 @@ export { specFromInputs } from "./embeddedCore";
 export const VIEW_TYPE = "comparecraft.textCompare";
 const SETTINGS_KEY = "comparecraft.embeddedSettings";
 const SESSIONS_KEY = "comparecraft.embeddedSessions";
+const TEXT_RULE_PROFILES_KEY = "comparecraft.textRuleProfiles";
+
+interface LocalTextRuleProfile {
+  id: string;
+  name: string;
+  revision: number;
+  rules: Record<string, unknown>[];
+}
+
+interface LocalTextRuleLibrary {
+  schemaVersion: number;
+  revision: number;
+  profiles: LocalTextRuleProfile[];
+  shared?: boolean;
+}
+
+const EMPTY_TEXT_RULE_LIBRARY: LocalTextRuleLibrary = { schemaVersion: 1, revision: 0, profiles: [] };
 
 /** Folder copies for folders the helper can't read directly (virtual workspaces; see virtualFolders.ts). */
 export interface FolderCopies {
@@ -146,10 +163,40 @@ function findListed<T extends { name: string; saved: boolean; savedOn?: string }
 /** Whether VS Code wraps lines by default (`editor.wordWrap` other than "off"). */
 export const editorWordWrap = () => vscode.workspace.getConfiguration("editor").get<string>("wordWrap", "off") !== "off";
 
+function userTextRuleLibraryPath(): string {
+  const inspection = vscode.workspace.getConfiguration("comparecraft").inspect<string>("textRuleLibraryPath");
+  if ([inspection?.workspaceValue, inspection?.workspaceFolderValue, inspection?.workspaceLanguageValue, inspection?.workspaceFolderLanguageValue]
+    .some(value => typeof value === "string" && value.trim() !== "")) {
+    throw new Error("textRuleLibraryPath must be set in user or remote-user settings, not workspace settings.");
+  }
+  const value = inspection?.globalValue?.trim() ?? "";
+  return value ? requireAbsolute(value, "text-rule profile library path") : "";
+}
+
 const FOLDER_OPTION_NAMES: Record<string, string> = { respectGitignore: ".gitignore handling", detectMoves: "moved-file detection" };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const eolOf = (document: vscode.TextDocument): "\n" | "\r\n" => document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+
+function validateLocalTextRuleLibrary(value: LocalTextRuleLibrary): void {
+  if (!isObject(value) || value.schemaVersion !== 1 || !Number.isSafeInteger(value.revision) || value.revision < 0 || !Array.isArray(value.profiles) || value.profiles.length > 100) {
+    throw new Error("The local text-rule profile library has an invalid or unsupported format.");
+  }
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const profile of value.profiles) {
+    if (!isObject(profile) || typeof profile.id !== "string" || !profile.id || profile.id.length > 128
+      || typeof profile.name !== "string" || !profile.name.trim() || profile.name.length > 128
+      || !Number.isSafeInteger(profile.revision) || profile.revision < 0 || !Array.isArray(profile.rules)) {
+      throw new Error("The local text-rule profile library contains an invalid profile.");
+    }
+    if (ids.has(profile.id)) throw new Error(`The local text-rule profile library contains duplicate ID "${profile.id}".`);
+    const name = profile.name.toLowerCase();
+    if (names.has(name)) throw new Error(`The local text-rule profile library contains duplicate name "${profile.name}".`);
+    ids.add(profile.id);
+    names.add(name);
+  }
+}
 
 /** The deepest folder containing all of `folders`. */
 function commonFolder(folders: readonly string[]): string {
@@ -794,6 +841,72 @@ export class EmbeddedPanel {
     return this.owner.engine.request<T>(method, params);
   }
 
+  private async textRuleProfiles(method: "load" | "save" | "delete", args: Record<string, unknown>): Promise<LocalTextRuleLibrary> {
+    const profileMethod = `textRuleProfiles.${method}`;
+    const path = userTextRuleLibraryPath();
+    const helper = await this.owner.engine.helper();
+    if (helper) {
+      if (helper.info.capabilities.textProfilesVersion !== 1 || !helper.supports(profileMethod)) {
+        throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} does not support shared text-rule profiles.`);
+      }
+      if (method !== "load" && !vscode.workspace.isTrusted) {
+        throw new UnavailableError("Editing shared text-rule profiles requires a trusted VS Code workspace.");
+      }
+      const library = await helper.request<LocalTextRuleLibrary>(profileMethod, { ...args, path: path || null });
+      return { ...library, shared: true };
+    }
+    if (path) {
+      throw new UnavailableError("The configured shared text-rule library needs a native CompareCraft helper on this VS Code host.");
+    }
+
+    const current = this.owner.globalState.get<LocalTextRuleLibrary>(TEXT_RULE_PROFILES_KEY, EMPTY_TEXT_RULE_LIBRARY);
+    validateLocalTextRuleLibrary(current);
+    if (method === "load") return { ...JSON.parse(JSON.stringify(current)) as LocalTextRuleLibrary, shared: false };
+    if (!vscode.workspace.isTrusted) throw new UnavailableError("Editing text-rule profiles requires a trusted VS Code workspace.");
+
+    const expectedRevision = requireCount(args.expectedRevision, "profile library revision");
+    if (expectedRevision !== current.revision) {
+      throw new Error(`The profile library changed from revision ${expectedRevision} to ${current.revision}. Reload it before saving.`);
+    }
+    const next = JSON.parse(JSON.stringify(current)) as LocalTextRuleLibrary;
+    if (method === "save") {
+      const input = requireObject(args.profile, "text-rule profile");
+      const profile: LocalTextRuleProfile = {
+        id: requireString(input.id, "profile ID"),
+        name: requireString(input.name, "profile name").trim(),
+        revision: requireCount(input.revision, "profile revision"),
+        rules: Array.isArray(input.rules) ? input.rules.map((rule) => requireObject(rule, "text rule")) : []
+      };
+      if (!profile.name || profile.name.length > 128) throw new Error("Profile names must contain 1 to 128 characters.");
+      if (!profile.id || profile.id.length > 128) throw new Error("Profile IDs must contain 1 to 128 characters.");
+      if (next.profiles.some(other => other.id !== profile.id && other.name.toLowerCase() === profile.name.toLowerCase())) {
+        throw new Error(`A profile named "${profile.name}" already exists.`);
+      }
+      const wasm = await this.owner.engine.wasm();
+      wasm.call("text.validateRules", { rules: { textRules: profile.rules } });
+      const index = next.profiles.findIndex(other => other.id === profile.id);
+      if (index >= 0) {
+        if (profile.revision !== next.profiles[index]!.revision) throw new Error("This profile changed. Reload the library before saving.");
+        profile.revision = next.profiles[index]!.revision + 1;
+        next.profiles[index] = profile;
+      } else {
+        if (profile.revision !== 0) throw new Error("This profile no longer exists. Reload the library before saving.");
+        if (next.profiles.length >= 100) throw new Error("The profile library is limited to 100 profiles.");
+        profile.revision = 1;
+        next.profiles.push(profile);
+      }
+    } else {
+      const id = requireString(args.id, "profile ID");
+      const length = next.profiles.length;
+      next.profiles = next.profiles.filter(profile => profile.id !== id);
+      if (next.profiles.length === length) throw new Error("This profile no longer exists. Reload the library before deleting it.");
+    }
+    next.revision++;
+    validateLocalTextRuleLibrary(next);
+    await this.owner.globalState.update(TEXT_RULE_PROFILES_KEY, next);
+    return { ...next, shared: false };
+  }
+
   private openChild(spec: EmbeddedSpec, origin: unknown): { originToken: string } | null {
     if (origin !== undefined && origin !== true) throw new Error("Invalid file comparison origin.");
     if (origin === true && (!isFolderKind(this.spec.kind) || !spec.paths.every((file, side) => withinFolder(this.spec.paths[side] ?? "", file)))) {
@@ -840,6 +953,14 @@ export class EmbeddedPanel {
         return this.backendRequest("text.diff", {
           left: requireLines(args.left, "left text"), right: requireLines(args.right, "right text"), rules: requireObject(args.rules, "rules")
         });
+      case "validate_text_rules":
+        return this.backendRequest("text.validateRules", { rules: requireObject(args.rules, "rules") });
+      case "load_text_rule_profiles":
+        return this.textRuleProfiles("load", args);
+      case "save_text_rule_profile":
+        return this.textRuleProfiles("save", args);
+      case "delete_text_rule_profile":
+        return this.textRuleProfiles("delete", args);
       case "merge_texts":
         return this.backendRequest("text.merge", {
           base: requireLines(args.base, "base text"), left: requireLines(args.left, "left text"),
@@ -965,7 +1086,7 @@ export class EmbeddedPanel {
         return this.backendRequest("pix.image", { path: requireAbsolute(args.path) });
       case "load_settings":
         // The embedded UI has no Options dialog: wrapping follows VS Code (per-tab View > Word Wrap still applies).
-        return { ...state.get<Record<string, unknown>>(SETTINGS_KEY), textWordWrap: editorWordWrap() };
+        return { ...state.get<Record<string, unknown>>(SETTINGS_KEY), textWordWrap: editorWordWrap(), textRuleLibraryPath: userTextRuleLibraryPath() };
       case "save_settings":
         await state.update(SETTINGS_KEY, requireObject(args.settings, "settings"));
         this.owner.broadcastSettings();

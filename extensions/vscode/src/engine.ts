@@ -17,7 +17,7 @@ import type { WasmEngine } from "./wasmEngine";
 export interface HelperInfo {
   protocolVersion: number;
   server: { name: string; version: string };
-  capabilities: { methods: string[]; folderOptions?: string[] };
+  capabilities: { methods: string[]; folderOptions?: string[]; textRulesVersion?: number; textProfilesVersion?: number };
 }
 
 /** The running helper process (see `backend.ts`). */
@@ -53,7 +53,8 @@ const PATH_PARAMS: Record<string, readonly string[]> = {
   "folder.compareItems": ["left", "right"],
 };
 
-const PURE = new Set(["text.diff", "text.merge"]);
+const PURE = new Set(["text.diff", "text.merge", "text.validateRules"]);
+const NATIVE = new Set(["textRuleProfiles.load", "textRuleProfiles.save", "textRuleProfiles.delete"]);
 const FOLDER = new Set(["folder.compare", "folder.compareItems"]);
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", "webp", "ico", "svg", "avif", "tif", "tiff", "tga", "pnm", "pbm", "pgm", "ppm", "pam", "qoi"]);
 const TABLE_EXTENSIONS = new Set(["csv", "tsv", "tab"]);
@@ -85,11 +86,36 @@ export class ComparisonEngine {
 
   /** Runs one protocol request (see docs/vscode-extension/backend-protocol.md) on the best engine. */
   async request<T>(method: string, params: Params): Promise<T> {
+    if (NATIVE.has(method)) {
+      const helper = await this.helper();
+      if (!helper) throw new UnavailableError("Shared text-rule profiles need the CompareCraft helper on this VS Code host.");
+      if (helper.info.capabilities.textProfilesVersion !== 1 || !helper.supports(method)) {
+        throw new UnavailableError(`Update CompareCraft: the installed backend ${helper.info.server.version} does not support shared text-rule profiles.`);
+      }
+      return helper.request<T>(method, params);
+    }
     const paths = (PATH_PARAMS[method] ?? []).map(key => params[key]);
     const local = paths.every(item => typeof item === "string" && this.options.files.isLocal(item));
     if (PURE.has(method) || local) {
       const helper = await this.helper();
-      if (helper?.supports(method)) return helper.request<T>(method, params);
+      const rules = params.rules && typeof params.rules === "object" ? params.rules as { textRules?: unknown[] } : undefined;
+      const hasCustomRules = (rules?.textRules?.length ?? 0) > 0;
+      const hasActiveTextRules = rules?.textRules?.some(rule => !!rule && typeof rule === "object" && (rule as { enabled?: unknown }).enabled !== false) ?? false;
+      const needsNewRuleEngine = (method === "text.validateRules" && hasCustomRules)
+        || (method === "text.diff" && hasActiveTextRules && helper?.info.capabilities.textRulesVersion !== 1);
+      let helperParams = params;
+      const stripTextRules = method === "text.merge"
+        || (method === "text.diff" && Array.isArray(rules?.textRules) && helper?.info.capabilities.textRulesVersion !== 1);
+      if (stripTextRules && rules) {
+        const legacyRules = { ...rules };
+        delete legacyRules.textRules;
+        helperParams = { ...params, rules: legacyRules };
+      }
+      if (helper?.supports(method) && !needsNewRuleEngine) return helper.request<T>(method, helperParams);
+      if (needsNewRuleEngine && !this.announced) {
+        this.announced = true;
+        this.options.log("The installed CompareCraft helper does not support text-rule profiles; this comparison is using the bundled WebAssembly engine.");
+      }
       if (FOLDER.has(method)) {
         throw new UnavailableError(helper
           ? "Update CompareCraft: the installed backend lacks embedded folder comparison support."
@@ -110,6 +136,7 @@ export class ComparisonEngine {
     const files = this.options.files;
     switch (method) {
       case "text.diff":
+      case "text.validateRules":
       case "text.merge":
         return wasm.call<T>(method, p);
       case "path.info": {

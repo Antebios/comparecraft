@@ -200,6 +200,14 @@ A replacement makes a specific change unimportant. For example, if a name was re
 
 The replacements are listed in the rules panel. Click **✕** on a replacement to remove it.
 
+### Environment and section rules
+
+Use **Add token equivalence…** to treat selected whole tokens (such as environment names or tenant IDs) as equivalent. **Add regex span…** ignores text matched by a regular expression, **Ignore matching lines…** ignores whole matching lines, and **Ignore delimited block…** ignores a block from its start marker through its end marker, including both marker lines. These are comparison-only rules: the files are never changed. Invalid patterns, unmatched start markers, and nested blocks are reported rather than silently ignored.
+
+Rules can be saved as named profiles in the **Reusable profiles** section of the rules panel. **Apply Profile** replaces the current comparison's text rules after confirmation. The comparison keeps its own rule snapshot; when a profile is later changed, the open comparison offers **Update from Profile** rather than changing silently. **Update Profile** explicitly saves the current comparison's rules back to its linked profile, and **Save as Profile…** creates a new profile.
+
+With a native CompareCraft helper, the desktop app and VS Code extension use the same default configuration-folder library, or you can set a custom library file in the desktop Options and the VS Code `comparecraft.textRuleLibraryPath` user or remote-user setting (workspace settings are not used). Use the path syntax for each host; Windows and WSL need paths that resolve to the same file. Without a native helper, the extension stores profiles in its own local extension state instead, and displays a notice that they are not shared with the desktop.
+
 ### Mark sections as ignored
 
 Select one or more difference sections and choose **Edit > Ignored** to treat them as unimportant. Choose it again to remove the mark.

@@ -27,6 +27,8 @@ pub mod script;
 #[cfg(feature = "native")]
 pub mod sessions;
 #[cfg(feature = "native")]
+pub mod text_rule_profiles;
+#[cfg(feature = "native")]
 pub mod settings;
 #[cfg(feature = "native")]
 pub mod shell;

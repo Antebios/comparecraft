@@ -23,9 +23,10 @@ pub const MAX_PICTURE_FILE_BYTES: u64 = 64 << 20;
 pub const MAX_DATA_BYTES: u64 = 64 << 20;
 
 /// Methods of the in-memory engine (`call_memory`).
-pub const MEMORY_METHODS: [&str; 10] = [
+pub const MEMORY_METHODS: [&str; 11] = [
     "engine.info",
     "text.diff",
+    "text.validateRules",
     "text.merge",
     "text.decode",
     "kind.detect",
@@ -68,6 +69,7 @@ pub mod code {
     pub const IO: i64 = -32020;
     pub const LIMIT: i64 = -32021;
     pub const BUSY: i64 = -32022;
+    pub const CONFLICT: i64 = -32023;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -161,7 +163,23 @@ pub fn text_diff(value: Value) -> Result<Value, RpcError> {
     let p: DiffParams = params(value)?;
     limit_lines(&[&p.left, &p.right])?;
     let r = rules(p.rules)?;
-    to_value(diff::diff_lines(&p.left, &p.right, &r))
+    let result = diff::diff_lines(&p.left, &p.right, &r).map_err(|error| RpcError::new(code::INVALID_PARAMS, error))?;
+    to_value(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ValidateRulesParams {
+    #[serde(default)]
+    rules: Option<Value>,
+}
+
+/// `text.validateRules`: `{ rules? }` → `{ valid: true }`, or an actionable Rust-regex error.
+pub fn text_validate_rules(value: Value) -> Result<Value, RpcError> {
+    let p: ValidateRulesParams = params(value)?;
+    let rules = rules(p.rules)?;
+    diff::validate_rules(&rules).map_err(|error| RpcError::new(code::INVALID_PARAMS, error))?;
+    Ok(json!({ "valid": true }))
 }
 
 /// `text.merge`: `{ base, left, right, rules? }` → `MergeResult`.
@@ -222,6 +240,7 @@ pub fn call_memory(method: &str, value: Value, a: &[u8], b: &[u8]) -> Result<Val
             let mut info = json!({
                 "version": crate::APP_VERSION,
                 "methods": memory_methods(),
+                "capabilities": { "textRulesVersion": 1 },
                 "limits": { "maxLinesPerSide": MAX_LINES_PER_SIDE, "maxDataBytes": MAX_DATA_BYTES }
             });
             // The folder options the tree methods accept, like the helper's `initialize`.
@@ -232,6 +251,7 @@ pub fn call_memory(method: &str, value: Value, a: &[u8], b: &[u8]) -> Result<Val
             Ok(info)
         }
         "text.diff" => text_diff(value),
+        "text.validateRules" => text_validate_rules(value),
         "text.merge" => text_merge(value),
         "text.decode" => {
             let p: NameParams = params(value)?;
