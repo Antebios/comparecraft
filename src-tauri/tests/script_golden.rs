@@ -36,6 +36,7 @@ fn setup(root: &Path) {
     for rel in ["L5/names/dira", "L5/names/dirB"] {
         fs::create_dir_all(root.join(rel)).unwrap();
     }
+    normalise_modes(root);
     let now = filetime::FileTime::now();
     for line in fs::read_to_string(fixtures().join("mtimes.txt")).unwrap().lines() {
         let (rel, t) = line.split_once('\t').unwrap();
@@ -43,6 +44,26 @@ fn setup(root: &Path) {
         filetime::set_file_mtime(root.join(rel), ft).unwrap();
     }
 }
+
+/// Reports show Unix attributes, so give the copied tree the modes the goldens were recorded with
+/// (directories 755, files 644) instead of whatever the runner's umask and checkout produced.
+#[cfg(unix)]
+fn normalise_modes(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for e in fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let mode = if p.is_dir() {
+            normalise_modes(&p);
+            0o755
+        } else {
+            0o644
+        };
+        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+#[cfg(not(unix))]
+fn normalise_modes(_dir: &Path) {}
 
 fn normalise(s: &str, root: &Path) -> String {
     let s = s.replace(&root.to_string_lossy().into_owned(), "@ROOT@");
