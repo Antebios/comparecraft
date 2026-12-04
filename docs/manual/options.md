@@ -180,9 +180,11 @@ This page sets which file names are archives, as `;`-separated name masks for ea
 | Tar + gzip | `*.tar.gz;*.tgz` |
 | Tar + bzip2 | `*.tar.bz2;*.tbz2;*.tbz` |
 | Tar + xz | `*.tar.xz;*.txz` |
+| Tar + zstd | `*.tar.zst;*.tzst` |
 | 7-Zip | `*.7z` |
 | RAR | `*.rar` |
-| Gzip, Bzip2, Xz (one file) | `*.gz`, `*.bz2`, `*.xz` |
+| Debian package | `*.deb;*.udeb;*.ddeb` |
+| Gzip, Bzip2, Xz, Zstd (one file) | `*.gz`, `*.bz2`, `*.xz`, `*.zst` |
 
 Add masks to read other names as a type, for example `*.apk;*.nupkg` for Zip. Clear a type's masks to treat its files as plain files. When several masks match, the longest one wins, so `archive.tar.gz` is Tar + gzip rather than a single gzip file. For a single compressed file, the name of the file inside is the archive name without the part after the mask's `*` (`app.log.gz` holds `app.log`), or without its last extension for other masks. **Restore Default Masks** puts back the masks above.
 

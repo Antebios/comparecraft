@@ -1,5 +1,6 @@
 //! Archives read as folders, read-only: zip (and jar, war, ear), tar (plain or compressed
-//! with gzip, bzip2 or xz), 7z, RAR, and single files compressed with gzip, bzip2 or xz.
+//! with gzip, bzip2, xz or zstd), 7z, RAR, Debian packages, and single files compressed with
+//! gzip, bzip2, xz or zstd.
 //!
 //! A path inside an archive is written like a path inside a folder: `x/a.zip/dir/file`
 //! (or with `\` separators). Folder Compare lists an archive through [`Archive::children`];
@@ -27,6 +28,7 @@ pub enum Codec {
     Gzip,
     Bzip2,
     Xz,
+    Zstd,
 }
 
 /// How an archive file is read.
@@ -38,6 +40,9 @@ pub enum Format {
     Single(Codec),
     SevenZ,
     Rar,
+    /// A Debian package: an `ar` archive whose `control.tar.*` and `data.tar.*` members are
+    /// shown as the folders `control` and `data`.
+    Deb,
 }
 
 /// Archive types: settings id, format and default name masks (Options › Archive Types).
@@ -47,11 +52,14 @@ pub const TYPES: &[(&str, Format, &str)] = &[
     ("tar-gz", Format::Tar(Codec::Gzip), "*.tar.gz;*.tgz"),
     ("tar-bz2", Format::Tar(Codec::Bzip2), "*.tar.bz2;*.tbz2;*.tbz"),
     ("tar-xz", Format::Tar(Codec::Xz), "*.tar.xz;*.txz"),
+    ("tar-zst", Format::Tar(Codec::Zstd), "*.tar.zst;*.tzst"),
     ("7z", Format::SevenZ, "*.7z"),
     ("rar", Format::Rar, "*.rar"),
+    ("deb", Format::Deb, "*.deb;*.udeb;*.ddeb"),
     ("gz", Format::Single(Codec::Gzip), "*.gz"),
     ("bz2", Format::Single(Codec::Bzip2), "*.bz2"),
     ("xz", Format::Single(Codec::Xz), "*.xz"),
+    ("zst", Format::Single(Codec::Zstd), "*.zst"),
 ];
 
 /// Opened archives kept in memory; the oldest is dropped beyond this.
@@ -189,14 +197,86 @@ fn system_ms(t: std::time::SystemTime) -> Option<i64> {
     Some(ms)
 }
 
-/// The decompressed stream of a file.
-fn decoder(codec: Codec, f: fs::File) -> Box<dyn Read> {
-    let r = BufReader::new(f);
-    match codec {
+/// The decompressed stream of a file or other stream.
+fn decoder<'a>(codec: Codec, r: impl Read + 'a) -> io::Result<Box<dyn Read + 'a>> {
+    let r = BufReader::new(r);
+    Ok(match codec {
         Codec::None => Box::new(r),
         Codec::Gzip => Box::new(flate2::bufread::MultiGzDecoder::new(r)),
         Codec::Bzip2 => Box::new(bzip2::bufread::MultiBzDecoder::new(r)),
         Codec::Xz => Box::new(lzma_rust2::XzReader::new(r, true)),
+        Codec::Zstd => Box::new(ruzstd::decoding::StreamingDecoder::new(r).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?),
+    })
+}
+
+/// The codec of a Debian package's inner tar, from what follows `.tar` in its member name.
+fn deb_codec(ext: &str) -> Option<Codec> {
+    match ext {
+        "" => Some(Codec::None),
+        ".gz" => Some(Codec::Gzip),
+        ".bz2" => Some(Codec::Bzip2),
+        ".xz" => Some(Codec::Xz),
+        ".zst" => Some(Codec::Zstd),
+        _ => None,
+    }
+}
+
+/// A decimal field of an `ar` member header.
+fn ar_number(field: &[u8]) -> Option<u64> {
+    std::str::from_utf8(field).ok()?.trim().parse().ok()
+}
+
+/// Walks a Debian package in order. `visit` gets each item's path, its time and, for a file,
+/// its size and contents (None for a folder). The `control.tar.*` and `data.tar.*` members
+/// are unpacked into the folders `control` and `data`; other members are files at the top.
+fn deb_walk(path: &Path, mut visit: impl FnMut(&str, Option<i64>, Option<(u64, &mut dyn Read)>) -> io::Result<()>) -> io::Result<()> {
+    let mut r = BufReader::new(fs::File::open(path)?);
+    let mut magic = [0u8; 8];
+    r.read_exact(&mut magic).map_err(|_| data_error(path, "not a Debian package"))?;
+    if &magic != b"!<arch>\n" {
+        return Err(data_error(path, "not a Debian package"));
+    }
+    loop {
+        let mut h = [0u8; 60];
+        match r.read(&mut h[..1])? {
+            0 => return Ok(()),
+            _ if h[0] == b'\n' => continue, // padding to an even offset
+            _ => r.read_exact(&mut h[1..]).map_err(|e| data_error(path, e))?,
+        }
+        if &h[58..60] != b"`\n" {
+            return Err(data_error(path, "damaged ar member header"));
+        }
+        let name = String::from_utf8_lossy(&h[..16]).trim_end().trim_end_matches('/').to_string();
+        let modified = ar_number(&h[16..28]).and_then(|s| i64::try_from(s).ok()).map(|s| s * 1000);
+        let size = ar_number(&h[48..58]).ok_or_else(|| data_error(path, "damaged ar member header"))?;
+        let mut member = (&mut r).take(size);
+        let inner = ["control", "data"].into_iter().find_map(|dir| {
+            let ext = name.strip_prefix(dir)?.strip_prefix(".tar")?;
+            deb_codec(ext).map(|codec| (dir, codec))
+        });
+        match inner {
+            Some((dir, codec)) => {
+                visit(dir, modified, None)?;
+                let mut tar = tar::Archive::new(decoder(codec, &mut member).map_err(|e| data_error(path, e))?);
+                for entry in tar.entries().map_err(|e| data_error(path, e))? {
+                    let mut entry = entry.map_err(|e| data_error(path, e))?;
+                    let Some(rel) = entry.path().ok().and_then(|p| member_rel(&p)) else { continue };
+                    let rel = format!("{dir}/{rel}");
+                    let t = entry.header().mtime().ok().and_then(|s| i64::try_from(s).ok()).map(|s| s * 1000);
+                    match entry.header().entry_type() {
+                        tar::EntryType::Directory => visit(&rel, t, None)?,
+                        k if is_tar_file(k) => {
+                            let len = entry.size();
+                            visit(&rel, t, Some((len, &mut entry)))?;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            None if name.is_empty() || name.contains('/') => {}
+            None => visit(&name, modified, Some((size, &mut member)))?,
+        }
+        io::copy(&mut member, &mut io::sink())?;
     }
 }
 
@@ -279,7 +359,7 @@ impl Archive {
                 }
             }
             Format::Tar(codec) => {
-                let mut tar = tar::Archive::new(decoder(codec, fs::File::open(path)?));
+                let mut tar = tar::Archive::new(decoder(codec, fs::File::open(path)?)?);
                 for entry in tar.entries().map_err(|e| data_error(path, e))? {
                     let entry = entry.map_err(|e| data_error(path, e))?;
                     let h = entry.header();
@@ -300,7 +380,7 @@ impl Archive {
                 let len = if codec == Codec::Gzip {
                     gzip_size(path)?
                 } else {
-                    io::copy(&mut decoder(codec, fs::File::open(path)?), &mut io::sink()).map_err(|e| data_error(path, e))?
+                    io::copy(&mut decoder(codec, fs::File::open(path)?)?, &mut io::sink()).map_err(|e| data_error(path, e))?
                 };
                 let modified = fs::metadata(path).ok().and_then(|m| crate::fileio::modified_ms(&m));
                 tree.add_file(inner, Meta { is_dir: false, len, modified, crc: None, protected: false });
@@ -338,6 +418,16 @@ impl Archive {
                     files.insert(rel, 0);
                 }
             }
+            Format::Deb => deb_walk(path, |rel, modified, file| {
+                match file {
+                    None => tree.add_dir(rel, modified),
+                    Some((len, _)) => {
+                        tree.add_file(rel, Meta { is_dir: false, len, modified, crc: None, protected: false });
+                        files.insert(rel.to_string(), 0);
+                    }
+                }
+                Ok(())
+            })?,
         }
         Ok(Archive { path: path.to_path_buf(), format, dirs: tree.into_dirs(), files, unpacked: OnceLock::new() })
     }
@@ -397,7 +487,7 @@ impl Archive {
         };
         match self.format {
             Format::Tar(codec) => {
-                let mut tar = tar::Archive::new(decoder(codec, fs::File::open(&self.path)?));
+                let mut tar = tar::Archive::new(decoder(codec, fs::File::open(&self.path)?)?);
                 for entry in tar.entries().map_err(|e| data_error(&self.path, e))? {
                     let mut entry = entry.map_err(|e| data_error(&self.path, e))?;
                     if !is_tar_file(entry.header().entry_type()) {
@@ -410,7 +500,7 @@ impl Archive {
             }
             Format::Single(codec) => {
                 let rel = self.files.keys().next().cloned().unwrap_or_default();
-                write(&rel, &mut decoder(codec, fs::File::open(&self.path)?)).map_err(|e| data_error(&self.path, e))?;
+                write(&rel, &mut decoder(codec, fs::File::open(&self.path)?)?).map_err(|e| data_error(&self.path, e))?;
             }
             Format::SevenZ => {
                 let mut reader = sevenz_rust2::ArchiveReader::open(&self.path, sevenz_rust2::Password::empty()).map_err(|e| data_error(&self.path, e))?;
@@ -439,6 +529,10 @@ impl Archive {
                 })
                 .map_err(|e| data_error(&self.path, e))?;
             }
+            Format::Deb => deb_walk(&self.path, |rel, _, file| match file {
+                Some((_, r)) => write(rel, r).map_err(|e| data_error(&self.path, e)),
+                None => Ok(()),
+            })?,
             Format::Zip => return Err(io::Error::other("zip archives are read entry by entry")),
         }
         match fs::rename(&tmp, &dir) {
@@ -659,6 +753,7 @@ pub(crate) mod tests {
                 e.write_all(data).unwrap();
                 e.finish().unwrap()
             }
+            Codec::Zstd => ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest),
         }
     }
 
@@ -689,6 +784,51 @@ pub(crate) mod tests {
         link.set_size(0);
         b.append_link(&mut link, "link-to-etc", "/etc").unwrap();
         fs::write(path, compress(codec, &b.into_inner().unwrap())).unwrap();
+    }
+
+    /// Writes a Debian package (`ar` archive) with the given (name, contents) members.
+    pub(crate) fn write_deb(path: &Path, members: &[(&str, &[u8])]) {
+        let mut out = b"!<arch>\n".to_vec();
+        for (name, data) in members {
+            out.extend(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", name, 1_700_000_000, 0, 0, 100644, data.len()).as_bytes());
+            out.extend(*data);
+            if data.len() % 2 == 1 {
+                out.push(b'\n');
+            }
+        }
+        fs::write(path, out).unwrap();
+    }
+
+    /// The bytes of a tar written by [`write_tar`].
+    fn tar_bytes(codec: Codec, members: &[(&str, &[u8])]) -> Vec<u8> {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("t");
+        write_tar(&p, codec, members);
+        fs::read(p).unwrap()
+    }
+
+    #[test]
+    fn reads_debian_packages() {
+        let d = tempfile::tempdir().unwrap();
+        let control = tar_bytes(Codec::Xz, &[("./", b""), ("./control", b"Package: hello\n"), ("./md5sums", b"abc  usr/bin/hello\n")]);
+        for (data_name, codec) in [("data.tar.zst", Codec::Zstd), ("data.tar.gz", Codec::Gzip), ("data.tar.xz", Codec::Xz), ("data.tar", Codec::None)] {
+            let data = tar_bytes(codec, &[("./", b""), ("./usr/", b""), ("./usr/bin/", b""), ("./usr/bin/hello", b"#!/bin/sh\necho hi\n"), ("./usr/share/doc/hello/README", b"odd")]);
+            let p = d.path().join(format!("hello_{data_name}.deb"));
+            write_deb(&p, &[("debian-binary", b"2.0\n"), ("control.tar.xz", &control), (data_name, &data)]);
+            let a = Archive::open(&p).unwrap();
+            let names: Vec<_> = a.children("").unwrap().iter().map(|(n, m)| (n.as_str(), m.is_dir)).collect();
+            assert_eq!(names, [("control", true), ("data", true), ("debian-binary", false)], "{data_name}");
+            assert_eq!(a.meta("data/usr/bin/hello").unwrap().len, 18, "{data_name}");
+            assert!(a.is_dir("data/usr/share/doc/hello"), "{data_name}");
+            assert_eq!(a.read("control/control").unwrap(), b"Package: hello\n", "{data_name}");
+            assert_eq!(a.read("data/usr/share/doc/hello/README").unwrap(), b"odd", "{data_name}");
+            assert_eq!(a.read("debian-binary").unwrap(), b"2.0\n", "{data_name}");
+            assert!(a.read("data/link-to-etc").is_err(), "{data_name}");
+            let out = resolve(&format!("{}/data/usr/bin/hello", p.to_string_lossy())).unwrap();
+            assert_eq!(fs::read(out).unwrap(), b"#!/bin/sh\necho hi\n", "{data_name}");
+        }
+        fs::write(d.path().join("bad.deb"), b"not an ar archive").unwrap();
+        assert!(Archive::open(&d.path().join("bad.deb")).is_err());
     }
 
     /// Writes a 7z with the given (name, contents) members; a name ending in `/` is a folder.
@@ -769,7 +909,7 @@ pub(crate) mod tests {
         assert_eq!(f("a.tar.gz"), Some((Format::Tar(Codec::Gzip), 7)));
         assert_eq!(f("backup-2026.dat"), Some((Format::SevenZ, 4)));
         assert_eq!(f("backup-2026"), Some((Format::SevenZ, 0)));
-        assert_eq!(mask_table(&serde_json::Value::Null).len(), 17);
+        assert_eq!(mask_table(&serde_json::Value::Null).len(), 23);
     }
 
     #[test]
@@ -787,6 +927,9 @@ pub(crate) mod tests {
         assert_eq!(f("app.ear"), Some(Format::Zip));
         assert_eq!(f("x.7Z"), Some(Format::SevenZ));
         assert_eq!(f("x.rar"), Some(Format::Rar));
+        assert_eq!(f("hello_1.0_amd64.deb"), Some(Format::Deb));
+        assert_eq!(f("a.tar.zst"), Some(Format::Tar(Codec::Zstd)));
+        assert_eq!(f("x.zst"), Some(Format::Single(Codec::Zstd)));
         assert_eq!(f(".gz"), None);
         assert_eq!(f("a.txt"), None);
         assert!(!has_archive_ext("tarball"));
@@ -795,7 +938,7 @@ pub(crate) mod tests {
     #[test]
     fn reads_tar_archives_with_every_codec() {
         let d = tempfile::tempdir().unwrap();
-        for (name, codec) in [("a.tar", Codec::None), ("a.tar.gz", Codec::Gzip), ("a.tbz2", Codec::Bzip2), ("a.tar.xz", Codec::Xz)] {
+        for (name, codec) in [("a.tar", Codec::None), ("a.tar.gz", Codec::Gzip), ("a.tbz2", Codec::Bzip2), ("a.tar.xz", Codec::Xz), ("a.tar.zst", Codec::Zstd)] {
             let p = d.path().join(name);
             write_tar(&p, codec, &[("src/", b""), ("src/main.rs", b"fn main() {}\n"), ("./README", b"hi\n"), ("../escape.txt", b"no")]);
             let a = Archive::open(&p).unwrap();
@@ -814,7 +957,7 @@ pub(crate) mod tests {
     #[test]
     fn single_compressed_files_hold_one_file() {
         let d = tempfile::tempdir().unwrap();
-        for (name, codec) in [("log.txt.gz", Codec::Gzip), ("log.txt.bz2", Codec::Bzip2), ("log.txt.xz", Codec::Xz)] {
+        for (name, codec) in [("log.txt.gz", Codec::Gzip), ("log.txt.bz2", Codec::Bzip2), ("log.txt.xz", Codec::Xz), ("log.txt.zst", Codec::Zstd)] {
             let p = d.path().join(name);
             fs::write(&p, compress(codec, b"line 1\nline 2\n")).unwrap();
             let a = Archive::open(&p).unwrap();
