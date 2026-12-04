@@ -26,7 +26,7 @@ fn run_case(dir: &Path, variant: &str, rules: &Rules) -> Result<(), String> {
     let read = |n: &str| std::fs::read(dir.join(n)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap();
     let (a, _, _) = split_lines(&read("a.txt"));
     let (b, _, _) = split_lines(&read("b.txt"));
-    let res = diff_lines(&a, &b, rules);
+    let res = diff_lines(&a, &b, rules).map_err(|error| format!("{} [{variant}]: {error}", dir.display()))?;
     let got: Vec<String> = res
         .rows
         .iter()
