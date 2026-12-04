@@ -7,9 +7,11 @@ edition = "2021"
 license = "MIT"
 default-run = "comparecraft"
 
+# rlib only: the staticlib/cdylib outputs (Tauri's mobile template) were unused, and each
+# one re-ran the whole optimization + link over every dependency in release builds.
 [lib]
 name = "comparecraft_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "comparecraft"
@@ -54,9 +56,13 @@ ignore = "0.4.35"
 [dev-dependencies]
 tempfile = "3"
 
+# Local release builds (`npm run app:build`, `app:build:bin`) skip LTO and use parallel
+# codegen: rebuilding after an edit takes ~1 min instead of ~5. Published installers still get fat LTO
+# with one codegen unit: the release CI job and the Arch PKGBUILD set
+# CARGO_PROFILE_RELEASE_LTO=fat and CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1.
 [profile.release]
-lto = true
-codegen-units = 1
+lto = false
+codegen-units = 16
 strip = true
 
 # Dev builds keep line tables for backtraces but skip full debug info, shrinking the

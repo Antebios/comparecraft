@@ -86,6 +86,10 @@ jobs:
           - platform: macos-latest
             args: "--target x86_64-apple-darwin"
     runs-on: ${{ matrix.platform }}
+    # Published binaries get full optimization; local release builds skip LTO (see Cargo.toml).
+    env:
+      CARGO_PROFILE_RELEASE_LTO: fat
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Linux deps
