@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
-import { getCurrentWindow, message } from "./host";
-import { api, basename, type LaunchSpec, type Session, type ViewKind } from "./api";
+import { ask, getCurrentWindow, isEmbedded, message } from "./host";
+import { api, basename, type LaunchSpec, type MovedTab, type Session, type ViewKind } from "./api";
 import { setSetting, settings, type WorkspaceTab } from "./settings";
 import type { ComparisonListener, ComparisonStatus } from "./comparisonStatus";
 
@@ -123,6 +123,64 @@ export function restoreWorkspace() {
   const src = settings.workspaceLoad;
   if (src === "none") return;
   openWorkspace(src === "last" ? settings.lastWorkspace : (settings.workspaces?.[src] ?? []));
+}
+
+/** Moves a tab to position `index` among the tabs (dragging it along the tab bar). */
+export function moveTab(id: string, index: number) {
+  setState(produce((s) => {
+    const from = s.tabs.findIndex((t) => t.id === id);
+    const to = Math.max(0, Math.min(index, s.tabs.length - 1));
+    if (from < 0 || from === to) return;
+    const [tab] = s.tabs.splice(from, 1);
+    s.tabs.splice(to, 0, tab);
+  }));
+}
+
+/** Tabs move to a new window on the desktop only; the VS Code webview has one panel per comparison. */
+export const canMoveTabs = () => !isEmbedded();
+
+/** The state of a tab that carries over to another window (not its unsaved edits). */
+export function movedTab(t: Tab): MovedTab {
+  return {
+    kind: t.kind,
+    // A tab opened from the command line may lack titles and read-only flags.
+    paths: [...(t.paths ?? [])],
+    titles: [...(t.titles ?? [])],
+    readOnly: [...(t.readOnly ?? [])],
+    options: JSON.parse(JSON.stringify(t.options ?? {})),
+    // The same session id, so the moved tab keeps updating its recent session.
+    sessionId: t.sessionId,
+    sessionName: t.sessionName,
+    locked: t.locked,
+    output: t.output,
+    saveTarget: t.saveTarget,
+    noBackups: t.noBackups,
+    expandAll: t.expandAll,
+    filters: t.filters,
+  };
+}
+
+/** Opens a tab moved here from another window. */
+export function openMovedTab(m: MovedTab) {
+  return openTab({ ...m, paths: [...m.paths], titles: [...(m.titles ?? [])], readOnly: [...(m.readOnly ?? [])], options: m.options ?? {} });
+}
+
+/**
+ * Moves a tab to a new window, opened at screen point `at` (where it was dropped) when given.
+ * Unsaved changes stay behind, so a dirty tab asks first. True when the tab moved.
+ */
+export async function moveTabToNewWindow(id: string, at?: { x: number; y: number }): Promise<boolean> {
+  const t = findTab(id);
+  if (!t || !canMoveTabs()) return false;
+  if (t.dirty && !(await ask(`“${tabTitle(t)}” has unsaved changes, which will not move to the new window. Move it anyway?`, { kind: "warning" }))) return false;
+  try {
+    await api.moveTabToNewWindow(movedTab(t), at?.x, at?.y);
+  } catch (e) {
+    await message(`Cannot open a new window: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" });
+    return false;
+  }
+  closeTab(id);
+  return true;
 }
 
 export function activate(id: string) {

@@ -16,6 +16,23 @@ export interface LaunchSpec {
   message: string | null;
 }
 
+/** A tab's state as it moves to a new window (dragged off the tab bar). */
+export interface MovedTab {
+  kind: ViewKind;
+  paths: string[];
+  titles: (string | null)[];
+  readOnly: boolean[];
+  options: Record<string, unknown>;
+  sessionId: string;
+  sessionName?: string;
+  locked?: boolean;
+  output?: string | null;
+  saveTarget?: string | null;
+  noBackups?: boolean;
+  expandAll?: boolean;
+  filters?: string | null;
+}
+
 export interface PathInfo {
   path: string;
   exists: boolean;
@@ -388,6 +405,11 @@ export const api = {
   makeReport: (request: ReportRequest, spec: ReportSpec, target: "content" | "browser" | `file:${string}`) =>
     invoke<string>("make_report", { request, spec, target }),
   newWindow: () => invoke<void>("new_window"),
+  /** Opens a new window holding the tab, placed at screen point `x`, `y` when given. */
+  moveTabToNewWindow: (tab: MovedTab, x?: number, y?: number) =>
+    invoke<void>("move_tab_to_new_window", { tab, x: x ?? null, y: y ?? null }),
+  /** The tab this window was opened for by moveTabToNewWindow, once. */
+  takeMovedTab: () => invoke<MovedTab | null>("take_moved_tab"),
   readBytes: async (path: string, offset: number, len: number) => {
     const b64 = await invoke<string>("read_bytes", { path, offset, len });
     const bin = atob(b64);

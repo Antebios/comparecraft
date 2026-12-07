@@ -196,6 +196,29 @@ button.link {
   background: var(--bg);
   border-color: var(--border);
 }
+.tab:not(.home-tab) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tab.dragging {
+  opacity: 0.6;
+}
+.tab-ghost {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .tab-kind {
   font-size: 10px;
   text-transform: uppercase;

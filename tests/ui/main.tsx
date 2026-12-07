@@ -17,6 +17,16 @@ setHost({
       const spec = new URLSearchParams(location.search).get("spec");
       return spec ? JSON.parse(spec) : null;
     }
+    // ?movedTab=<json> opens the page as a window a tab was dragged into; moving a tab out records it.
+    if (cmd === "take_moved_tab") {
+      const moved = new URLSearchParams(location.search).get("movedTab");
+      return moved ? JSON.parse(moved) : null;
+    }
+    if (cmd === "move_tab_to_new_window") {
+      const target = window as Window & { __comparecraftMovedTabs?: unknown[] };
+      (target.__comparecraftMovedTabs ??= []).push(structuredClone(args));
+      return null;
+    }
     const response = await fetch("/test-invoke", { method: "POST", body: JSON.stringify({ cmd, args }) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
