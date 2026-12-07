@@ -372,7 +372,7 @@ export default function HexCompare(props: { tab: Tab; active: boolean }) {
       <Show when={hd() && hd()!.align !== align()}>
         <div class="banner">Files are too large to align in memory; showing a positional comparison.</div>
       </Show>
-      <div class="hscroll" ref={scroller} onContextMenu={onContext} onScroll={(e) => vp.setScrollTop(e.currentTarget.scrollTop)}>
+      <div class="hscroll" ref={scroller} onContextMenu={onContext} onScroll={(e) => vp.onScrollTop(e.currentTarget.scrollTop)}>
         <div style={{ height: `${rows().count * editorRowHeight()}px`, position: "relative" }}>
           <Index each={win()}>
             {(i) => (
