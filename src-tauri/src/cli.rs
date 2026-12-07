@@ -4,7 +4,7 @@
 
 use crate::diff::Rules;
 use crate::fileio::{self, detect_kind};
-use crate::merge::{merge3, render};
+use crate::merge::{favor, merge3, render};
 use crate::quick::{self, QcMode};
 use crate::snapshot;
 use serde::Serialize;
@@ -24,6 +24,8 @@ pub struct LaunchSpec {
     pub output: Option<String>,
     pub save_target: Option<String>,
     pub no_backups: bool,
+    /// "left" or "right": conflicts start resolved in favour of that side (-favorleft / -favorright).
+    pub favor: Option<String>,
     pub session: Option<String>,
     pub message: Option<String>,
 }
@@ -37,6 +39,8 @@ pub struct Args {
     pub force: bool,
     pub ignore_unimportant: bool,
     pub review_conflicts: bool,
+    /// "left" or "right" from -favorleft / -favorright.
+    pub favor: Option<String>,
     pub merge_output: Option<String>,
     pub center: Option<String>,
     pub titles: [Option<String>; 4],
@@ -98,6 +102,7 @@ Options (prefix with '-' ; on Windows '/' is also accepted):
   -force                        with -automerge, write conflicts with markers
   -iu, -ignoreunimportant       with -automerge, ignore whitespace-only conflicts
   -reviewconflicts              with -automerge, open the merge view on conflicts
+  -favorleft, -favorright       resolve merge conflicts in favour of that side
   -mergeoutput=<file>           merge output file
   -center=<file>                merge center (ancestor) file
   -title1..4=<t>, -lefttitle=, -righttitle=, -centertitle=, -outputtitle=
@@ -227,7 +232,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "cc-merge" => a.context_merge = true,
             "cc-install-shell" => a.context_install_shell = true,
             "cc-refresh-shell" => a.context_refresh_shell = true,
-            "closescript" | "favorleft" | "favorright" => {}
+            "favorleft" => a.favor = Some("left".into()),
+            "favorright" => a.favor = Some("right".into()),
+            "closescript" => {}
             n => {
                 if let Some(rest) = n.strip_prefix("title").or_else(|| n.strip_suffix("title")) {
                     let i = side(rest).ok_or_else(|| format!("unknown switch -{n}"))?;
@@ -596,6 +603,7 @@ pub fn resolve(a: &Args, cwd: &Path) -> Outcome {
         output,
         save_target: a.save_target.as_ref().map(|s| absolutize(s, cwd)),
         no_backups: a.no_backups,
+        favor: a.favor.clone(),
         session: None,
         message: None,
     })
@@ -680,7 +688,10 @@ fn automerge(
             ..Rules::default()
         }
     };
-    let m = merge3(&cf.lines, &lf.lines, &rf.lines, &rules);
+    let mut m = merge3(&cf.lines, &lf.lines, &rf.lines, &rules);
+    if let Some(side) = &a.favor {
+        favor(&mut m, side == "left");
+    }
     if m.conflicts > 0 && !a.force {
         return Ok(quick::CONFLICTS_NOT_WRITTEN);
     }
@@ -779,6 +790,21 @@ mod tests {
             merged.contains("<<<<<<< left\n") && merged.contains(">>>>>>> right2\n"),
             "{merged}"
         );
+        // -favorleft / -favorright resolve the conflict, so the merge is written and exits 0.
+        match go(&["-automerge", "-favorright", "left", "right2", "base", "out3"]) {
+            Outcome::Exit(c) => assert_eq!(c, 0),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(std::fs::read_to_string(p("out3")).unwrap(), "Z\nb\nc\n");
+        match go(&["-automerge", "-favorleft", "left", "right2", "base", "out4"]) {
+            Outcome::Exit(c) => assert_eq!(c, 0),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(std::fs::read_to_string(p("out4")).unwrap(), "A\nb\nc\n");
+        match go(&["-favorleft", "left", "right2", "base"]) {
+            Outcome::Gui(spec) => assert_eq!(spec.favor.as_deref(), Some("left")),
+            o => panic!("{o:?}"),
+        }
         match go(&["-qc=binary", "left", "left"]) {
             Outcome::Exit(c) => assert_eq!(c, 1),
             o => panic!("{o:?}"),

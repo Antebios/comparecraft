@@ -137,6 +137,7 @@ comparecraft -title1="main (HEAD)" -title2="Working copy" /tmp/git-blob-1234 src
 | `-force` | With `-automerge`: writes the output even if there are conflicts, with conflict markers. |
 | `-iu`, `-ignoreunimportant` | With `-automerge`: changes that differ only in case or whitespace are not treated as changes. |
 | `-reviewconflicts` | With `-automerge`: if there are conflicts, opens the merge view so you can resolve them. |
+| `-favorleft`, `-favorright` | Resolves merge conflicts in favour of the left or right file. With `-automerge` the output is written without conflicts; in the merge view, **Favor Left Changes** or **Favor Right Changes** starts turned on. |
 | `-mergeoutput=<file>` | Merge output file (instead of a fourth path). |
 | `-center=<file>` | Merge center (common ancestor) file (instead of a third path). |
 
@@ -229,6 +230,7 @@ ccomp -automerge mine.txt theirs.txt base.txt merged.txt
 ```
 
 - If the changes on the two sides do not conflict, the output is written and the exit code is 0.
+- With `-favorleft` or `-favorright`, each conflict takes that side's lines, so the output is written and the exit code is 0.
 - If there are conflicts, nothing is written and the exit code is 101. Add `-reviewconflicts` to open the merge view on conflicts instead, so you can resolve them by hand.
 - With `-force` the output is always written, and the exit code is 14 when there were conflicts. Each conflict is written with markers that name the left and right files:
 

@@ -47,6 +47,14 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   const [errors, setErrors] = createSignal<string[]>(["", "", ""]);
   const [merge, setMerge] = createSignal<MergeResult | null>(null);
   const [choices, setChoices] = createSignal<Choice[]>([]);
+  /** Favor Left/Right Changes: unresolved conflicts take this side's lines. */
+  const [favor, setFavor] = createSignal<"left" | "right" | null>(props.tab.favor ?? null);
+  /** The choice in effect for a section: the user's own, else the favored side for a conflict. */
+  const choiceAt = (ci: number): Choice => choices()[ci] ?? (merge()?.chunks[ci].kind === "conflict" ? favor() : null);
+  const toggleFavor = (side: "left" | "right") => {
+    setFavor(favor() === side ? null : side);
+    setDirty(true);
+  };
   const [sel, setSel] = createSignal(-1);
   const [rules, setRules] = createSignal<Rules>(strictRules());
   const [message, setMessage] = createSignal("");
@@ -63,6 +71,11 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   const vpBot = useViewport(() => bottom);
   const wordWrap = () => (tab().options.wordWrap as boolean | undefined) ?? settings.textWordWrap;
   const toggleWordWrap = () => updateTab(tab().id, { options: { ...tab().options, wordWrap: !wordWrap() } });
+  /** View > Ignore Same Changes: a change made identically on both sides shows as unchanged. */
+  const ignoreSame = () => (tab().options.ignoreSameChanges as boolean | undefined) ?? false;
+  const toggleIgnoreSame = () => updateTab(tab().id, { options: { ...tab().options, ignoreSameChanges: !ignoreSame() } });
+  /** A section's kind as displayed and navigated, after Ignore Same Changes. */
+  const shownKind = (c: Chunk) => (ignoreSame() && c.kind === "both" ? "stable" : c.kind);
   const wrapOf = (m: ReturnType<typeof useWrapMetrics>) =>
     createMemo(() => wrapper(wordWrap() && m.cols() ? { cols: m.cols(), tabSize: settings.tabSize, font: m.font(), charW: m.charW() } : null));
   const metrics = [useWrapMetrics(() => rulerTop), useWrapMetrics(() => rulerBot)];
@@ -181,7 +194,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     const m = merge();
     const out: { ci: number; text: string; marker?: boolean; conflict?: boolean }[] = [];
     m?.chunks.forEach((c, ci) => {
-      const res = chunkOutput(c, choices()[ci]);
+      const res = chunkOutput(c, choiceAt(ci));
       if (res === null) {
         out.push({ ci, text: "<<<<<<< left", marker: true, conflict: true });
         c.left.forEach((t) => out.push({ ci, text: t, conflict: true }));
@@ -219,7 +232,8 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     return rowLayout(rows.length, (i) => w(rows[i].text).length);
   });
 
-  const unresolved = () => choices().filter((c, i) => c === null && merge()?.chunks[i].kind === "conflict").length;
+  const sameChanges = () => merge()?.chunks.filter((c) => c.kind === "both").length ?? 0;
+  const unresolved = () => choices().filter((_, i) => choiceAt(i) === null && merge()?.chunks[i].kind === "conflict").length;
 
   function selectChunk(ci: number, scroll = true) {
     setSel(ci);
@@ -234,7 +248,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     const m = merge();
     if (!m) return;
     for (let i = sel() + dir; i >= 0 && i < m.chunks.length; i += dir) {
-      const k = m.chunks[i].kind;
+      const k = shownKind(m.chunks[i]);
       if (conflictsOnly ? k === "conflict" : k !== "stable") return selectChunk(i);
     }
     setMessage("No more " + (conflictsOnly ? "conflicts." : "changes."));
@@ -242,7 +256,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
 
   function choose(ch: Choice) {
     const ci = sel();
-    if (ci < 0 || !merge() || merge()!.chunks[ci].kind === "stable") return setMessage("Select a change or conflict first.");
+    if (ci < 0 || !merge() || shownKind(merge()!.chunks[ci]) === "stable") return setMessage("Select a change or conflict first.");
     const c = [...choices()];
     undoStack.push(choices());
     redoStack.length = 0;
@@ -293,7 +307,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     }
   }
 
-  const isChange = () => sel() >= 0 && !!merge() && merge()!.chunks[sel()].kind !== "stable";
+  const isChange = () => sel() >= 0 && !!merge() && shownKind(merge()!.chunks[sel()]) !== "stable";
   registerCommands(tab().id, [
     ...sessionCommands({
       tab,
@@ -312,12 +326,15 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     { id: "take-base", menu: "Edit", group: "take", label: "Take Center", enabled: isChange, run: () => choose("base") },
     { id: "take-lr", menu: "Edit", group: "take", label: "Take Left Then Right", keys: "Ctrl+B", enabled: isChange, run: () => choose("lr") },
     { id: "take-rl", menu: "Edit", group: "take", label: "Take Right Then Left", keys: "Shift+Ctrl+B", enabled: isChange, run: () => choose("rl") },
+    { id: "favor-left", menu: "Edit", group: "favor", label: "Favor Left Changes", checked: () => favor() === "left", run: () => toggleFavor("left") },
+    { id: "favor-right", menu: "Edit", group: "favor", label: "Favor Right Changes", checked: () => favor() === "right", run: () => toggleFavor("right") },
     { id: "edit", menu: "Edit", group: "edit", label: "Edit Output Section…", keys: "F2", enabled: isChange, run: () => setEditChunk(sel()) },
     { id: "unresolve", menu: "Edit", group: "edit", label: "Mark Unresolved", enabled: isChange, run: () => choose(null) },
     { id: "next-diff", menu: "Search", group: "diff", label: "Next Difference Section", keys: "Ctrl+N", run: () => nav(1, false) },
     { id: "prev-diff", menu: "Search", group: "diff", label: "Previous Difference Section", keys: "Ctrl+P", run: () => nav(-1, false) },
     { id: "next-conflict", menu: "Search", group: "conflict", label: "Next Conflict Section", keys: "Alt+N", run: () => nav(1, true) },
     { id: "prev-conflict", menu: "Search", group: "conflict", label: "Previous Conflict Section", keys: "Alt+P", run: () => nav(-1, true) },
+    { id: "ignore-same", menu: "View", group: "filter", label: "Ignore Same Changes", checked: ignoreSame, run: toggleIgnoreSame },
     { id: "word-wrap", menu: "View", group: "wrap", label: "Word Wrap", keys: "Alt+Z", checked: wordWrap, run: toggleWordWrap },
   ]);
 
@@ -337,14 +354,18 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     void loadAll().then(() => persistSession(tab()));
   }
 
-  const kindClass = (ci: number) => `ck-${merge()?.chunks[ci].kind}`;
+  const kindClass = (ci: number) => {
+    const c = merge()?.chunks[ci];
+    return `ck-${c ? shownKind(c) : undefined}`;
+  };
 
   const cell = (c: Chunk, j: number, which: "left" | "base" | "right", start: number) => {
     const arr = c[which];
+    const k = shownKind(c);
     const changed =
-      (which === "left" && (c.kind === "left" || c.kind === "both" || c.kind === "conflict")) ||
-      (which === "right" && (c.kind === "right" || c.kind === "both" || c.kind === "conflict")) ||
-      (which === "base" && c.kind !== "stable");
+      (which === "left" && (k === "left" || k === "both" || k === "conflict")) ||
+      (which === "right" && (k === "right" || k === "both" || k === "conflict")) ||
+      (which === "base" && k !== "stable");
     return (
       <div class="mcell" classList={{ filler: j >= arr.length, changed }}>
         <span class="ln">{j < arr.length ? start + j + 1 : ""}</span>
@@ -493,7 +514,8 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
         <Show when={merge()}>
           {(m) => (
             <span>
-              {m().changes} change(s) merged ·{" "}
+              {m().changes} change(s) merged
+              <Show when={ignoreSame() && sameChanges() > 0}> ({sameChanges()} same on both sides, hidden)</Show> ·{" "}
               <span classList={{ "st-diff": unresolved() > 0, "st-same": unresolved() === 0 }}>
                 {unresolved()} of {m().conflicts} conflict(s) unresolved
               </span>
@@ -506,7 +528,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
         {(() => {
           const ci = editChunk()!;
           const c = merge()!.chunks[ci];
-          const current = chunkOutput(c, choices()[ci]) ?? [...c.left, ...c.right];
+          const current = chunkOutput(c, choiceAt(ci)) ?? [...c.left, ...c.right];
           let ta!: HTMLTextAreaElement;
           return (
             <Modal title="Edit merged section" onClose={() => setEditChunk(null)} wide>

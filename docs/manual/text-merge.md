@@ -51,6 +51,8 @@ the right version
 
 When there are no more conflicts or changes, the status bar says so.
 
+**View > Ignore Same Changes** shows a change made the same way on both sides as unchanged: it loses its highlight and **Next/Previous Difference Section** skip it. The change is still merged into the output. The status bar says how many such changes are hidden. The setting is remembered per tab.
+
 ## Resolve a conflict
 
 Select the section, then choose what to put in the output:
@@ -68,6 +70,8 @@ These commands also work on sections that were merged automatically, if you want
 To write your own text for a section, select it and click **✎ Edit** (`F2`, **Edit > Edit Output Section…**). Change the text in the **Edit merged section** dialog and click **Apply**.
 
 To undo a choice and mark the section as a conflict again, click **✕ Unresolve** (**Edit > Mark Unresolved**).
+
+**Edit > Favor Left Changes** and **Edit > Favor Right Changes** resolve every conflict you haven't resolved yourself with that side's lines. Choose the command again to turn it off; your own choices are kept either way. The `-favorleft` and `-favorright` [command-line switches](command-line.md) open the merge with one of them turned on.
 
 **Edit > Undo** (`Ctrl+Z`) and **Edit > Redo** (`Ctrl+Y` or `Shift+Ctrl+Z`) undo and redo your choices.
 
