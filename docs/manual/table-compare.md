@@ -34,11 +34,11 @@ Use **View > Row Numbers** and **View > Details** to show or hide the row number
 | ≠ Diffs | Show Differences | Only rows that differ |
 | = Same | Show Same | Only matching rows |
 
-**≈ Minor** (**View > Ignore Unimportant Differences**) treats unimportant differences as same.
+**Minor** (**View > Ignore Unimportant Differences**) treats unimportant differences as same.
 
 ## Move between differences
 
-- **▼ Next Diff** (`Ctrl+N` or `Alt+Down`) and **▲ Prev Diff** (`Ctrl+P` or `Alt+Up`) go to the next or previous difference.
+- **Next Diff** (`Ctrl+N` or `Alt+Down`) and **Prev Diff** (`Ctrl+P` or `Alt+Up`) go to the next or previous difference.
 - `Up` and `Down` move between rows. `Shift+Up`, `Shift+Down` or `Shift`+click extends the selection.
 
 ## Choose the format
@@ -59,7 +59,7 @@ By default, column 1 is the key column: rows with the same value in column 1 are
 
 ## Comparison rules
 
-Click **⚙ Rules** (or **Session > Session Settings (Rules)…**) to show the rules panel:
+Click **Rules** (or **Session > Session Settings (Rules)…**) to show the rules panel:
 
 - **Key columns:** the columns used to match rows between the files, as a comma-separated list of column numbers starting at 1 (default `1`). Leave it empty to align rows by content.
 - **Unimportant columns:** columns whose differences are unimportant, as a comma-separated list of column numbers. Key columns are always important. You can also right-click a column header and choose **Unimportant Column**.
@@ -68,12 +68,12 @@ Click **⚙ Rules** (or **Session > Session Settings (Rules)…**) to show the r
 
 ## Copy rows
 
-Select rows on one side and click **⧉ Copy** (`Ctrl+C` or `Ctrl+Insert`, **Edit > Copy**). The rows of the side you clicked are copied to the clipboard as delimited text.
+Select rows on one side and click **Copy** (`Ctrl+C` or `Ctrl+Insert`, **Edit > Copy**). The rows of the side you clicked are copied to the clipboard as delimited text.
 
 ## Other commands
 
-- **⇄ Swap** (**Session > Swap Sides**) exchanges the two files.
-- **⟳ Reload** (`F5`, **Session > Reload**) reads the files again.
+- **Swap** (**Session > Swap Sides**) exchanges the two files.
+- **Reload** (`F5`, **Session > Reload**) reads the files again.
 - **File > Open with Default Application** and **File > Show in File Manager** (on macOS: **Reveal in Finder**) act on the file of the current side.
 - **Session > Save Session** (`Shift+Ctrl+S`) saves the comparison with its rules and key columns. See [Sessions](sessions.md).
 

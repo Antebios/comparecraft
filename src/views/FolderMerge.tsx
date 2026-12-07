@@ -258,19 +258,19 @@ export default function FolderMerge(props: { tab: Tab; active: boolean }) {
       <div class="toolbar">
         <SessionButtons tab={tab()} />
         <div class="seg">
-          <Btn title="All: show all files" active={filter() === "all"} onClick={() => setFilterSaved("all")}>All</Btn>
-          <Btn title="Changes: show files changed on either side" active={filter() === "changes"} onClick={() => setFilterSaved("changes")}>≠ Changes</Btn>
-          <Btn title="Conflicts: show files changed differently on both sides" active={filter() === "conflicts"} onClick={() => setFilterSaved("conflicts")}>⚠ Conflicts</Btn>
-          <Btn title="Same: show unchanged files" active={filter() === "same"} onClick={() => setFilterSaved("same")}>= Same</Btn>
+          <Btn icon="all" title="All: show all files" active={filter() === "all"} onClick={() => setFilterSaved("all")}>All</Btn>
+          <Btn icon="changes" title="Changes: show files changed on either side" active={filter() === "changes"} onClick={() => setFilterSaved("changes")}>Changes</Btn>
+          <Btn icon="conflicts" title="Conflicts: show files changed differently on both sides" active={filter() === "conflicts"} onClick={() => setFilterSaved("conflicts")}>Conflicts</Btn>
+          <Btn icon="same" title="Same: show unchanged files" active={filter() === "same"} onClick={() => setFilterSaved("same")}>Same</Btn>
         </div>
         <span class="sep" />
-        <Btn title="Merge: copy the changed version of the selected files (or all changes) to the output folder" kbd={displayKeys("Ctrl+M")} disabled={busy() || !targets().length} onClick={() => void mergeItems(targets())}>⇣ Merge</Btn>
-        <Btn title="Take Left: copy the left version of the selected files to the output folder" kbd={displayKeys("Ctrl+L")} disabled={busy() || !selected().length} onClick={() => void mergeItems(selected(), "left")}>◧ Take Left</Btn>
-        <Btn title="Take Right: copy the right version of the selected files to the output folder" kbd={displayKeys("Ctrl+R")} disabled={busy() || !selected().length} onClick={() => void mergeItems(selected(), "right")}>◨ Take Right</Btn>
-        <Btn title="Merge Files: open a Text Merge of the selected file" disabled={!one()} onClick={() => mergeFile(one()!)}>🔀 Merge Files</Btn>
+        <Btn icon="merge" title="Merge: copy the changed version of the selected files (or all changes) to the output folder" kbd={displayKeys("Ctrl+M")} disabled={busy() || !targets().length} onClick={() => void mergeItems(targets())}>Merge</Btn>
+        <Btn icon="takeLeft" title="Take Left: copy the left version of the selected files to the output folder" kbd={displayKeys("Ctrl+L")} disabled={busy() || !selected().length} onClick={() => void mergeItems(selected(), "left")}>Take Left</Btn>
+        <Btn icon="takeRight" title="Take Right: copy the right version of the selected files to the output folder" kbd={displayKeys("Ctrl+R")} disabled={busy() || !selected().length} onClick={() => void mergeItems(selected(), "right")}>Take Right</Btn>
+        <Btn icon="kindTextMerge" title="Merge Files: open a Text Merge of the selected file" disabled={!one()} onClick={() => mergeFile(one()!)}>Merge Files</Btn>
         <span class="sep" />
-        <Btn title="Next conflict" kbd={displayKeys("Alt+N")} onClick={() => gotoConflict(1)}>▼ Next Conflict</Btn>
-        <Btn title="Previous conflict" kbd={displayKeys("Alt+P")} onClick={() => gotoConflict(-1)}>▲ Prev Conflict</Btn>
+        <Btn icon="nextConflict" title="Next conflict" kbd={displayKeys("Alt+N")} onClick={() => gotoConflict(1)}>Next Conflict</Btn>
+        <Btn icon="prevConflict" title="Previous conflict" kbd={displayKeys("Alt+P")} onClick={() => gotoConflict(-1)}>Prev Conflict</Btn>
         <span class="sep" />
         <label class="tb-label" title="How files are compared">
           Compare:{" "}
@@ -278,8 +278,8 @@ export default function FolderMerge(props: { tab: Tab; active: boolean }) {
             <For each={CRITERIA}>{([v, l]) => <option value={v}>{l}</option>}</For>
           </select>
         </label>
-        <Btn title="Swap left and right" onClick={swap}>⇄ Swap</Btn>
-        <Btn title="Refresh" kbd="F5" onClick={() => void refresh()}>⟳ Refresh</Btn>
+        <Btn icon="swap" title="Swap left and right" onClick={swap}>Swap</Btn>
+        <Btn icon="refresh" title="Refresh" kbd="F5" onClick={() => void refresh()}>Refresh</Btn>
       </div>
       <div class="paths three">
         <PathBar side={0} folder value={left()} title={tab().titles?.[0]} placeholder="Left folder…" onCommit={(p) => setPath(0, p)} />

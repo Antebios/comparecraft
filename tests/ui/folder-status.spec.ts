@@ -500,7 +500,7 @@ test("moved files are marked, counted, and can be hidden", async ({ page, folder
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(result) });
   });
   await folders.open(page);
-  await page.locator("button", { hasText: "⊞ Expand" }).click();
+  await page.locator("button", { hasText: "Expand" }).click();
   const moved = page.locator(".frow").filter({ hasText: "moved.txt" });
   await expect(moved).toHaveCount(2);
   await expect(moved.locator(".fstatus")).toHaveText(["⇌", "⇌"]);
@@ -536,7 +536,7 @@ test("folders are colored per side by what each side contains", async ({ page, f
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(result) });
   });
   await folders.open(page);
-  await page.locator("button", { hasText: "⊞ Expand" }).click();
+  await page.locator("button", { hasText: "Expand" }).click();
   const sides = (rel: string) => page.locator(`.frow[title="${rel}"] .fside`);
   const expectLook = async (name: string, left: RegExp, right: RegExp, icons: [string, string]) => {
     await expect(sides(name).first()).toHaveClass(left);

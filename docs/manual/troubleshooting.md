@@ -16,7 +16,7 @@ Folder Compare does not open files unless you ask it to compare contents. Two fi
 
 ## Text Compare shows differences in blue
 
-Blue differences are unimportant: by default, differences in whitespace and character case are unimportant. They are still differences, so the files are not identical. To make them count as important, click **⚙ Rules** and clear the corresponding boxes. See [Comparison rules](text-compare.md#comparison-rules).
+Blue differences are unimportant: by default, differences in whitespace and character case are unimportant. They are still differences, so the files are not identical. To make them count as important, click **Rules** and clear the corresponding boxes. See [Comparison rules](text-compare.md#comparison-rules).
 
 ## Line endings and encodings
 

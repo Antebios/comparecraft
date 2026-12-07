@@ -21,6 +21,7 @@ import {
 } from "../api";
 import { Btn, editorRowHeight, Modal, PathBar, useViewport } from "../components/common";
 import { FolderIcon } from "../components/FolderIcon";
+import { Icon, type IconName } from "../components/icons";
 import { folderLooks, lookOf, type FolderLook } from "../folderLook";
 import { dropTarget, sideDrop } from "../fileDrop";
 import type { ComparisonListener } from "../comparisonStatus";
@@ -62,6 +63,8 @@ import {
 /** Display filter status bits. */
 const BIT = { same: 0x1, leftOrphan: 0x4, rightOrphan: 0x8, leftNewer: 0x40, rightNewer: 0x80, diff: 0x200 } as const;
 const ALL_BITS = 0x2cd;
+/** Size of the file icon in folder rows. */
+const FILE_ICON = 15;
 /** Display filter favorites, in the order of the reference View menu. */
 const PRESETS: [string, number, string][] = [
   ["all", 0x2cd, "Show All"],
@@ -1775,7 +1778,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
       >
         <span class="fname" style={{ "padding-left": `${depth * 16 + 4}px` }}>
           <Show when={s}>
-            <Show when={n.dir} fallback={<span class="ficon">📄</span>}>
+            <Show when={n.dir} fallback={<Icon name="file" size={FILE_ICON} class="ficon" />}>
               <span class="twisty" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), toggle(n.rel))}>
                 {expanded().has(n.rel) ? "▾" : "▸"}
               </span>
@@ -1806,16 +1809,16 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         <div class="filterbar" role="note">
           <span>Folder comparison reads saved files on disk.</span>
           <span class="spacer" />
-          <Btn title="Open Folder Comparison in Desktop App" onClick={desktopFolder} disabled={!left() || !right()}>Open in Desktop App</Btn>
+          <Btn icon="desktop" title="Open Folder Comparison in Desktop App" onClick={desktopFolder} disabled={!left() || !right()}>Open in Desktop App</Btn>
         </div>
       </Show>
       <div class="toolbar">
-        <Btn title="Expand all" onClick={() => expandAll()} disabled={!result()}>⊞ Expand</Btn>
-        <Btn title="Collapse all" onClick={() => setExpanded(new Set<string>())}>⊟ Collapse</Btn>
+        <Btn icon="expand" title="Expand all" onClick={() => expandAll()} disabled={!result()}>Expand</Btn>
+        <Btn icon="collapse" title="Collapse all" onClick={() => setExpanded(new Set<string>())}>Collapse</Btn>
         <span class="sep" />
         <div class="seg">
-          {([[ALL_BITS, "All"], [0x2cc, "Diffs"], [0x1, "Same"], [0xc, "Orphans"], [0x2c1, "No Orphans"]] as [number, string][]).map(([bits, label]) => (
-            <Btn title={PRESETS.find((p) => p[1] === bits)![2]} active={!suppress() && mask() === bits} onClick={() => setMask(bits)}>
+          {([[ALL_BITS, "All", "all"], [0x2cc, "Diffs", "diffs"], [0x1, "Same", "same"], [0xc, "Orphans", "orphans"], [0x2c1, "No Orphans", "noOrphans"]] as [number, string, IconName][]).map(([bits, label, icon]) => (
+            <Btn icon={icon} title={PRESETS.find((p) => p[1] === bits)![2]} active={!suppress() && mask() === bits} onClick={() => setMask(bits)}>
               {label}
             </Btn>
           ))}
@@ -1830,18 +1833,17 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
           onDialog={() => runCmd("compare-contents")} dialogEnabled={cmdOn("compare-contents")} />
         <span class="sep" />
         <Show when={!comparisonOnly}>
-        <Btn title="Copy to Left" kbd={displayKeys("Ctrl+L")} onClick={() => runCmd("copy-left")} disabled={!cmdOn("copy-left")}>⇐ Copy</Btn>
-        <Btn title="Copy to Right" kbd={displayKeys("Ctrl+R")} onClick={() => runCmd("copy-right")} disabled={!cmdOn("copy-right")}>Copy ⇒</Btn>
-        <Btn title="Delete…" kbd={displayKeys("Del")} onClick={() => runCmd("delete")} disabled={!cmdOn("delete")}>🗑 Delete</Btn>
+        <Btn icon="copyLeft" title="Copy to Left" kbd={displayKeys("Ctrl+L")} onClick={() => runCmd("copy-left")} disabled={!cmdOn("copy-left")}>Copy Left</Btn>
+        <Btn icon="copyRight" title="Copy to Right" kbd={displayKeys("Ctrl+R")} onClick={() => runCmd("copy-right")} disabled={!cmdOn("copy-right")}>Copy Right</Btn>
+        <Btn icon="delete" title="Delete…" kbd={displayKeys("Del")} onClick={() => runCmd("delete")} disabled={!cmdOn("delete")}>Delete</Btn>
         <span class="sep" />
-        <Btn title="Synchronize folders" onClick={() => openSync()} disabled={!result()}>⇆ Sync…</Btn>
+        <Btn icon="sync" title="Synchronize folders" onClick={() => openSync()} disabled={!result()}>Sync…</Btn>
         </Show>
-        <Btn title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>⚖ Rules</Btn>
-        <Btn title="Swap sides" onClick={swap}>⇄ Swap</Btn>
-        <Btn title="Refresh" kbd="F5" onClick={refresh}>⟳ Refresh</Btn>
+        <Btn icon="rules" title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>Rules</Btn>
+        <Btn icon="swap" title="Swap sides" onClick={swap}>Swap</Btn>
+        <Btn icon="refresh" title="Refresh" kbd="F5" onClick={refresh}>Refresh</Btn>
         <SessionSaveButton tab={tab()} onSave={saveSession} />
-      </div>
-      <div class="filterbar">
+        <div class="toolbar-filters" role="group" aria-label="File filters">
         <label class="filter-combo" title="File filters: masks separated by ';'. Prefix a mask with '-' to exclude it; end it with '/' for folders.">
           Filters:
           <input
@@ -1859,8 +1861,8 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
             <For each={[...new Set([...settings.filterHistory, ...settings.filterPresets.map((p) => p.mask)])]}>{(f) => <option value={f} />}</For>
           </datalist>
         </label>
-        <Btn title="Edit file filters (Session Settings › Name Filters)" onClick={() => settingsDialog("names")}>⛃ Filters</Btn>
-        <Btn title="Peek: temporarily show items excluded by the file filters" active={peek()} onClick={togglePeek}>👁 Peek</Btn>
+        <Btn icon="filters" title="Edit file filters (Session Settings › Name Filters)" onClick={() => settingsDialog("names")}>Filters</Btn>
+        <Btn icon="peek" title="Peek: temporarily show items excluded by the file filters" active={peek()} onClick={togglePeek}>Peek</Btn>
         <Show when={suppress() || peek()}>
           <span class="badge warn">{suppress() ? "Filters suppressed" : "Peeking at excluded items"}</span>
         </Show>
@@ -1870,10 +1872,10 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         <Show when={folderMode() === "flatten"}>
           <span class="badge">Ignoring folder structure</span>
         </Show>
-        <span class="spacer" />
         <Show when={mask() !== ALL_BITS && !suppress()}>
           <span class="muted small">{PRESETS.find((p) => p[1] === mask())?.[2] ?? "Custom display filter"}</span>
         </Show>
+        </div>
       </div>
       <div class="paths two">
         <PathBar side={0} folder value={left()} title={tab().titles?.[0]} onCommit={(p) => setPath(0, p)} />

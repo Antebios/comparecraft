@@ -209,7 +209,7 @@ test("child open and named-session persistence errors are surfaced without succe
   await openFolder(page, { failOpen: true, failSave: true });
   await page.locator(".frow").dblclick();
   await expect(page.getByRole("alert")).toContainText("Child panel unavailable");
-  await page.getByRole("button", { name: "★ Save Session", exact: true }).click();
+  await page.getByRole("button", { name: "Save Session", exact: true }).click();
   await expect.poll(async () => (await harness(page)).calls.filter((c) => c.method === "message").length).toBeGreaterThan(1);
   expect((await harness(page)).calls.filter((c) => c.method === "message").map((c) => c.params?.message)).toContain("Storage unavailable");
   await expect(page.locator(".statusbar")).not.toContainText("Saved session");

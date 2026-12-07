@@ -77,9 +77,9 @@ export default function PatchView(props: { tab: Tab; active: boolean }) {
   return (
     <div class="view">
       <div class="toolbar">
-        <Btn title="Previous file" kbd="Ctrl+P" onClick={() => go(Math.max(0, current() - 1))}>▲ Prev File</Btn>
-        <Btn title="Next file" kbd="Ctrl+N" onClick={() => go(Math.min(files().length - 1, current() + 1))}>▼ Next File</Btn>
-        <Btn title="Reload" kbd="F5" onClick={() => void load(tab().paths[0] ?? "")}>⟳ Reload</Btn>
+        <Btn icon="prev" title="Previous file" kbd="Ctrl+P" onClick={() => go(Math.max(0, current() - 1))}>Prev File</Btn>
+        <Btn icon="next" title="Next file" kbd="Ctrl+N" onClick={() => go(Math.min(files().length - 1, current() + 1))}>Next File</Btn>
+        <Btn icon="refresh" title="Reload" kbd="F5" onClick={() => void load(tab().paths[0] ?? "")}>Reload</Btn>
       </div>
       <div class="paths">
         <PathBar

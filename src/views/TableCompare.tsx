@@ -405,23 +405,23 @@ export default function TableCompare(props: { tab: Tab; active: boolean }) {
       <div class="toolbar">
         <SessionButtons tab={tab()} />
         <div class="seg">
-          <Btn title="All: show all rows" active={filter() === "all"} onClick={() => setFilter("all")}>All</Btn>
-          <Btn title="Diffs: show differences only" active={filter() === "diffs"} onClick={() => setFilter("diffs")}>≠ Diffs</Btn>
-          <Btn title="Same: show matching rows only" active={filter() === "same"} onClick={() => setFilter("same")}>= Same</Btn>
+          <Btn icon="all" title="All: show all rows" active={filter() === "all"} onClick={() => setFilter("all")}>All</Btn>
+          <Btn icon="diffs" title="Diffs: show differences only" active={filter() === "diffs"} onClick={() => setFilter("diffs")}>Diffs</Btn>
+          <Btn icon="same" title="Same: show matching rows only" active={filter() === "same"} onClick={() => setFilter("same")}>Same</Btn>
         </div>
-        <Btn title="Minor: ignore unimportant differences (treat them as same)" active={minor()} onClick={() => setMinor(!minor())}>≈ Minor</Btn>
-        <Btn title="Rules: edit comparison rules" active={showRules()} onClick={() => setShowRules(!showRules())}>⚙ Rules</Btn>
+        <Btn icon="minor" title="Minor: ignore unimportant differences (treat them as same)" active={minor()} onClick={() => setMinor(!minor())}>Minor</Btn>
+        <Btn icon="rules" title="Rules: edit comparison rules" active={showRules()} onClick={() => setShowRules(!showRules())}>Rules</Btn>
         <button class="tb-btn" title="Format: delimiter and header row" onClick={(e) => dropDown(e.currentTarget, tab().id, formatItems())}>
           ▦ Format ▾
         </button>
         <span class="sep" />
-        <Btn title="Copy: copy selected rows to the clipboard" kbd={displayKeys("Ctrl+C")} disabled={!selected().length} onClick={copy}>⧉ Copy</Btn>
+        <Btn icon="clipboard" title="Copy: copy selected rows to the clipboard" kbd={displayKeys("Ctrl+C")} disabled={!selected().length} onClick={copy}>Copy</Btn>
         <span class="sep" />
-        <Btn title="Next difference" kbd={displayKeys("Ctrl+N")} onClick={() => nav(1)}>▼ Next Diff</Btn>
-        <Btn title="Previous difference" kbd={displayKeys("Ctrl+P")} onClick={() => nav(-1)}>▲ Prev Diff</Btn>
+        <Btn icon="next" title="Next difference" kbd={displayKeys("Ctrl+N")} onClick={() => nav(1)}>Next Diff</Btn>
+        <Btn icon="prev" title="Previous difference" kbd={displayKeys("Ctrl+P")} onClick={() => nav(-1)}>Prev Diff</Btn>
         <span class="sep" />
-        <Btn title="Swap sides" onClick={swap}>⇄ Swap</Btn>
-        <Btn title="Reload files" kbd="F5" onClick={refresh}>⟳ Reload</Btn>
+        <Btn icon="swap" title="Swap sides" onClick={swap}>Swap</Btn>
+        <Btn icon="refresh" title="Reload files" kbd="F5" onClick={refresh}>Reload</Btn>
       </div>
       <Show when={showRules()}>
         <div class="panel rules">

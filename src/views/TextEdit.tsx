@@ -89,10 +89,10 @@ export default function TextEdit(props: { tab: Tab; active: boolean }) {
   return (
     <div class="view">
       <div class="toolbar">
-        <Btn title="Save" kbd="Ctrl+S" onClick={save} disabled={!dirty()}>💾 Save</Btn>
-        <Btn title="Save As" onClick={saveAs}>Save As…</Btn>
-        <Btn title="Reload from disk" kbd="F5" onClick={reload}>⟳ Reload</Btn>
-        <Btn title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>↵ Wrap</Btn>
+        <Btn icon="save" title="Save" kbd="Ctrl+S" onClick={save} disabled={!dirty()}>Save</Btn>
+        <Btn icon="saveAs" title="Save As" onClick={saveAs}>Save As…</Btn>
+        <Btn icon="refresh" title="Reload from disk" kbd="F5" onClick={reload}>Reload</Btn>
+        <Btn icon="wrap" title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>Wrap</Btn>
       </div>
       <div class="paths">
         <PathBar value={tab().paths[0] ?? ""} onCommit={commitPath} dirty={dirty()} />

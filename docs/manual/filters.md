@@ -39,7 +39,7 @@ The drop-down list of the box offers the filters you used recently and the masks
 
 ## Peek at excluded items
 
-Click **👁 Peek** on the filter bar to see what your filters are hiding. While Peek is on, the items excluded by the file filters are shown too, and the filter bar shows the badge "Peeking at excluded items". Click **👁 Peek** again to hide them.
+Click **Peek** on the filter bar to see what your filters are hiding. While Peek is on, the items excluded by the file filters are shown too, and the filter bar shows the badge "Peeking at excluded items". Click **Peek** again to hide them.
 
 ## Suppress filters
 
@@ -49,7 +49,7 @@ While Peek or Suppress Filters is on, the **Filters:** box cannot be edited.
 
 ## Name Filters
 
-For more control, click **⛃ Filters** on the filter bar. The **Session Settings** dialog opens on the **Name Filters** tab, which has four boxes:
+For more control, click **Filters** on the filter bar. The **Session Settings** dialog opens on the **Name Filters** tab, which has four boxes:
 
 | Box | What it does |
 | --- | --- |

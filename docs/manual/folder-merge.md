@@ -36,11 +36,11 @@ The **Compare:** list on the toolbar sets how files are compared: **Binary conte
 The buttons on the left of the toolbar, or the **View** menu, choose which files are listed:
 
 - **All** shows every file.
-- **≠ Changes** shows files changed on either side, including conflicts.
-- **⚠ Conflicts** shows only conflicts.
-- **= Same** shows unchanged files.
+- **Changes** shows files changed on either side, including conflicts.
+- **Conflicts** shows only conflicts.
+- **Same** shows unchanged files.
 
-**▼ Next Conflict** (`Alt+N`) and **▲ Prev Conflict** (`Alt+P`) move to the next or previous conflict.
+**Next Conflict** (`Alt+N`) and **Prev Conflict** (`Alt+P`) move to the next or previous conflict.
 
 ## Select files
 
@@ -48,9 +48,9 @@ Click a file to select it. `Ctrl`+click adds or removes a file, and `Shift`+clic
 
 ## Merge files
 
-- **⇣ Merge** (`Ctrl+M`) copies the version shown in the table above to the output folder, for the selected files. If no files are selected, it merges every listed change. Conflicts are skipped. When the chosen version does not exist (the file was deleted on that side), the file is deleted from the output.
-- **◧ Take Left** (`Ctrl+L`) and **◨ Take Right** (`Ctrl+R`) copy the left or right version of the selected files to the output, whatever their status. Use them to resolve conflicts at the file level.
-- **🔀 Merge Files** (`Enter`, or double-click a conflict) opens a [Text Merge](text-merge.md) of the selected file, with the output file as the merge output. Use it to resolve conflicts line by line.
+- **Merge** (`Ctrl+M`) copies the version shown in the table above to the output folder, for the selected files. If no files are selected, it merges every listed change. Conflicts are skipped. When the chosen version does not exist (the file was deleted on that side), the file is deleted from the output.
+- **Take Left** (`Ctrl+L`) and **Take Right** (`Ctrl+R`) copy the left or right version of the selected files to the output, whatever their status. Use them to resolve conflicts at the file level.
+- **Merge Files** (`Enter`, or double-click a conflict) opens a [Text Merge](text-merge.md) of the selected file, with the output file as the merge output. Use it to resolve conflicts line by line.
 
 Before copying, CompareCraft asks for confirmation, unless copy confirmations are turned off under [Confirmations in the Options](options.md#confirmations). Files are deleted to the trash as set under [Delete](options.md#delete), and backups are made as set on the [Backups page](options.md#backups).
 

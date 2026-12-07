@@ -6,13 +6,13 @@ Folder Sync makes one folder match another, or brings two folders up to date wit
 
 There are several ways to open the **Folder Sync** dialog:
 
-- In a [Folder Compare](folder-compare.md), click **⇆ Sync…** on the toolbar.
+- In a [Folder Compare](folder-compare.md), click **Sync…** on the toolbar.
 - In a Folder Compare, choose **Actions > Synchronize** and then a sync mode. The dialog opens with that mode selected.
 - On the Home view, click the **Folder Sync** card, or choose **Session > New Folder Sync**. This opens a folder comparison with the Folder Sync dialog on top.
 - In a Folder Compare, right-click a folder that exists on both sides and choose **Open With > Folder Sync** to sync that pair of subfolders in a new tab.
 
 !!! tip "Compare first"
-    The easiest way to sync is to open a Folder Compare of the two folders, look at the differences, and then click **⇆ Sync…**. If you close the Folder Sync dialog, you can always open it again with **⇆ Sync…**.
+    The easiest way to sync is to open a Folder Compare of the two folders, look at the differences, and then click **Sync…**. If you close the Folder Sync dialog, you can always open it again with **Sync…**.
 
 ## Sync modes
 

@@ -76,22 +76,24 @@ CompareCraft runs as a single instance. If it is already running, starting it ag
 
 ## The Home view
 
-![The Home view with new session cards, quick compare, saved sessions and recent comparisons](images/home.jpg)
+The Home view is always the first tab, labeled **⌂ CompareCraft**. It has a **Sessions** tree on the left and the comparison types on the right:
 
-The Home view is always the first tab, labeled **⌂ CompareCraft**. It has four areas:
-
-- **New session**: one card for each kind of comparison. Click a card to open an empty comparison of that kind.
+- **Sessions** tree:
+  - **New** lists every kind of comparison; click one to open it empty.
+  - **Saved** holds the comparisons you saved by name. See [Sessions](sessions.md).
+  - **Auto-saved** holds the comparisons you opened recently, grouped by age (**Today**, **Yesterday**, **3 days ago**…). They are listed here automatically.
+  - Click a session to show its paths above the comparison types, with an **Open** button. Double-click a session, or select it and press `Enter`, to open it.
+  - Below the tree, **+** opens a new Folder Compare, **−** deletes the selected session, and the search box filters the tree by name or path.
+- **Comparison types**: a large icon for **Folder Compare**, **Folder Merge**, **Folder Sync**, **Text Compare**, **Text Merge** and **Text Edit**, and smaller ones for **Hex Compare**, **Picture Compare** and **Table Compare**. Click one to open an empty comparison of that kind, or drag files or folders from your file manager onto it to open them in that kind of comparison.
 - **Quick compare**: two boxes for a left and a right file or folder, and a **Compare** button.
-- **Saved sessions**: the comparisons you saved by name. See [Sessions](sessions.md).
-- **Recent**: comparisons you opened recently. They are listed here automatically.
 
-To return to the Home view from anywhere, press `Alt+Home` or choose **Session > Home**. In Text, Table, Hex and Picture Compare you can also click **⌂ Home** on the toolbar.
+To return to the Home view from anywhere, press `Alt+Home` or choose **Session > Home**. In Text, Table, Hex and Picture Compare you can also click **Home** on the toolbar.
 
 ## Start a comparison
 
-### From a New session card
+### From a comparison icon
 
-1. Click a card on the Home view: **Folder Compare**, **Folder Sync**, **Folder Merge**, **Text Compare**, **Text Merge**, **Table Compare**, **Hex Compare** or **Picture Compare**.
+1. Click a comparison icon on the Home view: **Folder Compare**, **Folder Merge**, **Folder Sync**, **Text Compare**, **Text Merge**, **Text Edit**, **Hex Compare**, **Picture Compare** or **Table Compare**.
 2. A new tab opens with empty path bars.
 3. Type a path into each path bar and press `Enter`, or click the **…** button next to the path bar to browse for it.
 
@@ -121,7 +123,7 @@ Each comparison has a path bar above each side:
 - Click **…** to browse for a file or folder.
 - A **RO** badge means that side is read-only. A **●** badge means that side has unsaved changes.
 
-To exchange the left and right sides, click **⇄ Swap** on the toolbar or choose **Session > Swap Sides**.
+To exchange the left and right sides, click **Swap** on the toolbar or choose **Session > Swap Sides**.
 
 ### Drag and drop
 
@@ -147,7 +149,7 @@ How tabs open and close can be changed on the [Tabs page of the Options](options
 ## Save your work
 
 - In file comparisons, `Ctrl+S` saves the files you changed. Each view's page describes its save commands.
-- **★ Save Session** (`Shift+Ctrl+S`) saves the comparison itself, with its paths and settings, under a name so you can reopen it later. See [Sessions](sessions.md).
+- **Save Session** (`Shift+Ctrl+S`) saves the comparison itself, with its paths and settings, under a name so you can reopen it later. See [Sessions](sessions.md).
 
 ## Close tabs and exit
 

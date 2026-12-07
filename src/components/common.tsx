@@ -3,6 +3,7 @@ import { dropTarget, type DropItem } from "../fileDrop";
 import { createEffect, createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { editorRowHeight } from "../settings";
 import { clipSpans } from "../wrap";
+import { Icon, type IconName } from "./icons";
 export { editorRowHeight };
 
 export function PathBar(props: {
@@ -86,16 +87,25 @@ export function Btn(props: {
   disabled?: boolean;
   active?: boolean;
   kbd?: string;
+  /** Drawn above the label, as in a classic toolbar. */
+  icon?: IconName;
 }) {
   return (
     <button
       class="tb-btn"
-      classList={{ active: !!props.active }}
+      classList={{ active: !!props.active, "with-icon": !!props.icon }}
       disabled={props.disabled}
       title={props.kbd ? `${props.title} (${props.kbd})` : props.title}
       onClick={() => props.onClick()}
     >
-      {props.children}
+      <Show when={props.icon} fallback={props.children}>
+        {(name) => (
+          <>
+            <Icon name={name()} />
+            <span class="tb-text">{props.children}</span>
+          </>
+        )}
+      </Show>
     </button>
   );
 }

@@ -2,6 +2,7 @@ import { api } from "../api";
 import { displayKeys, type Command, type MenuRef } from "../commands";
 import { activate, openSession, type Tab } from "../store";
 import { Btn } from "./common";
+import { Icon } from "./icons";
 import { showContextMenu } from "./ContextMenu";
 
 /** Opens a menu of `items` below a toolbar button. */
@@ -23,9 +24,10 @@ export async function sessionsMenu(button: Element, tab: Tab) {
 export function SessionButtons(props: { tab: Tab }) {
   return (
     <>
-      <Btn title="Home: show the Home view" kbd={displayKeys("Alt+Home")} onClick={() => activate("home")}>⌂ Home</Btn>
-      <button class="tb-btn" title="Sessions: open a saved session of this type" onClick={(e) => void sessionsMenu(e.currentTarget, props.tab)}>
-        ☰ Sessions ▾
+      <Btn icon="home" title="Home: show the Home view" kbd={displayKeys("Alt+Home")} onClick={() => activate("home")}>Home</Btn>
+      <button class="tb-btn with-icon" title="Sessions: open a saved session of this type" onClick={(e) => void sessionsMenu(e.currentTarget, props.tab)}>
+        <Icon name="sessions" />
+        <span class="tb-text">Sessions ▾</span>
       </button>
       <span class="sep" />
     </>
@@ -38,12 +40,13 @@ export function SessionSaveButton(props: { tab: Tab; onSave: () => void }) {
   return (
     <div class="session-save-split" role="group" aria-label="Save session">
       <Btn
+        icon="sessions"
         title={props.tab.sessionName && !props.tab.locked ? `Save changes to ${props.tab.sessionName}` : "Save this comparison as a named session"}
         kbd={displayKeys("Shift+Ctrl+S")}
         disabled={!enabled()}
         onClick={props.onSave}
       >
-        ★ Save Session
+        Save Session
       </Btn>
       <button
         class="tb-btn session-save-menu"
