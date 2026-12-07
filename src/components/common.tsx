@@ -103,7 +103,30 @@ export function Btn(props: {
 /** Tracks size of a scroll container and computes a virtual window. */
 export function useViewport(el: () => HTMLElement | undefined) {
   const [height, setHeight] = createSignal(600);
-  const [scrollTop, setScrollTop] = createSignal(0);
+  const [scrollTop, setTop] = createSignal(0);
+  // DOM scroll events fire at pointer/touch rate; coalesce only those updates to one
+  // per frame. Programmatic writes stay synchronous so read-modify-write sequences
+  // (keyboard navigation, jump-to-row) cannot lose a step.
+  let pending: number | undefined;
+  let nextTop = 0;
+  const setScrollTop = (top: number): void => {
+    if (pending !== undefined) {
+      cancelAnimationFrame(pending);
+      pending = undefined;
+    }
+    setTop(top);
+  };
+  const onScrollTop = (top: number): void => {
+    nextTop = top;
+    if (pending === undefined)
+      pending = requestAnimationFrame(() => {
+        pending = undefined;
+        setTop(nextTop);
+      });
+  };
+  onCleanup(() => {
+    if (pending !== undefined) cancelAnimationFrame(pending);
+  });
   onMount(() => {
     const e = el();
     if (!e) return;
@@ -117,7 +140,7 @@ export function useViewport(el: () => HTMLElement | undefined) {
     const end = Math.min(count, Math.ceil((scrollTop() + height()) / rowH) + overscan);
     return { start, end };
   };
-  return { height, scrollTop, setScrollTop, range };
+  return { height, scrollTop, setScrollTop, onScrollTop, range };
 }
 
 /** Renders a line with highlighted UTF-16 ranges. */

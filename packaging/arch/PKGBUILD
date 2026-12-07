@@ -30,6 +30,8 @@ prepare() {
 build() {
   cd "$_srcroot"
   export CARGO_TARGET_DIR="$_srcroot/src-tauri/target"
+  # Installed packages get full optimization; plain local builds skip LTO (see Cargo.toml).
+  export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
   # A checkout exactly on a release tag is built as that release; anything else shows "-dev" in About.
   COMPARECRAFT_VERSION="$(node scripts/version.mjs --git)"
   [[ -n "$COMPARECRAFT_VERSION" ]] && export COMPARECRAFT_VERSION || unset COMPARECRAFT_VERSION
