@@ -220,7 +220,7 @@ For example: `code --diff %1 %2`.
 ### Interface
 
 - **Show hints (tooltips)** (on by default): shows tooltips when you hover over buttons.
-- **ESC closes file views** (off by default): pressing `Esc` closes the current tab, unless it is a Folder Compare or Folder Sync tab.
+- **ESC closes the current view** (on by default): pressing `Esc` closes the current tab and returns to the tab that opened it. For example, `Esc` in a file opened from Folder Compare goes back to that folder comparison, and pressing it again closes the folder comparison too, until you are back at Home. `Esc` still cancels first when there is something to cancel: an edit, the find bar, a menu, a dialog, Compare To or Align With. A tab with unsaved changes asks before it closes.
 
 ### Metrics
 

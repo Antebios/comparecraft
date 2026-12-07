@@ -663,7 +663,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
 
   function openNode(n: FNode, kind?: ViewKind) {
     const paths = [n.left ? sidePath(n, "left") : "", n.right ? sidePath(n, "right") : ""];
-    if (n.dir) return void openTab({ kind: kind ?? "folder", paths, options: { folder: { ...JSON.parse(JSON.stringify(opts)), align: [] } } });
+    if (n.dir) return void openTab({ kind: kind ?? "folder", paths, opener: tab().id, options: { folder: { ...JSON.parse(JSON.stringify(opts)), align: [] } } });
     openFile(paths, kind, n);
   }
   function openFile(paths: string[], kind?: ViewKind, node?: FNode) {
@@ -789,7 +789,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     const a = sidePath(src, p.side);
     const b = sidePath(t.n, t.side);
     const paths = t.side === "left" && p.side === "right" ? [b, a] : [a, b];
-    if (p.dir) return void openTab({ kind: "folder", paths, options: { folder: { ...JSON.parse(JSON.stringify(opts)), align: [] } } });
+    if (p.dir) return void openTab({ kind: "folder", paths, opener: tab().id, options: { folder: { ...JSON.parse(JSON.stringify(opts)), align: [] } } });
     void openAuto(paths, kind);
   }
 

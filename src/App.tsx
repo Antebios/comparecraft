@@ -196,9 +196,10 @@ export default function App() {
 
   const onKey = (e: KeyboardEvent) => {
     if (dispatchKey(e, state.active)) return;
-    // Options › Tweaks › "ESC closes file views".
+    // Options › Tweaks › "ESC closes the current view": Esc walks back through the views that
+    // opened each other (file → folder → parent folder) down to Home.
     const t = activeTab();
-    if (e.key === "Escape" && settings.escClosesFileViews && t && t.kind !== "folder" && t.kind !== "sync" && t.kind !== "fmerge" && !e.defaultPrevented) {
+    if (e.key === "Escape" && settings.escClosesViews && t && !e.defaultPrevented && !e.repeat) {
       const el = e.target as HTMLElement | null;
       if (document.querySelector(".modal-backdrop, .ctx-menu") || el?.closest("input, textarea, select, .findbar")) return;
       void requestClose(t);

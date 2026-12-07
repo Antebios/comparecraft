@@ -575,7 +575,7 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
                   "Interface",
                   <>
                     {check("showHints", "Show hints (tooltips)")}
-                    {check("escClosesFileViews", "ESC closes file views")}
+                    {check("escClosesViews", "ESC closes the current view")}
                   </>,
                 )}
                 {group(
