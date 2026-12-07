@@ -1,4 +1,5 @@
 import { open, save } from "../host";
+import { normalizePath } from "../api";
 import { dropTarget, type DropItem } from "../fileDrop";
 import { createEffect, createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { editorRowHeight } from "../settings";
@@ -25,6 +26,12 @@ export function PathBar(props: {
 }) {
   const [text, setText] = createSignal(props.value);
   createEffect(() => setText(props.value));
+  /** Commits typed text; an `sftp://` URL is committed without its password. */
+  const commitTyped = async (raw: string, onlyIfChanged: boolean): Promise<void> => {
+    const path = await normalizePath(raw);
+    if (path !== raw) setText(path);
+    if (!onlyIfChanged || path !== props.value) props.onCommit(path);
+  };
   const browse = async () => {
     const picked = props.saveDialog
       ? await save({ defaultPath: props.value || undefined })
@@ -57,10 +64,10 @@ export function PathBar(props: {
           spellcheck={false}
           onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") props.onCommit(text().trim());
+            if (e.key === "Enter") void commitTyped(text().trim(), false);
           }}
           onBlur={() => {
-            if (text().trim() !== props.value) props.onCommit(text().trim());
+            if (text().trim() !== props.value) void commitTyped(text().trim(), true);
           }}
         />
       )}

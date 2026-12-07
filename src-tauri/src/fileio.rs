@@ -161,8 +161,19 @@ pub fn read_all(path: &Path) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// The path to read for `path`: unchanged on disk; an `sftp://` file is downloaded to a cached
+/// temporary copy (see [`crate::remote::fetch`]).
+pub fn local_path(path: &str) -> io::Result<PathBuf> {
+    if crate::remote::is_remote(path) {
+        return crate::remote::fetch(path);
+    }
+    Ok(PathBuf::from(path))
+}
+
 pub fn load_text(path: &str) -> io::Result<TextFile> {
-    let p = Path::new(path);
+    // A remote file is read from its downloaded copy, and saved back to the server.
+    let local = local_path(path)?;
+    let p = local.as_path();
     let meta = fs::metadata(p)?;
     if meta.is_dir() {
         return Err(io::Error::other(format!("{path} is a folder")));
@@ -258,6 +269,12 @@ pub fn save_text(
     final_newline: bool,
     backup: Option<&BackupSpec>,
 ) -> io::Result<()> {
+    if crate::remote::is_remote(path) {
+        if let Some(spec) = backup {
+            crate::remote::backup(path, spec)?;
+        }
+        return crate::remote::write(path, &encode(&join_lines(lines, eol, final_newline), encoding, bom));
+    }
     let p = Path::new(path);
     if let Some(spec) = backup {
         if p.is_file() {
@@ -274,6 +291,9 @@ pub fn save_text(
 }
 
 pub fn path_info(path: &str) -> PathInfo {
+    if crate::remote::is_remote(path) {
+        return remote_info(path);
+    }
     match fs::metadata(path) {
         Ok(m) => {
             let kind = if m.is_dir() { "folder".to_string() } else { detect_kind(path) };
@@ -297,6 +317,35 @@ pub fn path_info(path: &str) -> PathInfo {
     }
 }
 
+/// Path info of an `sftp://` item, with the password left out of its path; "missing" when it
+/// can't be reached.
+fn remote_info(path: &str) -> PathInfo {
+    let shown = crate::remote::sanitize(path);
+    match crate::remote::stat(&shown) {
+        Ok(st) => {
+            let kind = if st.is_dir { "folder".into() } else { detect_kind(&shown) };
+            PathInfo { path: shown, exists: true, is_dir: st.is_dir, size: st.len, modified: st.modified, kind }
+        }
+        Err(_) => PathInfo { path: shown, exists: false, is_dir: false, size: 0, modified: None, kind: "missing".into() },
+    }
+}
+
+/// Whether `path` exists, on disk or on an SFTP server.
+pub fn exists(path: &str) -> bool {
+    if crate::remote::is_remote(path) {
+        return crate::remote::stat(path).is_ok();
+    }
+    Path::new(path).exists()
+}
+
+/// Whether `path` is a folder, on disk or on an SFTP server.
+pub fn is_dir(path: &str) -> bool {
+    if crate::remote::is_remote(path) {
+        return crate::remote::is_dir(path);
+    }
+    Path::new(path).is_dir()
+}
+
 const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", "webp", "ico", "svg", "avif", "tif", "tiff", "tga", "pnm", "pbm", "pgm", "ppm", "pam", "qoi",
 ];
@@ -316,7 +365,8 @@ pub fn detect_kind(path: &str) -> String {
         return "table".into();
     }
     let mut buf = vec![0u8; 8192];
-    if let Ok(mut f) = fs::File::open(path) {
+    // A remote file is looked at in its downloaded copy.
+    if let Some(mut f) = local_path(path).ok().and_then(|p| fs::File::open(p).ok()) {
         if let Ok(n) = f.read(&mut buf) {
             if looks_binary(&buf[..n]) {
                 return "hex".into();

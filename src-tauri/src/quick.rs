@@ -131,6 +131,8 @@ pub fn quick_compare(a: &Path, b: &Path, mode: QcMode) -> i32 {
 }
 
 fn quick_compare_inner(a: &Path, b: &Path, mode: QcMode) -> io::Result<i32> {
+    // An sftp:// file is compared in its downloaded copy.
+    let (a, b) = (&crate::fileio::local_path(&a.to_string_lossy())?, &crate::fileio::local_path(&b.to_string_lossy())?);
     let ma = fs::metadata(a)?;
     let mb = fs::metadata(b)?;
     if !ma.is_file() || !mb.is_file() {

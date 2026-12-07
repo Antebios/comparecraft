@@ -1,6 +1,7 @@
 //! Folder comparison and synchronization.
 
 use crate::fileio::{make_backup, modified_ms, BackupSpec};
+use crate::remote;
 use crate::quick::{crc32_file, files_binary_equal, rules_verdict, BINARY_DIFFERENT, BINARY_SAME, RULES_SAME, SIMILAR};
 use crate::snapshot::{self, Snapshot};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -587,13 +588,19 @@ impl Meta {
     fn from_fs(m: &fs::Metadata) -> Meta {
         Meta { is_dir: m.is_dir(), len: if m.is_dir() { 0 } else { m.len() }, modified: modified_ms(m), crc: None, protected: is_protected(m) }
     }
+
+    fn from_remote(s: &remote::Stat) -> Meta {
+        Meta { is_dir: s.is_dir, len: s.len, modified: s.modified, crc: None, protected: false }
+    }
 }
 
-/// A folder on one side of a comparison: on disk or inside a snapshot.
+/// A folder (or file) on one side of a comparison: on disk, inside a snapshot or on an SFTP
+/// server (its `sftp://` URL).
 #[derive(Clone)]
 pub(crate) enum Loc {
     Disk(PathBuf),
     Snap(Arc<Snapshot>, String),
+    Remote(String),
 }
 
 impl Loc {
@@ -601,6 +608,7 @@ impl Loc {
         match self {
             Loc::Disk(p) => Loc::Disk(p.join(name)),
             Loc::Snap(s, rel) => Loc::Snap(s.clone(), child_rel(rel, name)),
+            Loc::Remote(url) => Loc::Remote(format!("{}/{name}", url.trim_end_matches('/'))),
         }
     }
 
@@ -611,7 +619,17 @@ impl Loc {
     fn disk(&self) -> Option<&Path> {
         match self {
             Loc::Disk(p) => Some(p),
-            Loc::Snap(..) => None,
+            Loc::Snap(..) | Loc::Remote(..) => None,
+        }
+    }
+
+    /// A file's contents on disk: its own path, or for an `sftp://` file a downloaded copy
+    /// (cached while the server's copy is unchanged). None for a snapshot, which has no contents.
+    fn local(&self) -> io::Result<Option<PathBuf>> {
+        match self {
+            Loc::Disk(p) => Ok(Some(p.clone())),
+            Loc::Snap(..) => Ok(None),
+            Loc::Remote(url) => remote::fetch(url).map(Some),
         }
     }
 
@@ -628,6 +646,7 @@ impl Loc {
                 Ok(out)
             }
             Loc::Snap(s, rel) => s.children(rel).map(|c| c.to_vec()).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{rel} not found in snapshot"))),
+            Loc::Remote(url) => Ok(remote::list(url, follow)?.iter().map(|(n, s)| (n.clone(), Meta::from_remote(s))).collect()),
         }
     }
 
@@ -643,6 +662,15 @@ impl Loc {
                 return None;
             }
         }
+        // On a server, one stat instead of listing the folder.
+        if let Loc::Remote(url) = self {
+            if let Ok(s) = remote::stat(&format!("{}/{name}", url.trim_end_matches('/'))) {
+                return Some((name.to_string(), Meta::from_remote(&s)));
+            }
+            if !o.ignore_case_names {
+                return None;
+            }
+        }
         let entries = self.entries(o.follow_symlinks).ok()?;
         entries.iter().find(|(n, _)| n == name).or_else(|| entries.iter().find(|(n, _)| o.eq_names(n, name))).cloned()
     }
@@ -652,12 +680,16 @@ impl Loc {
         match self {
             Loc::Disk(p) => Ok(side(shown, &Meta::from_fs(&fs::metadata(p)?))),
             Loc::Snap(s, _) => Ok(Side { name: s.root.clone(), size: 0, modified: None }),
+            Loc::Remote(url) => Ok(side(shown, &Meta::from_remote(&remote::stat(url)?))),
         }
     }
 }
 
-/// Opens one side of a folder comparison: a folder or a snapshot file.
+/// Opens one side of a folder comparison: a folder, a snapshot file or an `sftp://` folder.
 pub(crate) fn open_source(path: &str) -> io::Result<Option<Loc>> {
+    if remote::is_remote(path) {
+        return Ok(remote::stat(path)?.is_dir.then(|| Loc::Remote(path.to_string())));
+    }
     let p = Path::new(path);
     if p.is_dir() {
         return Ok(Some(Loc::Disk(p.to_path_buf())));
@@ -765,14 +797,15 @@ fn timesize(l: &Side, r: &Side, o: &FolderOptions) -> Status {
 fn compare_files(lf: &Loc, rf: &Loc, lm: &Meta, rm: &Meta, l: &Side, r: &Side, o: &FolderOptions) -> io::Result<(Status, Option<Content>)> {
     let same_size = l.size == r.size;
     let binary = |eq: bool| if eq { (Status::Same, Some(Content::SameBinary)) } else { (Status::Diff, Some(Content::DifferentBinary)) };
-    let (lp, rp) = match (lf.disk(), rf.disk()) {
+    // Files on an SFTP server are compared through downloaded copies.
+    let (lp, rp) = match (lf.local()?, rf.local()?) {
         (Some(lp), Some(rp)) => (lp, rp),
         // A snapshot side has no content: use CRCs when both are known, else size and time.
         _ => {
             let crc = |f: &Loc, m: &Meta| -> io::Result<Option<u32>> {
-                match (m.crc, f.disk()) {
+                match (m.crc, f.local()?) {
                     (Some(c), _) => Ok(Some(c)),
-                    (None, Some(p)) => crc32_file(p).map(Some),
+                    (None, Some(p)) => crc32_file(&p).map(Some),
                     (None, None) => Ok(None),
                 }
             };
@@ -788,6 +821,7 @@ fn compare_files(lf: &Loc, rf: &Loc, lm: &Meta, rm: &Meta, l: &Side, r: &Side, o
             return Ok((timesize(l, r, o), None));
         }
     };
+    let (lp, rp) = (lp.as_path(), rp.as_path());
     Ok(match o.criteria.as_str() {
         "size" => (if same_size { Status::Same } else { Status::Diff }, None),
         "binary" => binary(same_size && files_binary_equal(lp, rp)?),
@@ -1134,6 +1168,7 @@ fn move_candidates(nodes: &[Node], loc: &Loc, root: &Loc, left: bool, out: &mut 
 fn candidate_crc(f: &Loc) -> Option<u32> {
     match f {
         Loc::Disk(p) => crc32_file(p).ok(),
+        Loc::Remote(url) => remote::fetch(url).and_then(|p| crc32_file(&p)).ok(),
         Loc::Snap(s, rel) => {
             let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
             s.children(parent)?.iter().find(|(n, _)| n == name)?.1.crc
@@ -1142,8 +1177,8 @@ fn candidate_crc(f: &Loc) -> Option<u32> {
 }
 
 fn same_content(a: &Loc, b: &Loc) -> bool {
-    match (a.disk(), b.disk()) {
-        (Some(x), Some(y)) => files_binary_equal(x, y).unwrap_or(false),
+    match (a.local().ok().flatten(), b.local().ok().flatten()) {
+        (Some(x), Some(y)) => files_binary_equal(&x, &y).unwrap_or(false),
         // Snapshot contents are only known by CRC, which already matched.
         _ => true,
     }
@@ -1429,6 +1464,38 @@ pub struct ActionResult {
 
 /// Runs file operations. With `backup`, an existing destination file replaced by a copy or move is
 /// first saved to its backup location.
+/// A folder action that touches an SFTP location: copies in either direction and new folders.
+/// Other changes on a server (delete, move, rename, touch, permissions) aren't supported.
+fn remote_action(a: &Action, backup: Option<&BackupSpec>) -> io::Result<()> {
+    let to_remote = remote::is_remote(&a.to);
+    match (a.op.as_str(), a.from.as_deref()) {
+        ("copy", Some(from)) => {
+            if let Some(spec) = backup {
+                if to_remote {
+                    remote::backup(&a.to, spec)?;
+                } else if Path::new(&a.to).is_file() {
+                    make_backup(Path::new(&a.to), spec)?;
+                }
+            }
+            match (remote::is_remote(from), to_remote) {
+                (true, false) => remote::download_recursive(from, Path::new(&a.to)),
+                (false, true) => remote::upload_recursive(Path::new(from), &a.to),
+                _ => {
+                    // Server to server: through a temporary copy on disk.
+                    let tmp = std::env::temp_dir().join(format!("comparecraft-remote-copy-{}", std::process::id()));
+                    let _ = fs::remove_dir_all(&tmp);
+                    let item = tmp.join("item");
+                    let res = remote::download_recursive(from, &item).and_then(|()| remote::upload_recursive(&item, &a.to));
+                    let _ = fs::remove_dir_all(&tmp);
+                    res
+                }
+            }
+        }
+        ("mkdir", _) if to_remote => remote::mkdir_all(&a.to),
+        (op, from) => Err(remote::unsupported(op, if to_remote { &a.to } else { from.unwrap_or_default() })),
+    }
+}
+
 pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>) -> Vec<ActionResult> {
     actions
         .iter()
@@ -1443,6 +1510,7 @@ pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>)
                 }
             };
             let res: io::Result<()> = match a.op.as_str() {
+                _ if remote::is_remote(&a.to) || a.from.as_deref().is_some_and(remote::is_remote) => remote_action(a, backup),
                 "copy" => need_from().and_then(|f| {
                     backup_target()?;
                     // Replacing a folder with a file (or vice versa) requires removal first.
@@ -1567,6 +1635,13 @@ pub struct ItemInfo {
 }
 
 pub fn item_info(p: &Path) -> ItemInfo {
+    let url = p.to_string_lossy();
+    if remote::is_remote(&url) {
+        return match remote::stat(&url) {
+            Ok(s) => ItemInfo { exists: true, dir: s.is_dir, size: s.len, modified: s.modified, mode: if s.is_dir { 0o755 } else { 0o644 } },
+            Err(_) => ItemInfo { exists: false, dir: false, size: 0, modified: None, mode: 0 },
+        };
+    }
     match fs::symlink_metadata(p) {
         Ok(m) => {
             #[cfg(unix)]

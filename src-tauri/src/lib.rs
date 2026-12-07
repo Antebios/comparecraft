@@ -10,6 +10,7 @@ pub mod hex;
 pub mod merge;
 pub mod pix;
 pub mod quick;
+pub mod remote;
 pub mod report;
 pub mod script;
 pub mod sessions;
@@ -43,9 +44,10 @@ fn take_launch_spec(state: tauri::State<Launch>) -> Option<cli::LaunchSpec> {
     state.0.lock().ok().and_then(|mut g| g.take())
 }
 
+/// Runs off the main thread: an `sftp://` path asks its server.
 #[tauri::command]
-fn path_info(path: String) -> fileio::PathInfo {
-    fileio::path_info(&path)
+async fn path_info(path: String) -> CmdResult<fileio::PathInfo> {
+    blocking(move || Ok(fileio::path_info(&path))).await
 }
 
 #[tauri::command]
@@ -322,7 +324,7 @@ struct DataUrl {
 #[tauri::command]
 async fn read_data_url(path: String) -> CmdResult<DataUrl> {
     blocking(move || {
-        let bytes = std::fs::read(&path).map_err(s)?;
+        let bytes = std::fs::read(fileio::local_path(&path).map_err(s)?).map_err(s)?;
         let ext = std::path::Path::new(&path)
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())

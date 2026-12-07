@@ -475,6 +475,22 @@ export function dirname(p: string): string {
   return /^[A-Za-z]:$/.test(t.slice(0, i)) ? t.slice(0, i + 1) : t.slice(0, i);
 }
 
+/** Whether a path is an `sftp://user@host:port/path` URL (a file or folder on an SFTP server). */
+export const isRemotePath = (p: string): boolean => /^sftp:\/\//i.test(p);
+
+/**
+ * A typed path as views keep it: an `sftp://` URL loses its password, which the engine keeps
+ * in memory for the connection, so tabs and saved sessions never hold it.
+ */
+export async function normalizePath(p: string): Promise<string> {
+  if (!isRemotePath(p)) return p;
+  try {
+    return (await api.pathInfo(p)).path;
+  } catch {
+    return p;
+  }
+}
+
 export function joinPath(root: string, rel: string): string {
   if (!rel) return root;
   const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
