@@ -43,8 +43,15 @@ export interface Rules {
   ignoreLeadingWs: boolean;
   ignoreTrailingWs: boolean;
   ignoreEmbeddedWs: boolean;
-  /** Orphan (one-sided) lines are unimportant when their content is unimportant. */
+  /** Blank lines are unimportant differences. */
   ignoreBlankLines: boolean;
+  /** Lines present on one side only are always important, whatever their text. */
+  orphansImportant?: boolean;
+  /** CRLF vs LF vs CR line endings are important differences. */
+  compareLineEndings?: boolean;
+  /** Each file's line ending ("CRLF", "LF", "CR" or "Mixed"), filled in when comparing. */
+  leftEol?: string;
+  rightEol?: string;
   /** Line alignment: standard, unaligned, Myers O(ND) or Patience Diff. */
   algorithm: "standard" | "none" | "myers" | "patience";
   /** Lines the standard alignment searches ahead for matching runs (default 2000). */

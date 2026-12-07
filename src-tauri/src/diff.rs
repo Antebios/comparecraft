@@ -34,6 +34,13 @@ pub struct Rules {
     pub use_closeness: bool,
     /// Never pair differing lines; show them as orphans instead.
     pub never_align_diffs: bool,
+    /// Lines present on one side only are always important, whatever their text.
+    pub orphans_important: bool,
+    /// Line ending differences (CRLF vs LF vs CR) are important differences.
+    pub compare_line_endings: bool,
+    /// Line ending of each file ("CRLF", "LF", "CR" or "Mixed"); used by `compare_line_endings`.
+    pub left_eol: String,
+    pub right_eol: String,
     pub replacements: Vec<Replacement>,
     #[serde(skip)]
     pub(crate) compiled: OnceLock<Vec<(regex::Regex, String)>>,
@@ -51,6 +58,10 @@ impl Default for Rules {
             skew_tolerance: 2000,
             use_closeness: true,
             never_align_diffs: false,
+            orphans_important: false,
+            compare_line_endings: false,
+            left_eol: String::new(),
+            right_eol: String::new(),
             replacements: Vec::new(),
             compiled: OnceLock::new(),
         }
@@ -73,8 +84,20 @@ impl Rules {
             skew_tolerance: self.skew_tolerance.max(1),
             use_closeness: self.use_closeness,
             never_align_diffs: self.never_align_diffs,
-            orphans_always_sig: !self.ignore_blank_lines,
+            orphans_always_sig: self.orphans_always_important(),
         }
+    }
+
+    /// Orphan lines count as important even when their text is unimportant (blank lines included).
+    fn orphans_always_important(&self) -> bool {
+        self.orphans_important || !self.ignore_blank_lines
+    }
+
+    /// Whether every paired line differs in its line ending. Files with mixed line endings
+    /// are not compared, since only the file's overall style is known.
+    fn line_endings_differ(&self) -> bool {
+        let known = |e: &str| matches!(e, "CRLF" | "LF" | "CR");
+        self.compare_line_endings && known(&self.left_eol) && known(&self.right_eol) && self.left_eol != self.right_eol
     }
 
     fn apply_replacements(&self, line: &str) -> String {
@@ -402,12 +425,14 @@ pub fn diff_lines(left: &[String], right: &[String], rules: &Rules) -> DiffResul
     let li = line_infos(left, rules);
     let ri = line_infos(right, rules);
     let pairs = align_infos(left, right, &li, &ri, rules);
-    let oas = !rules.ignore_blank_lines;
+    let oas = rules.orphans_always_important();
+    let eol_differs = rules.line_endings_differ();
     let has_reps = !rules.replacers().is_empty();
 
     let mut rows: Vec<Row> = Vec::with_capacity(pairs.len());
     for (l, r) in pairs {
         let kind = match (l, r) {
+            (Some(_), Some(_)) if eol_differs => Kind::Changed,
             (Some(a), Some(b)) => {
                 if left[a] == right[b] {
                     Kind::Same
@@ -512,6 +537,29 @@ mod tests {
         assert_eq!(r.rows[1].k, Kind::Right);
         assert_eq!(r.important, 1);
     }
+    #[test]
+    fn orphans_important_is_separate_from_blank_lines() {
+        let kinds = |r: &Rules| diff_lines(&v(&["a", "b"]), &v(&["a", "", "b"]), r).rows.iter().map(|x| x.k).collect::<Vec<_>>();
+        assert!(kinds(&Rules::default()).contains(&Kind::Unimportant));
+        let orphans = Rules { orphans_important: true, ..Rules::default() };
+        assert!(kinds(&orphans).contains(&Kind::Right));
+        // Blank lines stay unimportant settings-wise; only the orphan rule made it important.
+        assert!(orphans.ignore_blank_lines);
+    }
+
+    #[test]
+    fn compare_line_endings_marks_paired_lines() {
+        let eols = |l: &str, r: &str, on: bool| Rules { compare_line_endings: on, left_eol: l.into(), right_eol: r.into(), ..Rules::default() };
+        let res = |r: &Rules| diff_lines(&v(&["a", "b"]), &v(&["a", "b"]), r);
+        assert!(res(&eols("CRLF", "LF", false)).identical);
+        let on = res(&eols("CRLF", "LF", true));
+        assert!(on.rows.iter().all(|x| x.k == Kind::Changed));
+        assert_eq!(on.important, 1);
+        assert!(res(&eols("LF", "LF", true)).identical);
+        // Mixed files are not compared by line ending.
+        assert!(res(&eols("Mixed", "LF", true)).identical);
+    }
+
 
     #[test]
     fn aligns_similar_lines_in_block() {
