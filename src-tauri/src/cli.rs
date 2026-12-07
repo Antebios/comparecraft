@@ -88,6 +88,11 @@ Positional arguments:
   @<script> [params]  run a script without the GUI; params are %1..%9 in the
                       script (add -silent to suppress console output)
 
+Any file or folder can be a remote one on an SFTP server:
+  sftp://user:password@host:port/path   (user, password, port optional;
+                      user and password URL-escaped, e.g. @ as %40;
+                      ~/path is relative to the home folder)
+
 Options (prefix with '-' ; on Windows '/' is also accepted):
   -h, -?, -help                 show this help
   -qc[=size|crc|binary]         quick compare of two files, exit code only
@@ -245,6 +250,10 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
 }
 
 fn absolutize(p: &str, cwd: &Path) -> String {
+    // An sftp:// URL stays a URL; its password is kept in memory, not in the launch request.
+    if crate::remote::is_remote(p) {
+        return crate::remote::sanitize(p);
+    }
     let pb = PathBuf::from(p);
     let abs = if pb.is_absolute() { pb } else { cwd.join(pb) };
     std::fs::canonicalize(&abs)
@@ -266,6 +275,9 @@ pub fn stdin_to_temp() -> Result<String, String> {
 
 /// A folder, or a snapshot file standing in for one.
 fn folderish(p: &str) -> bool {
+    if crate::remote::is_remote(p) {
+        return crate::remote::is_dir(p);
+    }
     let p = Path::new(p);
     p.is_dir() || snapshot::is_snapshot(p)
 }
@@ -556,7 +568,7 @@ pub fn resolve(a: &Args, cwd: &Path) -> Outcome {
     } else {
         match paths.len() {
             0 => "home".into(),
-            1 if Path::new(&paths[0]).is_dir() => "folder".into(),
+            1 if crate::fileio::is_dir(&paths[0]) => "folder".into(),
             1 => detect_kind(&paths[0]),
             2 if folderish(&paths[0]) || folderish(&paths[1]) => {
                 if a.sync {
@@ -567,7 +579,7 @@ pub fn resolve(a: &Args, cwd: &Path) -> Outcome {
             }
             2 => {
                 let k = detect_kind(&paths[0]);
-                if Path::new(&paths[0]).exists() {
+                if crate::fileio::exists(&paths[0]) {
                     k
                 } else {
                     detect_kind(&paths[1])
@@ -701,6 +713,13 @@ fn automerge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sftp_urls_stay_urls_without_their_password() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(absolutize("sftp://me:p%40ss@cli-test.invalid:2222/a.txt", d.path()), "sftp://me@cli-test.invalid:2222/a.txt");
+        assert_eq!(absolutize("SFTP://h/~/x", d.path()), "sftp://h/~/x");
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

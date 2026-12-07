@@ -50,6 +50,12 @@ chrono = "0.4.45"
 unicode-normalization = "0.1"
 font-kit = "0.14"
 ignore = "0.4.35"
+# SFTP remote files and folders (remote.rs). Windows uses WinCNG, Linux the system OpenSSL.
+ssh2 = "0.9"
+
+# macOS has no OpenSSL to link against, so libssh2 builds its own.
+[target.'cfg(target_os = "macos")'.dependencies]
+ssh2 = { version = "0.9", features = ["vendored-openssl"] }
 
 [dev-dependencies]
 tempfile = "3"

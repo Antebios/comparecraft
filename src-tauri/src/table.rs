@@ -130,7 +130,7 @@ pub fn parse_csv(text: &str, delim: char) -> Vec<Vec<String>> {
 }
 
 fn load(path: &str, opts: &TableOptions) -> io::Result<(Vec<Vec<String>>, char)> {
-    let (text, _, _) = decode(&read_all(Path::new(path))?);
+    let (text, _, _) = decode(&read_all(&crate::fileio::local_path(path)?)?);
     let d = opts.delimiter.chars().next().unwrap_or_else(|| detect_delimiter(path, &text));
     Ok((parse_csv(&text, d), d))
 }

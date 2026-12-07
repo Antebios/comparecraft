@@ -97,6 +97,9 @@ The full **Actions** menu and context menu cover copy or move to the other side 
 permanently), rename with masks, attributes, touch, new folder, exclude, align with, compare contents,
 file reports and your own **Open With** applications. **Compare To** (F7) marks an item and switches to a
 question-mark pointer; click any other file or folder (on either side) to compare the two in a new tab.
+**Remote files (SFTP):** any path can be an `sftp://user:password@host:port/path` URL, in the path boxes or on
+the command line (`comparecraft local.txt sftp://me@host/~/remote.txt`); remote files open in every viewer and
+save back to the server, and remote folders compare and sync with local ones.
 
 </td>
 <td width="50%" valign="top">

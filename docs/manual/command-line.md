@@ -33,6 +33,7 @@ The paths you give decide what is opened:
 Some notes on how arguments are read:
 
 - Relative paths are resolved against the current directory.
+- Any file or folder can be on an SFTP server: write it as `sftp://user:password@host:port/path`, with the user name and password URL-escaped. See [Remote Files (SFTP)](remote-files.md).
 - A snapshot file (`.ccsnap`) can be used in place of either folder in a folder comparison.
 - A single argument that is not an existing file or folder, and has no path separator, is taken as the name of a saved session (see [Sessions](sessions.md)).
 - When two files are given, the viewer is chosen from the file type:

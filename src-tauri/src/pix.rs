@@ -42,7 +42,7 @@ fn format_name(f: Option<ImageFormat>) -> String {
 /// Decodes a picture file. Bitmaps without an alpha channel treat the colour of their
 /// bottom-left pixel as transparent (every pixel of exactly that colour gets alpha 0).
 pub fn load_picture(path: &str) -> Result<Picture, String> {
-    let reader = ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let reader = ImageReader::open(crate::fileio::local_path(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
     decode(reader)
 }
 
@@ -338,6 +338,9 @@ static CACHE: std::sync::Mutex<Vec<(CacheKey, std::sync::Arc<Picture>)>> = std::
 
 /// Loads a picture file through a small cache keyed by path, size and modification time.
 fn load_cached(path: &str) -> Result<std::sync::Arc<Picture>, String> {
+    // An sftp:// picture is read from its downloaded copy (cached by the remote module).
+    let local = crate::fileio::local_path(path).map_err(|e| e.to_string())?;
+    let path = &*local.to_string_lossy();
     let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let key: CacheKey = (path.to_string(), md.len(), md.modified().ok());
     if let Some((_, p)) = CACHE.lock().unwrap().iter().find(|(k, _)| *k == key) {
@@ -421,7 +424,7 @@ pub fn pix_compare(left: &str, right: &str, o: &PixOptions, left_data: Option<&s
 
 /// Decodes a picture and re-encodes it as a PNG data URL (for formats a webview cannot show).
 pub fn pix_image(path: &str) -> Result<String, String> {
-    let reader = ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let reader = ImageReader::open(crate::fileio::local_path(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
     let img = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
     let (w, h) = img.dimensions();
     Ok(data_url(&encode_png(w, h, img.as_raw())?))
