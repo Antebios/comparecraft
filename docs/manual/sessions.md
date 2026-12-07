@@ -112,6 +112,14 @@ CompareCraft can reopen the tabs you had open when you last closed it, or a save
 
 The **Manage Workspaces** dialog has the same two settings, labelled **On startup, load:** and **On exit, save as:**.
 
+## Share a session
+
+To give a session to someone else, click the **⤴** button (**Export session**) at the end of its entry on the Home view. CompareCraft saves it to a `.json` file, including its paths and settings.
+
+To add a session someone shared with you, click **Import session…** below **Saved sessions** on the Home view and choose the file. The imported session is added as a saved session. If you already have that session (for example, you imported the same file before), CompareCraft asks before replacing it. A file exported with **Tools > Export Settings…** works too; only its sessions are imported.
+
+Paths are stored as they were on the computer that exported the session, so if the folders are somewhere else on yours, open the session, change the paths and save it again.
+
 ## Move sessions to another computer
 
 Saved sessions can be included when you export your settings with **Tools > Export Settings…**, and brought back with **Tools > Import Settings…**. See [Export and Import Settings](options.md#export-and-import-settings).

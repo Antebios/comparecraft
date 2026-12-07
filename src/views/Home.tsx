@@ -1,10 +1,13 @@
-import { ask } from "../host";
+import { ask, message, open as openDialog, save as saveDialog } from "../host";
 import { createResource, createSignal, For, Show } from "solid-js";
-import { api, fmtTime, type Session, type ViewKind } from "../api";
+import { api, errText, fmtTime, type Session, type ViewKind } from "../api";
 import { PathBar } from "../components/common";
 import { settings } from "../settings";
 import { KIND_LABEL, openAuto, openSession, openTab, sessionsVersion, setSessionsVersion } from "../store";
 import { dropTarget, openDropped, type DropItem } from "../fileDrop";
+
+/** Session files are CompareCraft settings files that hold sessions only, so Import Settings reads them too. */
+const SESSION_FILE_FILTER = [{ name: "CompareCraft session", extensions: ["json"] }];
 
 const NEW_KINDS: { kind: ViewKind; icon: string; help: string }[] = [
   { kind: "folder", icon: "📁", help: "Compare two folder trees and copy, delete or sync items." },
@@ -51,6 +54,35 @@ export default function Home() {
     void refetch();
   }
 
+  /** Writes one session to a file to share with someone else. */
+  async function exportSession(s: Session): Promise<void> {
+    const path = await saveDialog({ defaultPath: `${s.name}.json`, filters: SESSION_FILE_FILTER });
+    if (!path) return;
+    try {
+      await api.exportSettings(path, null, [s.id]);
+    } catch (e) {
+      await message(`Could not export the session: ${errText(e)}`, { title: "Export Session", kind: "error" });
+    }
+  }
+
+  /** Adds the sessions in a shared session (or settings) file as saved sessions; one already here is replaced after asking. */
+  async function importSession(): Promise<void> {
+    const path = await openDialog({ filters: SESSION_FILE_FILTER });
+    if (typeof path !== "string") return;
+    try {
+      const { sessions: incoming } = await api.readSettingsFile(path);
+      if (!incoming.length) return void (await message("The file has no sessions.", { title: "Import Session" }));
+      const have = new Set((sessions() ?? []).map((x) => x.id));
+      const clash = incoming.filter((x) => have.has(x.id)).map((x) => x.name);
+      if (clash.length && !(await ask(`Replace the existing session(s) ${clash.join(", ")}?`, { title: "Import Session", kind: "warning" }))) return;
+      await api.importSessions(incoming.map((x) => ({ ...x, saved: true })), false);
+      setSessionsVersion((v) => v + 1);
+      void refetch();
+    } catch (e) {
+      await message(`Could not import the session: ${errText(e)}`, { title: "Import Session", kind: "error" });
+    }
+  }
+
   const list = (items: Session[], empty: string) => (
     <Show when={items.length} fallback={<div class="muted small">{empty}</div>}>
       <ul class="session-list">
@@ -60,6 +92,7 @@ export default function Home() {
               <span class="s-kind">{KIND_LABEL[s.kind] ?? s.kind}</span>
               <span class="s-name" onClick={() => openSession(s)}>{s.name}</span>
               <span class="s-time muted small">{fmtTime(s.modified)}</span>
+              <button class="icon-btn" title="Export this session to a file to share it" aria-label="Export session" onClick={() => void exportSession(s)}>⤴</button>
               <button class="icon-btn" title="Delete session" onClick={() => remove(s)}>✕</button>
             </li>
           )}
@@ -116,6 +149,9 @@ export default function Home() {
       <div class="home-col">
         <h2>Saved sessions</h2>
         {list(saved(), "No saved sessions yet. Use “★ Save Session” in any comparison.")}
+        <button class="link-btn session-import" title="Add the sessions from a shared session file" onClick={() => void importSession()}>
+          Import session…
+        </button>
         <h2>Recent</h2>
         {list(recent(), "Comparisons you open are listed here automatically.")}
       </div>

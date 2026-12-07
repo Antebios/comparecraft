@@ -40,8 +40,9 @@ setHost({
     window.dispatchEvent(new CustomEvent("comparecraft-test-message", { detail: { text } }));
     return "Ok";
   },
-  open: async () => null,
-  save: async () => null,
+  // A test sets window.__comparecraftDialogPath to answer the next open or save dialog.
+  open: async () => ((window as Window & { __comparecraftDialogPath?: string }).__comparecraftDialogPath ?? null) as never,
+  save: async () => (window as Window & { __comparecraftDialogPath?: string }).__comparecraftDialogPath ?? null,
   readText: async () => "",
   writeText: async (text: string) => { (window as unknown as { clipboardText?: string }).clipboardText = text; },
   openUrl: async () => {},
