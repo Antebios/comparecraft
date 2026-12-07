@@ -671,6 +671,30 @@ button.link {
 .tx {
   white-space: pre;
 }
+/* View > Visible Whitespace: markers are drawn over the real characters, so widths and copied text don't change. */
+.ws-sp,
+.ws-tab {
+  position: relative;
+}
+.ws-sp::before,
+.ws-tab::before {
+  position: absolute;
+  left: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+.ws-sp::before {
+  content: "·";
+}
+.ws-tab::before {
+  content: "→";
+}
+.ws-eol::before {
+  content: attr(data-eol);
+  margin-left: 2px;
+  font-size: 0.75em;
+  color: var(--muted);
+}
 .trow.filler,
 .mcell.filler,
 .tcell.filler {

@@ -120,8 +120,28 @@ export function useViewport(el: () => HTMLElement | undefined) {
   return { height, scrollTop, setScrollTop, range };
 }
 
-/** Renders a line with highlighted UTF-16 ranges. */
-export function Highlighted(props: { text: string; spans?: [number, number][]; cls: string }) {
+/** CSS classes that draw a visible-whitespace marker over each space and tab. */
+const WS_CLASS: Readonly<Record<string, string>> = { " ": "ws-sp", "\t": "ws-tab" };
+
+/** Text with each space and tab wrapped in a marker span; the characters themselves are unchanged. */
+function withWhitespace(text: string): JSX.Element {
+  // "a b\tc" -> ["a", " ", "b", "\t", "c"]: each space or tab on its own, other runs kept together.
+  const parts: string[] = [];
+  for (const c of text) {
+    const last = parts.length - 1;
+    if (c in WS_CLASS || last < 0 || parts[last] in WS_CLASS) parts.push(c);
+    else parts[last] += c;
+  }
+  return parts.map((p) => (p in WS_CLASS ? <span class={WS_CLASS[p]}>{p}</span> : p));
+}
+
+/** A line's end-of-line marker for Visible Whitespace, e.g. "CRLF"; drawn by CSS so copying skips it. */
+export function EolMark(props: { eol: string }): JSX.Element {
+  return <span class="ws-eol" data-eol={props.eol} aria-hidden="true" />;
+}
+
+/** Renders a line with highlighted UTF-16 ranges; `ws` marks spaces and tabs (View > Visible Whitespace). */
+export function Highlighted(props: { text: string; spans?: [number, number][]; cls: string; ws?: boolean }) {
   const parts = () => {
     const t = props.text;
     const sp = props.spans;
@@ -136,19 +156,34 @@ export function Highlighted(props: { text: string; spans?: [number, number][]; c
     if (pos < t.length) out.push({ s: t.slice(pos), h: false });
     return out;
   };
-  return <>{parts().map((p) => (p.h ? <span class={props.cls}>{p.s}</span> : p.s))}</>;
+  const show = (s: string): JSX.Element => (props.ws ? withWhitespace(s) : s);
+  return <>{parts().map((p) => (p.h ? <span class={props.cls}>{show(p.s)}</span> : show(p.s)))}</>;
 }
 
-/** `Highlighted` split into one block per visual line at the UTF-16 offsets in `starts`. */
-export function WrappedText(props: { text: string; starts: number[]; spans?: [number, number][]; cls: string }) {
+/**
+ * `Highlighted` split into one block per visual line at the UTF-16 offsets in `starts`.
+ * `eol` is a line-ending marker drawn after the text, at the end of the last visual line.
+ */
+export function WrappedText(props: { text: string; starts: number[]; spans?: [number, number][]; cls: string; ws?: boolean; eol?: string }) {
   return (
-    <Show when={props.starts.length > 1} fallback={<Highlighted text={props.text} spans={props.spans} cls={props.cls} />}>
+    <Show
+      when={props.starts.length > 1}
+      fallback={
+        <>
+          <Highlighted text={props.text} spans={props.spans} cls={props.cls} ws={props.ws} />
+          <Show when={props.eol}>{(eol) => <EolMark eol={eol()} />}</Show>
+        </>
+      }
+    >
       <Index each={props.starts}>
         {(start, i) => {
           const end = () => props.starts[i + 1] ?? props.text.length;
           return (
             <span class="seg">
-              <Highlighted text={props.text.slice(start(), end())} spans={clipSpans(props.spans, start(), end())} cls={props.cls} />
+              <Highlighted text={props.text.slice(start(), end())} spans={clipSpans(props.spans, start(), end())} cls={props.cls} ws={props.ws} />
+              <Show when={props.eol && i === props.starts.length - 1}>
+                <EolMark eol={props.eol!} />
+              </Show>
             </span>
           );
         }}
