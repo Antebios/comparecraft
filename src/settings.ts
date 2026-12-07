@@ -76,7 +76,8 @@ export interface Settings {
   // Open With
   openWith: OpenWithApp[];
   // Tweaks
-  escClosesFileViews: boolean;
+  /** Esc closes the active tab and returns to the tab that opened it. */
+  escClosesViews: boolean;
   showHints: boolean;
   columnLine: number;
   extraLineSpacing: number;
@@ -132,7 +133,7 @@ export const DEFAULT_SETTINGS: Settings = {
   useTrash: true,
   keymap: {},
   openWith: [],
-  escClosesFileViews: false,
+  escClosesViews: true,
   showHints: true,
   columnLine: 0,
   extraLineSpacing: 0,

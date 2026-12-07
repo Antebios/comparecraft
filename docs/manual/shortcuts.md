@@ -24,6 +24,7 @@ In the VS Code extension, a focused CompareCraft tab handles the shortcuts of it
 | Session > Clear Session | `Shift+Ctrl+C` |
 | Session > *(view name)* Info, for example Folder Compare Info | `Ctrl+I` |
 | Session > Close Tab | `Ctrl+W` |
+| Close the current view and return to the view that opened it ([option](options.md)) | `Esc` |
 | Session > Exit | `Ctrl+Q` |
 | Tools > Options… (macOS only) | `Ctrl+,` |
 | Help > CompareCraft Help | `F1` |

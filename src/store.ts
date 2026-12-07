@@ -24,6 +24,8 @@ export interface Tab {
   filters?: string | null;
   /** Transient completion receiver for a file opened from a folder row. */
   onComparison?: ComparisonListener;
+  /** The tab this one was opened from (a folder row, a subfolder); closing returns to it. */
+  opener?: string;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -79,8 +81,11 @@ export function closeTab(id: string) {
   setState(produce((s) => {
     const i = s.tabs.findIndex((t) => t.id === id);
     if (i < 0) return;
+    const opener = s.tabs[i].opener;
     s.tabs.splice(i, 1);
-    if (s.active === id) s.active = s.tabs[Math.max(0, i - 1)]?.id ?? "home";
+    if (s.active !== id) return;
+    // Back to the view that opened this one while it is still open, else the neighbouring tab.
+    s.active = (opener && s.tabs.some((t) => t.id === opener) ? opener : s.tabs[Math.max(0, i - 1)]?.id) ?? "home";
   }));
   if (state.tabs.length === 0 && settings.tabSingleCloseWindow) void getCurrentWindow().close();
 }
@@ -222,7 +227,8 @@ export async function openAuto(paths: string[], forceKind?: ViewKind, onComparis
       else kind = (["text", "hex", "table", "picture"].includes(first.kind) ? first.kind : "text") as ViewKind;
     }
   }
-  return openTab({ kind, paths, onComparison });
+  const opener = state.active !== "home" ? state.active : undefined;
+  return openTab({ kind, paths, onComparison, opener });
 }
 
 export async function openSpec(spec: LaunchSpec) {
