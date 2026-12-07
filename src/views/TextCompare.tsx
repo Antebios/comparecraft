@@ -1,6 +1,6 @@
 import { ask, emit, isEmbedded, listen, open as openDialog, save as saveDialog, readText, writeText } from "../host";
 import { settings } from "../settings";
-import { batch, createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { api, basename, defaultRules, errText, fmtSize, fmtTime, type DiffResult, type Row, type Rules, type TextFile } from "../api";
 import { Btn, editorRowHeight, Highlighted, Modal, PathBar, useViewport, WrappedText } from "../components/common";
 import { fixedLayout, layoutRange, PROBE, rowLayout, useWrapMetrics, wrapper } from "../wrap";
@@ -10,7 +10,7 @@ import { showContextMenu } from "../components/ContextMenu";
 import { externalCommands, shellWords } from "../components/external";
 import FindBar from "../components/FindBar";
 import { promptText } from "../components/Prompt";
-import { displayKeys, registerCommands, type Command, type MenuRef } from "../commands";
+import { dispatchKey, displayKeys, registerCommands, type Command, type MenuRef } from "../commands";
 import { openTab, persistSession, reportComparison, updateTab, type Tab } from "../store";
 import { textStatus, type ComparisonStatus } from "../comparisonStatus";
 import { textInfo } from "../components/InfoDialog";
@@ -25,6 +25,10 @@ type Cut = { l: number; r: number };
 
 const other = (s: Side): Side => (s === 0 ? 1 : 0);
 const keyOf = (s: Side) => (s === 0 ? "l" : "r") as "l" | "r";
+/** Ctrl/Alt keys that edit text inside the line editor rather than run an app shortcut. */
+const LINE_EDIT_KEYS: ReadonlySet<string> = new Set(["a", "c", "v", "x", "z", "y", "arrowleft", "arrowright", "backspace", "delete", "home", "end", "control", "alt", "meta", "shift"]);
+/** Pause after a keystroke before the edited line is recompared. */
+const LIVE_DIFF_DELAY_MS = 150;
 const splitLines = (t: string) => {
   const a = t.split(/\r\n|\n|\r/);
   if (a.length > 1 && a[a.length - 1] === "") a.pop();
@@ -131,7 +135,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const [alignFrom, setAlignFrom] = createSignal<{ side: Side; line: number } | null>(null);
   const [ignoredKeys, setIgnoredKeys] = createSignal<Set<string>>(new Set());
   const [replacing, setReplacing] = createSignal<{ from: string; to: string } | null>(null);
-  const [editing, setEditing] = createSignal<{ ri: number; side: Side } | null>(null);
+  const [editing, setEditing] = createSignal<{ ri: number; side: Side; initial?: string; caret?: number } | null>(null);
   const [showRules, setShowRules] = createSignal(false);
   const [editAll, setEditAll] = createSignal<Side | null>(null);
   const [backup, setBackup] = createSignal(settings.backupOnSave);
@@ -240,7 +244,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         }
         const res = applyIgnored(await diffSegments(l, r, rules(), cuts()), l, r);
         if (t === token) {
-          setResult(res);
+          setResultKeepingEditor(res);
           publish(textStatus(res));
           if (goFirst && res.hunks.length) {
             goFirst = false;
@@ -742,23 +746,200 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     copyRows(to, hk.start, hk.end - 1);
   }
 
-  function commitEdit(text: string) {
+  /** Character offset of the last plain click, so typing inserts where the user clicked. */
+  let caretHint: { ri: number; side: Side; offset: number } | null = null;
+
+  /** Typing with a caret line starts editing it right away, inserting the character at the click point. */
+  function typeToEdit(e: KeyboardEvent) {
+    if (!props.active || e.defaultPrevented || e.isComposing || editing()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    // A user-defined plain-key shortcut still wins over type-to-edit.
+    if (dispatchKey(e, tab().id)) return;
+    const t = e.target as HTMLElement | null;
+    // Keep native keyboard behavior for controls; Space on a toolbar button must not edit the caret line.
+    if (t?.closest("input, textarea, select, button, a, [contenteditable], [role='button']")) return;
+    if (document.querySelector(".modal-backdrop, .ctx-menu")) return;
+    const s = selSide();
+    const ri = selRow();
+    const row = result()?.rows[ri];
+    if (!row || hasLineSel() || readOnly(s)) return;
+    const li = row[keyOf(s)];
+    const text = li !== undefined ? lines(s)[li] ?? "" : "";
+    const hint = caretHint && caretHint.ri === ri && caretHint.side === s ? caretHint : null;
+    const at = Math.min(hint?.offset ?? text.length, text.length);
+    e.preventDefault();
+    const initial = text.slice(0, at) + e.key + text.slice(at);
+    setEditing({ ri, side: s, initial, caret: at + 1 });
+    scheduleLive(initial);
+  }
+  document.addEventListener("keydown", typeToEdit);
+  onCleanup(() => document.removeEventListener("keydown", typeToEdit));
+
+  /** Ends in-place editing, keeping the text; returns whether the side changed (and is being recompared). */
+  function commitEdit(text: string): boolean {
     const ed = editing();
     setEditing(null);
+    clearTimeout(liveTimer);
+    const lv = live;
+    live = null;
     const res = result();
-    if (!ed || !res) return;
+    if (!ed || !res) return false;
     const row = res.rows[ed.ri];
-    const key = ed.side === 0 ? "l" : "r";
+    const key = keyOf(ed.side);
+    if (lv && lv.side === ed.side && row[key] === lv.line && !/[\r\n]/.test(text)) {
+      // Typing already applied the line (live preview): keep its undo entry, or drop it when the
+      // line ends up unchanged.
+      if (text === lv.orig) {
+        dropLiveSnapshot();
+        return false;
+      }
+      if (lines(ed.side)[lv.line] !== text) {
+        const arr = [...lines(ed.side)];
+        arr[lv.line] = text;
+        editLines(ed.side, arr);
+      }
+      recompute(true);
+      return true;
+    }
+    if (lv) dropLiveSnapshot();
     const arr = [...lines(ed.side)];
     const newLines = text.split(/\r\n|\n|\r/);
     snapshot();
     if (row[key] !== undefined) {
-      if (arr[row[key]!] === text) return void history.pop();
+      if (arr[row[key]!] === text) return void history.pop(), false;
       arr.splice(row[key]!, 1, ...newLines);
     } else arr.splice(insertionPoint(ed.side, ed.ri), 0, ...newLines);
     editLines(ed.side, arr);
     recompute(true);
+    return true;
   }
+
+  /**
+   * Live preview of the line being edited: typing replaces the line and recompares after a short pause,
+   * so the diff colours follow the edit. One undo entry covers the whole edit; Escape reverts it.
+   */
+  let live: { side: Side; line: number; orig: string } | null = null;
+  let liveTimer: number | undefined;
+  /** The open line editor, so a recompare can carry its text and cursor to the line's new row. */
+  let editInput: HTMLInputElement | undefined;
+  /** Set while a recompare moves the editor to another row: the old input's blur is not a commit. */
+  let movingEditor = false;
+  onCleanup(() => clearTimeout(liveTimer));
+
+  function scheduleLive(text: string) {
+    clearTimeout(liveTimer);
+    liveTimer = window.setTimeout(() => applyLive(text), LIVE_DIFF_DELAY_MS);
+  }
+  function applyLive(text: string) {
+    const ed = editing();
+    if (!ed) return;
+    const line = result()?.rows[ed.ri]?.[keyOf(ed.side)];
+    // A gap row has no line to replace; it is inserted when the edit ends.
+    if (line === undefined || /[\r\n]/.test(text)) return;
+    if (live && (live.side !== ed.side || live.line !== line)) return;
+    const cur = lines(ed.side)[line] ?? "";
+    if (cur === text) return;
+    if (!live) {
+      live = { side: ed.side, line, orig: cur };
+      snapshot();
+    }
+    const arr = [...lines(ed.side)];
+    arr[line] = text;
+    editLines(ed.side, arr);
+    recompute(true);
+  }
+  /** Reverts a live-previewed edit to the state before it, without a redo entry. */
+  function dropLiveSnapshot() {
+    const s = history.pop();
+    if (!s) return;
+    batch(() => {
+      setL(s.l);
+      setR(s.r);
+      setDirty([s.d[0] || s.b[0] !== base[0], s.d[1] || s.b[1] !== base[1]]);
+    });
+    recompute(true);
+  }
+  /** Escape in the line editor: closes it and puts back the line as it was before the edit. */
+  function cancelEdit() {
+    clearTimeout(liveTimer);
+    const lv = live;
+    live = null;
+    setEditing(null);
+    if (lv) dropLiveSnapshot();
+  }
+  /** Sets a new comparison result, moving an open line editor to the row that now shows its line. */
+  function setResultKeepingEditor(res: DiffResult) {
+    const ed = editing();
+    const line = ed ? result()?.rows[ed.ri]?.[keyOf(ed.side)] : undefined;
+    if (!ed || line === undefined) return void setResult(res);
+    const ri = res.rows.findIndex((r) => r[keyOf(ed.side)] === line);
+    if (ri < 0) {
+      setResult(res);
+      return void setEditing(null);
+    }
+    if (ri === ed.ri) return void setResult(res);
+    const input = editInput;
+    movingEditor = true;
+    try {
+      batch(() => {
+        setResult(res);
+        setSelRow(ri);
+        setEditing({ ri, side: ed.side, initial: input?.value ?? ed.initial, caret: input?.selectionStart ?? ed.caret });
+      });
+    } finally {
+      movingEditor = false;
+    }
+  }
+
+  /** Whether a key pressed in the line editor is an app shortcut rather than text editing. */
+  const isShortcut = (e: KeyboardEvent): boolean => {
+    if (/^F\d+$/.test(e.key)) return true;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) return false;
+    // AltGr (reported as Ctrl+Alt) and macOS Option type characters such as "@" or "€": those are text.
+    if (e.key.length === 1 && !/^[a-z0-9]$/i.test(e.key)) return false;
+    // Alt with a letter or digit (Alt+Z Word Wrap…) is never a text-editing key.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1) return true;
+    return !LINE_EDIT_KEYS.has(e.key.toLowerCase());
+  };
+
+  /** Line to open in the editor once the comparison that follows an edit arrives (rows may realign). */
+  let pendingEdit: { side: Side; line: number; caret: number } | null = null;
+
+  /** Selects the row showing a side's line and opens it in the editor; false if that line is not shown. */
+  function editLine(side: Side, line: number, caret: number): boolean {
+    const ri = result()?.rows.findIndex((r) => r[keyOf(side)] === line) ?? -1;
+    if (ri < 0 || !visible().includes(ri)) return false;
+    selectRow(ri, side);
+    setEditing({ ri, side, caret });
+    return true;
+  }
+
+  /** Up/Down while editing: keeps the line and edits the line above or below at the same column. */
+  function editNeighbour(dir: 1 | -1, input: HTMLInputElement) {
+    const ed = editing();
+    if (!ed) return;
+    const line = result()?.rows[ed.ri]?.[keyOf(ed.side)];
+    const caret = input.selectionStart ?? input.value.length;
+    const changed = commitEdit(input.value);
+    // A gap row has no line number: after keeping its text, just move the selection.
+    if (line === undefined) return moveSel(dir);
+    const target = line + dir;
+    if (target < 0 || target >= lines(ed.side).length) return;
+    if (changed) pendingEdit = { side: ed.side, line: target, caret };
+    else editLine(ed.side, target, caret);
+  }
+
+  createEffect(
+    on(
+      result,
+      () => {
+        const p = pendingEdit;
+        pendingEdit = null;
+        if (p) editLine(p.side, p.line, p.caret);
+      },
+      { defer: true },
+    ),
+  );
 
   /** Deletes the selected lines (or the caret line) on the selected side. */
   function deleteLine() {
@@ -1420,6 +1601,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
               const idx = () => row()[key];
               const k = () => kindOf(row());
               const isEditing = () => editing()?.ri === item().ri && editing()?.side === s;
+              /** Whether the current left-button press on this row's text should open the editor on release. */
+              let pressEdit = false;
               /**
                * Gutter copy button, as in the reference editor: on the first row of
                * each difference section, or (with a line selection) on the first
@@ -1453,11 +1636,17 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
                   }}
                   onMouseDown={(e) => {
                     const ri = item().ri;
+                    pendingEdit = null;
                     // Keep a line selection for its context menu.
                     if (e.button === 2 && s === selSide() && inSel(ri)) return;
                     setTextSel(null);
                     const from = alignFrom();
                     if (from && from.side !== s && idx() !== undefined) return completeAlign(from, { side: s, line: idx()! });
+                    // Presses inside the open editor move its own cursor.
+                    if ((e.target as HTMLElement).closest(".line-edit")) return void (pressEdit = false);
+                    // The gutter and line number only select, so line commands (Del, Shift+Down…) stay one click away.
+                    pressEdit = e.button === 0 && !e.shiftKey && !from && !readOnly(s) && !(e.target as HTMLElement).closest(".gut, .ln");
+                    if (e.button === 0 && !e.shiftKey) caretHint = { ri, side: s, offset: colAt(s, ri, e.clientX, e.clientY) };
                     if (e.shiftKey && selRow() >= 0 && s === selSide()) {
                       e.preventDefault();
                       if (selAnchor() < 0) setSelAnchor(selRow());
@@ -1472,7 +1661,20 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
                     });
                     if (e.button === 0 && !(e.target as HTMLElement).closest("input")) startDrag(s, e);
                   }}
-                  onDblClick={() => !readOnly(s) && setEditing({ ri: item().ri, side: s })}
+                  onDblClick={(e) => !readOnly(s) && setEditing({ ri: item().ri, side: s, caret: colAt(s, item().ri, e.clientX, e.clientY) })}
+                  onMouseUp={() => {
+                    // Edit on release rather than on click: keeping the previous line's edit re-renders rows
+                    // between press and release, and the browser then drops the click.
+                    if (!pressEdit) return;
+                    pressEdit = false;
+                    // A text drag (tracked by startDrag, or the browser's own selection, such as the word
+                    // selection of a double-click) is not an edit click.
+                    const sel = window.getSelection();
+                    if (textSel() || (sel && !sel.isCollapsed)) return;
+                    const ri = item().ri;
+                    const offset = caretHint?.ri === ri && caretHint.side === s ? caretHint.offset : undefined;
+                    setEditing({ ri, side: s, caret: offset });
+                  }}
                   onContextMenu={(e) => showContextMenu(e, tab().id, paneMenu(s))}
                 >
                   <span
@@ -1523,14 +1725,30 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
                   >
                     <input
                       class="line-edit"
-                      value={idx() !== undefined ? lines(s)[idx()!] : ""}
-                      ref={(el) => setTimeout(() => el.focus())}
+                      // Read once: live preview rewrites the line while it is typed, which must not reset the input.
+                      value={untrack(() => editing()?.initial ?? (idx() !== undefined ? lines(s)[idx()!] : ""))}
+                      ref={(el) => {
+                        editInput = el;
+                        queueMicrotask(() => {
+                          el.focus();
+                          const c = editing()?.caret ?? el.value.length;
+                          el.setSelectionRange(c, c);
+                        });
+                      }}
+                      onInput={(e) => scheduleLive(e.currentTarget.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") commitEdit(e.currentTarget.value);
-                        if (e.key === "Escape") setEditing(null);
+                        if (e.key === "Escape") cancelEdit();
+                        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                          e.preventDefault();
+                          editNeighbour(e.key === "ArrowUp" ? -1 : 1, e.currentTarget);
+                        }
+                        // A shortcut (Ctrl+R, Ctrl+S, F5…) keeps the edit and then runs as usual, since a single
+                        // click opens the editor; text-editing keys stay in the editor.
+                        if (isShortcut(e)) return void commitEdit(e.currentTarget.value);
                         e.stopPropagation();
                       }}
-                      onBlur={(e) => editing() && commitEdit(e.currentTarget.value)}
+                      onBlur={(e) => !movingEditor && e.currentTarget === editInput && editing() && commitEdit(e.currentTarget.value)}
                     />
                   </Show>
                 </div>
@@ -1649,7 +1867,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         <Pane side={1} />
       </div>
       <div class="details" classList={{ wrapped: wordWrap() }}>
-        <Show when={selRowData()} fallback={<div class="muted">Select a line to see details. Double-click a line to edit it.</div>}>
+        <Show when={selRowData()} fallback={<div class="muted">Select a line to see details. Click a line's text to edit it, or its line number to select it.</div>}>
           {(row) => (
             <>
               <div class="dline">

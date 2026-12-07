@@ -21,7 +21,7 @@ If one of the files contains binary data, a banner says "One of the files looks 
 - The **path bars**. Each shows the file path, a **💾** button to save that side, a **RO** badge if the file is read-only, and a **●** badge when the side has unsaved changes. Below the path, a line shows the file size, modification time, encoding (with "BOM" if the file has a byte order mark) and line ending style.
 - The **difference map** at the far left: a narrow strip that shows where differences occur among the displayed lines. A bordered, translucent highlight shows the area currently visible in the text panes. Click a difference mark to select and jump to that section, or click empty space in the strip to center that location in both panes.
 - The **two text panes**, each with a gutter, line numbers and the text.
-- The **details pane** at the bottom, which shows the selected line from both sides, one above the other, so you can see small differences in long lines. Until you select a line it says "Select a line to see details. Double-click a line to edit it."
+- The **details pane** at the bottom, which shows the selected line from both sides, one above the other, so you can see small differences in long lines. Until you select a line it says "Select a line to see details. Click a line's text to edit it, or its line number to select it."
 - The **status bar**, which summarizes the result: "Files are identical", "Only unimportant differences (N sections)" or "N difference sections, M unimportant".
 
 ## Read the differences
@@ -109,7 +109,7 @@ Dragging past the top or bottom of the pane scrolls it.
 
 ## Select lines
 
-- Click a line to select it and make its pane the current side.
+- Click a line number to select the line and make its pane the current side. Clicking a line's text selects it too and opens it for editing (see [Edit the text](#edit-the-text)).
 - Drag across lines to select text; the lines it covers are selected too.
 - `Shift`+click, or `Shift+Up` and `Shift+Down`, extends the selection to a range of lines.
 - **Edit > Select Section** (`Ctrl+D`) selects every line of the current difference section.
@@ -118,7 +118,8 @@ Dragging past the top or bottom of the pane scrolls it.
 
 Both sides can be edited, unless a file is read-only:
 
-- Double-click a line, or select it and press `F2` (**Edit > Edit Line**), to edit it in place. Press `Enter` to accept the change or `Esc` to cancel.
+- Click a line's text to edit it in place, with the cursor where you clicked. `Up` and `Down` keep the change and move the cursor to the line above or below, and clicking another line keeps it too. Press `Enter` to accept the change or `Esc` to cancel it. While you type, the comparison updates after a short pause, so the line's difference colors and alignment follow your edit; `Esc` puts the line back as it was, and one **Undo** reverts an accepted edit.
+- Click a line number to select the line without editing it, for example to delete it or extend the selection with `Shift+Down`. Typing then opens the line for editing with the character added at its end. `F2` (**Edit > Edit Line**) opens the selected line in the editor.
 - **+ Line** (`Ctrl+Enter`, **Edit > Insert Line After**) inserts an empty line after the selected line. **Edit > Insert Line Before** (`Shift+Ctrl+Enter`) inserts one before it.
 - **− Line** (`Del`, **Edit > Delete**) deletes the selected lines.
 - **Edit > Cut** (`Ctrl+X`), **Copy** (`Ctrl+C`) and **Paste** (`Ctrl+V`) work on the selected lines.
