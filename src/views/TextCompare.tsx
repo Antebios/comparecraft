@@ -159,6 +159,15 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const vp = useViewport(() => paneL);
   const wordWrap = () => (tab().options.wordWrap as boolean | undefined) ?? settings.textWordWrap;
   const toggleWordWrap = () => updateTab(tab().id, { options: { ...tab().options, wordWrap: !wordWrap() } });
+  /** View > Visible Whitespace: draws spaces, tabs and line endings. Remembered per tab. */
+  const visibleWs = () => (tab().options.visibleWhitespace as boolean | undefined) ?? false;
+  const toggleVisibleWs = () => updateTab(tab().id, { options: { ...tab().options, visibleWhitespace: !visibleWs() } });
+  /** The end-of-line marker for line `i` of side `s` ("CRLF", "LF", "CR", "¶" when mixed), or "" for a last line without a line break. */
+  const eolMark = (s: Side, i: number): string => {
+    const m = meta()[s];
+    if (i === lines(s).length - 1 && m && !m.finalNewline) return "";
+    return !m?.eol || m.eol === "Mixed" ? "¶" : m.eol;
+  };
   const metrics = [useWrapMetrics(() => rulerL), useWrapMetrics(() => rulerR)];
   const wrapOf = (s: Side) =>
     createMemo(() => {
@@ -1262,6 +1271,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     filterCmd("context", "Show Context"),
     filterCmd("same", "Show Same"),
     { id: "word-wrap", menu: "View", group: "wrap", label: "Word Wrap", keys: "Alt+Z", checked: wordWrap, run: toggleWordWrap },
+    { id: "visible-ws", menu: "View", group: "wrap", label: "Visible Whitespace", checked: visibleWs, run: toggleVisibleWs },
     { id: "ignore-unimp", menu: "View", group: "rules", label: "Ignore Unimportant Differences", checked: ignoreUnimportant, run: () => setIgnoreUnimportant(!ignoreUnimportant()) },
   ]);
   const k = (id: string) => {
@@ -1516,6 +1526,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
                             starts={wraps[s]()(lines(s)[idx()!])}
                             spans={k() === "same" ? undefined : row()[spansKey]}
                             cls={row().k === "unimportant" ? "hl-u" : "hl"}
+                            ws={visibleWs()}
+                            eol={visibleWs() ? eolMark(s, idx()!) : undefined}
                           />
                         )}
                       </span>
@@ -1579,6 +1591,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
           ≈ Ignore unimportant
         </Btn>
         <Btn title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>↵ Wrap</Btn>
+        <Btn title="Show spaces, tabs and line endings" active={visibleWs()} onClick={toggleVisibleWs}>· Whitespace</Btn>
         <Btn title="Comparison rules" onClick={() => setShowRules(!showRules())} active={showRules()}>⚙ Rules</Btn>
         <span class="sep" />
         <Btn title="Swap sides" onClick={swap}>⇄ Swap</Btn>

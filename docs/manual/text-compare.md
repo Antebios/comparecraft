@@ -60,6 +60,12 @@ Long lines wrap at word boundaries to fit the panes, so you can read them withou
 
 Click **↵ Wrap** on the toolbar, choose **View > Word Wrap** or press `Alt+Z` to turn wrapping on or off for the current tab. The choice is saved with the session. New comparisons use **Word wrap long lines** on the [Text Editing page of the Options](options.md#text-editing), which is on by default. In the VS Code extension, new comparisons wrap when VS Code's **Editor: Word Wrap** (`editor.wordWrap`) setting is on.
 
+## Show whitespace
+
+Click **· Whitespace** on the toolbar or choose **View > Visible Whitespace** to see the characters you otherwise can't: each space is drawn as `·`, each tab as `→`, and the end of each line as that file's line ending (`CRLF`, `LF` or `CR`, or `¶` for a file with mixed line endings). The last line of a file that doesn't end with a line break has no marker. With wrapping on, the marker is at the end of the line's last row.
+
+The markers are only drawn on screen: the text you copy and the file you save are unchanged, and lines keep their width. Visible whitespace is off by default, and the choice is saved with the session.
+
 ## Move between differences
 
 - Click **▼ Next** or press `Ctrl+N` to go to the next difference section. Click **▲ Prev** or press `Ctrl+P` to go to the previous one. (**Search > Next Difference Section** and **Search > Previous Difference Section**.)

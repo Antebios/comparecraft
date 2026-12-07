@@ -71,8 +71,9 @@ Differences are classified as **important** (red) or **unimportant** (blue): lea
 whitespace, case, orphan lines, text **replacements** and sections you mark as **Ignored**. Gutter arrows
 copy a section (or the selected lines) to the other side in one click. **Align With** and **Isolate**
 fix up the alignment by hand. Edit inline, cut, copy and paste lines, compare a selection to the
-clipboard, undo, and save each side on its own or both together. Saves keep the original encoding, BOM
-and line endings, and write `.bak` backups.
+clipboard, undo, and save each side on its own or both together. **View › Visible Whitespace** shows
+spaces, tabs and each file's line endings. Saves keep the original encoding, BOM and line endings, and
+write `.bak` backups.
 
 </td>
 <td width="50%" valign="top">
