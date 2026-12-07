@@ -23,6 +23,9 @@ type Filter = "all" | "diffs" | "context" | "same";
 /** A manual alignment boundary: left line `l` and right line `r` start a new aligned segment. */
 type Cut = { l: number; r: number };
 
+/** Combined size above which binary files wait for "Compare as text anyway" (1 MiB). */
+const BINARY_TEXT_LIMIT = 1 << 20;
+
 const other = (s: Side): Side => (s === 0 ? 1 : 0);
 const keyOf = (s: Side) => (s === 0 ? "l" : "r") as "l" | "r";
 const splitLines = (t: string) => {
@@ -176,6 +179,12 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const readOnly = (s: Side) => !!tab().readOnly?.[s] || !!meta()[s]?.readOnly;
   const loadSeq: [number, number] = [0, 0];
 
+  const isBinary = () => !!(meta()[0]?.binary || meta()[1]?.binary);
+  /** "Compare as text anyway" was chosen for the binary files now loaded. */
+  const [textAnyway, setTextAnyway] = createSignal(false);
+  /** Large binary files aren't diffed as text until asked: it can take minutes and shows nothing useful. */
+  const binaryHeld = () => isBinary() && !textAnyway() && (meta()[0]?.size ?? 0) + (meta()[1]?.size ?? 0) > BINARY_TEXT_LIMIT;
+
   async function loadSide(s: Side, path: string, content?: string[]) {
     const seq = ++loadSeq[s];
     token++;
@@ -199,6 +208,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     // Update from the latest state after the await; both sides may load concurrently.
     batch(() => {
       setCuts([]);
+      // The old result describes the old file: drop it so the status says "Comparing…", not a stale verdict.
+      setResult(null);
+      setTextAnyway(false);
       if (!content) setLines(s, file?.lines ?? []);
       const m = [...meta()] as [TextFile | null, TextFile | null];
       m[s] = file;
@@ -236,6 +248,10 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
           setResult(null);
           setMessage(error);
           publish({ status: "error", error });
+          return;
+        }
+        if (binaryHeld()) {
+          setResult(null);
           return;
         }
         const res = applyIgnored(await diffSegments(l, r, rules(), cuts()), l, r);
@@ -1271,7 +1287,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
 
   const status = createMemo(() => {
     const r = result();
-    if (!r) return busy() ? "Comparing…" : "";
+    if (!r) return busy() ? "Comparing…" : binaryHeld() ? "Binary files are not compared as text" : "";
     const imp = r.important;
     const unimp = r.unimportant;
     if (r.identical) return "Files are identical";
@@ -1542,7 +1558,6 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     );
   };
 
-  const isBinary = () => meta()[0]?.binary || meta()[1]?.binary;
 
   return (
     <div
@@ -1607,6 +1622,10 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         <div class="banner">
           One of the files looks binary.{" "}
           <button class="link" onClick={() => openTab({ kind: "hex", paths: [...tab().paths] })}>Open in Hex Compare</button>
+          <Show when={binaryHeld()}>
+            {" · "}
+            <button class="link" onClick={() => { setTextAnyway(true); recompute(true); }}>Compare as text anyway</button>
+          </Show>
         </div>
       </Show>
       <div class="paths two">
