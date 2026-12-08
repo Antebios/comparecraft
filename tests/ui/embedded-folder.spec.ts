@@ -131,7 +131,7 @@ test("embedded drops take VS Code URIs, refuse files on a folder view and explai
 test("embedded folder hides deferred commands, nested external apps, shortcuts and snapshot settings", async ({ page }) => {
   await openFolder(page);
   await expect(page.getByText("Folder comparison reads saved files on disk.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Copy|Delete|Synchronize/ })).toHaveCount(0);
+  await expect(page.locator(".toolbar").getByRole("button", { name: /Copy|Delete|Synchronize/ })).toHaveCount(0);
   await page.locator(".frow").click({ button: "right" });
   await expect(page.locator(".ctx-menu").getByText(/Copy to|Move to|Delete|Rename|Attributes|Touch|New Folder|Report|Synchronize/)).toHaveCount(0);
   await page.locator(".ctx-menu").getByText("Open With", { exact: true }).hover();

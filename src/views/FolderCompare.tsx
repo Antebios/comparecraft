@@ -27,7 +27,8 @@ import type { ComparisonListener } from "../comparisonStatus";
 import { showContextMenu } from "../components/ContextMenu";
 import { externalCommands, shellWords, sideOf } from "../components/external";
 import { promptText } from "../components/Prompt";
-import { displayKeys, isEnabled, IS_MAC, registerCommands, type Command, type MenuRef } from "../commands";
+import { displayKeys, isEnabled, IS_MAC, registerCommands, type Command, type MenuEntry, type MenuRef } from "../commands";
+import { SplitBtn } from "../components/SplitBtn";
 import { backupSpec, comparisonPresetWarnings, rememberFilter, saveComparisonPresetSettings, setSetting, settings } from "../settings";
 import { BUILTIN_PRESETS, presetDescription, resolvePresetState, type ComparisonPreset, type ComparisonPresetState } from "../comparisonPresets";
 import ComparisonPresetToolbar from "../components/ComparisonPresetToolbar";
@@ -95,6 +96,23 @@ const FOLDER_MODES: [FolderMode, string][] = [
 ];
 
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
+
+/** Fewest log messages kept, whatever the Log option says. */
+const MIN_LOG_MESSAGES = 50;
+/** The log pane's height limits while dragging its top edge: pixels, and a share of the window. */
+const LOG_MIN_HEIGHT = 48;
+const LOG_MAX_SHARE = 0.6;
+const MS_PER_SECOND = 1000;
+
+interface LogLine {
+  t: number;
+  text: string;
+  level: "info" | "error";
+}
+
+/** A log time stamp with the date and time. */
+const logTime = (t: number) =>
+  new Date(t).toLocaleString(undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export const defaultOptions = (): FolderOptions => ({
   criteria: "timesize",
@@ -237,9 +255,11 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
   const [suppress, setSuppress] = createSignal(false);
   const [peek, setPeek] = createSignal(false);
   const [viewSet, setViewSet] = createSignal<FolderViewSettings>({ ...defaultViewSettings(), ...((tab().options.folderView as Partial<FolderViewSettings> | undefined) ?? {}) });
-  const [logOpen, setLogOpen] = createSignal(false);
-  const [logLines, setLogLines] = createSignal<{ t: number; text: string }[]>([]);
-  const log = (text: string) => setLogLines((l) => [...l, { t: Date.now(), text }].slice(-Math.max(50, settings.logMaxMessages)));
+  const logOpen = () => settings.folderShowLog;
+  const setLogOpen = (open: boolean) => setSetting("folderShowLog", open);
+  const [logLines, setLogLines] = createSignal<LogLine[]>([]);
+  const log = (text: string, level: LogLine["level"] = "info") =>
+    setLogLines((l) => [...l, { t: Date.now(), text, level }].slice(-Math.max(MIN_LOG_MESSAGES, settings.logMaxMessages)));
   const [sel, setSel] = createSignal<Set<string>>(new Set());
   const [anchor, setAnchor] = createSignal<string | null>(null);
   // Side(s) the selection applies to: a click selects one side, Ctrl+click on the other side or Select All both.
@@ -341,6 +361,8 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     setBusy(true);
     setProgress({ requestId, phase: "scanning", completed: 0, total: null, discovered: 0 });
     setError("");
+    const started = performance.now();
+    log(`Load comparison: ${left()} <-> ${right()}`);
     try {
       unlisten = await listen<FolderComparisonProgress>("folder-comparison-progress", ({ payload }) => {
         if (!disposed && epoch === comparisonEpoch && payload.requestId === requestId) setProgress(payload);
@@ -354,10 +376,15 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         if (tab().expandAll) expandAll(r.root);
         else if (viewSet().expandOnLoad) expandAll(r.root, viewSet().expandDiffsOnly);
       }
-      log(`Compared ${left()} ↔ ${right()}: ${r.summary.files} files, ${r.summary.diff} different, ${r.summary.leftOnly + r.summary.rightOnly} orphans${r.summary.moved ? `, ${r.summary.moved} moved` : ""}`);
+      log(
+        `Comparison finished in ${((performance.now() - started) / MS_PER_SECOND).toFixed(1)} s: ${r.summary.files} files, ${r.summary.same} same, ` +
+          `${r.summary.diff} different, ${r.summary.leftOnly} left orphans, ${r.summary.rightOnly} right orphans` +
+          `${r.summary.moved ? `, ${r.summary.moved} moved` : ""}${r.summary.errors ? `, ${r.summary.errors} errors` : ""}`,
+      );
     } catch (e) {
       if (disposed || epoch !== comparisonEpoch) return;
       setError(errText(e));
+      log(`Comparison failed: ${errText(e)}`, "error");
       setResult(null);
     } finally {
       release();
@@ -424,8 +451,42 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     });
   createEffect(on([mask, folderMode, ignoreUnimportant, viewSet], saveViewState, { defer: true }));
 
+  async function copyLog() {
+    const text = logLines().map((l) => `${logTime(l.t)}  ${l.text}`).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessageRaw(`Copied ${logLines().length} log message(s) to the clipboard.`);
+    } catch (e) {
+      setMessage(`Copy log failed: ${errText(e)}`);
+    }
+  }
+  /** Drags the log pane's top edge to resize it. */
+  function resizeLog(e: PointerEvent) {
+    e.preventDefault();
+    const y0 = e.clientY, h0 = settings.folderLogHeight;
+    const move = (ev: PointerEvent) =>
+      setSetting("folderLogHeight", Math.round(Math.min(window.innerHeight * LOG_MAX_SHARE, Math.max(LOG_MIN_HEIGHT, h0 + y0 - ev.clientY))));
+    const up = () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up));
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  /** The Diffs drop-down: every display-filter favorite except All and Same. */
+  const DIFF_PRESETS = PRESETS.filter(([id]) => id !== "all" && id !== "same");
+  const DIFFS_DEFAULT = DIFF_PRESETS.find(([id]) => id === "diffs")!;
+  const diffPreset = () => DIFF_PRESETS.find((p) => p[1] === mask());
+  const diffMenu = (): MenuEntry[] =>
+    DIFF_PRESETS.map(([id, bits, label]): Command => ({
+      id: `tb-show-${id}`, menu: "View", label, checked: () => !suppress() && mask() === bits, run: () => setMask(bits),
+    }));
+  const structureMenu = (): MenuEntry[] =>
+    FOLDER_MODES.map(([m, label]): Command => ({
+      id: `tb-mode-${m}`, menu: "View", label, checked: () => folderMode() === m, enabled: () => !busy(), run: () => setFolderMode(m),
+    }));
+
   function setFolderMode(m: FolderMode) {
     const wasFlat = flatMode();
+    if (m !== folderMode()) log(`Folder structure: ${FOLDER_MODES.find((f) => f[0] === m)![1]}`);
     setFolderModeRaw(m);
     setOpts("flatten", m === "flatten");
     saveOpts();
@@ -1810,19 +1871,19 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         </div>
       </Show>
       <div class="toolbar">
-        <Btn title="Expand all" onClick={() => expandAll()} disabled={!result()}>⊞ Expand</Btn>
-        <Btn title="Collapse all" onClick={() => setExpanded(new Set<string>())}>⊟ Collapse</Btn>
-        <span class="sep" />
-        <div class="seg">
-          {([[ALL_BITS, "All"], [0x2cc, "Diffs"], [0x1, "Same"], [0xc, "Orphans"], [0x2c1, "No Orphans"]] as [number, string][]).map(([bits, label]) => (
-            <Btn title={PRESETS.find((p) => p[1] === bits)![2]} active={!suppress() && mask() === bits} onClick={() => setMask(bits)}>
-              {label}
-            </Btn>
-          ))}
-        </div>
+        <Btn title="Show All" active={!suppress() && mask() === ALL_BITS} onClick={() => setMask(ALL_BITS)}>All</Btn>
+        <SplitBtn scope={tab().id} label="Diffs" menuLabel="More display filters"
+          title={diffPreset()?.[2] ?? DIFFS_DEFAULT[2]} active={!suppress() && !!diffPreset()}
+          onClick={() => setMask(DIFFS_DEFAULT[1])} items={diffMenu} />
+        <Btn title="Show Same" active={!suppress() && mask() === BIT.same} onClick={() => setMask(BIT.same)}>Same</Btn>
         <Btn title="Show orphan files that were moved or renamed (identical contents on the other side)" active={showMoved()} onClick={() => setShowMoved(!showMoved())}>
           {MOVED_GLYPH} Moved
         </Btn>
+        <SplitBtn scope={tab().id} label="Structure" menuLabel="Folder structure mode"
+          title={FOLDER_MODES.find((m) => m[0] === folderMode())![1]} active={folderMode() === "structure"} disabled={busy()}
+          onClick={() => setFolderMode("structure")} items={structureMenu} />
+        <Btn title="Ignore Unimportant Differences (treat minor differences as same)" active={ignoreUnimportant()} onClick={() => setIgnoreUnimportant(!ignoreUnimportant())}>Minor</Btn>
+        <Btn title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>⚖ Rules</Btn>
         <span class="sep" />
         <ComparisonPresetToolbar scope={tab().id} active={activePreset()} library={settings.comparisonPresets.library}
           pins={pinnedPresets()} disabledReason={presetDisabledReason} onChoose={choosePreset}
@@ -1836,7 +1897,9 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         <span class="sep" />
         <Btn title="Synchronize folders" onClick={() => openSync()} disabled={!result()}>⇆ Sync…</Btn>
         </Show>
-        <Btn title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>⚖ Rules</Btn>
+        <span class="sep" />
+        <Btn title="Expand all" onClick={() => expandAll()} disabled={!result()}>⊞ Expand</Btn>
+        <Btn title="Collapse all" onClick={() => setExpanded(new Set<string>())}>⊟ Collapse</Btn>
         <Btn title="Swap sides" onClick={swap}>⇄ Swap</Btn>
         <Btn title="Refresh" kbd="F5" onClick={refresh}>⟳ Refresh</Btn>
         <SessionSaveButton tab={tab()} onSave={saveSession} />
@@ -1961,14 +2024,19 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         </div>
       </div>
       <Show when={logOpen()}>
-        <div class="log-pane">
+        <div class="log-pane" style={{ height: `${settings.folderLogHeight}px` }} role="region" aria-label="Status log">
+          <div class="log-resize" title="Drag to resize the log" onPointerDown={resizeLog} />
           <div class="log-head">
-            Log <span class="spacer" />
-            <button class="link-btn" onClick={() => setLogLines([])}>Clear</button>
-            <button class="link-btn" onClick={() => setLogOpen(false)}>✕</button>
+            Log <span class="muted small">{logLines().length ? `${logLines().length} message(s)` : ""}</span>
+            <span class="spacer" />
+            <button class="link-btn" title="Copy the log to the clipboard" disabled={!logLines().length} onClick={() => void copyLog()}>Copy</button>
+            <button class="link-btn" title="Clear the log" disabled={!logLines().length} onClick={() => setLogLines([])}>Clear</button>
+            <button class="link-btn" title="Hide the log (View › Log)" aria-label="Hide log" onClick={() => setLogOpen(false)}>✕</button>
           </div>
-          <div class="log-body" ref={(el) => createEffect(() => (logLines(), queueMicrotask(() => (el.scrollTop = el.scrollHeight))))}>
-            <For each={logLines()}>{(l) => <div><span class="muted">{new Date(l.t).toLocaleTimeString()}</span> {l.text}</div>}</For>
+          <div class="log-body" role="log" aria-live="polite" ref={(el) => createEffect(() => (logLines(), queueMicrotask(() => (el.scrollTop = el.scrollHeight))))}>
+            <For each={logLines()} fallback={<div class="muted">No activity yet.</div>}>
+              {(l) => <div class={`log-line ${l.level}`}><span class="log-time">{logTime(l.t)}</span> {l.text}</div>}
+            </For>
           </div>
         </div>
       </Show>

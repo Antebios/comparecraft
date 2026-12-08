@@ -59,7 +59,8 @@ disabled until you update CompareCraft.
 
 From top to bottom, the Folder Compare window has:
 
-- The **toolbar**, with expand and collapse buttons, display filters, comparison presets, copy and delete buttons, Sync, Rules, Swap, Refresh and Save Session.
+- The **toolbar**, with display filters (**All**, **Diffs ▾**, **Same**, **⇌ Moved**), the **Structure ▾** folder mode, **Minor**, **⚖ Rules**, comparison presets, copy and delete buttons, Sync, expand and collapse buttons, Swap, Refresh and Save Session.
+- The **status log** at the bottom (see [Status log](#status-log)).
 - The **filter bar**, with the **Filters:** box and the **⛃ Filters** and **👁 Peek** buttons. See [Filters](filters.md).
 - The **path bars** for the left and right base folders.
 - The **two trees**. Each side has the columns **Name**, **Size** and **Modified**. A narrow status column between the sides shows a symbol for each row.
@@ -137,15 +138,14 @@ Most commands act on the selection, on the side or sides where it is.
 
 ## Display filters
 
-Display filters choose which rows are shown, without changing the comparison. The toolbar has five buttons:
+Display filters choose which rows are shown, without changing the comparison. The toolbar has these buttons:
 
 | Button | Shows |
 | --- | --- |
 | All | Every item |
-| Diffs | Differences and orphans |
+| Diffs | Differences and orphans. Click **▾** next to it to choose another filter: **Show No Orphans**, **Show Differences but No Orphans**, **Show Orphans**, the left and right newer and orphan filters. **Diffs** stays highlighted while any of them is active. |
 | Same | Items that are the same |
-| Orphans | Items that exist on one side only |
-| No Orphans | Items that exist on both sides |
+| Minor | Ignores unimportant differences, so files that differ only in them count as the same |
 
 The **View > Show** submenu has more combinations: **Show All**, **Show Differences**, **Show Same**, **Show No Orphans**, **Show Differences but No Orphans**, **Show Orphans**, **Show Left Newer**, **Show Right Newer**, **Show Left Newer and Left Orphans**, **Show Right Newer and Right Orphans**, **Show Left Orphans** and **Show Right Orphans**. Press `Ctrl+1`, `Ctrl+2` or `Ctrl+3` for Show All, Show Differences or Show Same.
 
@@ -161,7 +161,7 @@ Click **⇌ Moved** on the toolbar, or toggle **View > Moved and Renamed Files**
 
 ## Folder handling modes
 
-The **View** menu has four modes for how folders are shown and compared:
+The **View** menu, and **▾** next to **Structure** on the toolbar, have four modes for how folders are shown and compared. **Structure** itself selects **Compare Files and Folder Structure** and stays highlighted while it is the mode:
 
 - **Always Show Folders**: every folder is shown, even when none of its items pass the display filter.
 - **Compare Files and Folder Structure** (default): folders are shown when they contain matching items, or when they match the display filter themselves (for example orphan folders).
@@ -338,7 +338,7 @@ To see excluded items again, use **👁 Peek** or edit the filters. See [Filters
 - **Ignored** marks the selected items as ignored: they are treated as same and shown with ◌. Choose it again to remove the mark.
 - **Refresh Selection** (`Shift+F5`) compares the selected items again.
 - **Edit > Refresh** (`F5`, or **⟳ Refresh** on the toolbar) compares both folders again. **Edit > Full Refresh** (`Ctrl+F5`) also clears the Ignored marks.
-- **View > Log** shows a log of the operations and messages of this view. Click **Clear** to empty it.
+- **View > Log** shows or hides the status log. See [Status log](#status-log).
 
 ## Compare contents
 
@@ -429,3 +429,15 @@ Then click **OK** or **Apply**.
 ## Save the session
 
 Click **★ Save Session** or press `Shift+Ctrl+S` to save this comparison, including its settings and filters, under a name. **Session > Save Session As…** saves it under another name. See [Sessions](sessions.md).
+
+## Status log
+
+The status log at the bottom of the view is shown by default; **View > Log** or its **✕** button hides it, and CompareCraft remembers the choice. Each message carries the date and time. The log records:
+
+- **Load comparison:** the two folders, when a comparison starts.
+- **Comparison finished in … s:** how long it took and the counts of files, same, different, orphans, moved files and errors.
+- **Comparison failed:** the error, shown in red.
+- **Folder structure:** a change of the folder mode.
+- File operations and other messages of the view.
+
+Drag the log's top edge to change its height. Click **Copy** to copy the whole log to the clipboard, or **Clear** to empty it.
