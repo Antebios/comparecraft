@@ -365,6 +365,15 @@ export interface Session {
   locked?: boolean;
 }
 
+/** Bytes per `String.fromCharCode` call, small enough for the engine's argument limit. */
+const BASE64_CHUNK = 32768;
+
+/** Base64 of bytes, built in chunks so large buffers don't overflow the argument list. */
+export function toBase64(bytes: Uint8Array): string {
+  const starts = Array.from({ length: Math.ceil(bytes.length / BASE64_CHUNK) }, (_, i) => i * BASE64_CHUNK);
+  return btoa(starts.map((o) => String.fromCharCode(...bytes.subarray(o, o + BASE64_CHUNK))).join(""));
+}
+
 export const api = {
   takeLaunchSpec: () => invoke<LaunchSpec | null>("take_launch_spec"),
   pathInfo: (path: string) => invoke<PathInfo>("path_info", { path }),
@@ -396,6 +405,12 @@ export const api = {
     return out;
   },
   hexAlign: (left: string, right: string, align: HexAlign) => invoke<HexAlignment>("hex_align", { left, right, align }),
+  /** Aligns edited Hex Compare buffers. */
+  hexAlignData: (left: Uint8Array, right: Uint8Array, align: HexAlign) =>
+    invoke<HexAlignment>("hex_align_data", { left: toBase64(left), right: toBase64(right), align }),
+  /** Saves bytes to a file, backing up the old file when `backup` is set. */
+  writeBytes: (f: { path: string; data: Uint8Array; backup: boolean; backupKind?: string; backupDir?: string | null }) =>
+    invoke<PathInfo>("write_bytes", { ...f, data: toBase64(f.data) }),
   pixCompare: (left: string, right: string, options: PixOptions, leftData?: string, rightData?: string) =>
     invoke<PixResult>("pix_compare", { left, right, options, leftData: leftData ?? null, rightData: rightData ?? null }),
   pixImage: (path: string) => invoke<string>("pix_image", { path }),

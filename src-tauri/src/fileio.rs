@@ -258,6 +258,12 @@ pub fn save_text(
     final_newline: bool,
     backup: Option<&BackupSpec>,
 ) -> io::Result<()> {
+    let text = join_lines(lines, eol, final_newline);
+    save_bytes(path, &encode(&text, encoding, bom), backup)
+}
+
+/// Writes `data` to `path` as is, first backing up an existing file when `backup` is given.
+pub fn save_bytes(path: &str, data: &[u8], backup: Option<&BackupSpec>) -> io::Result<()> {
     let p = Path::new(path);
     if let Some(spec) = backup {
         if p.is_file() {
@@ -269,8 +275,7 @@ pub fn save_text(
             fs::create_dir_all(parent)?;
         }
     }
-    let text = join_lines(lines, eol, final_newline);
-    fs::write(p, encode(&text, encoding, bom))
+    fs::write(p, data)
 }
 
 pub fn path_info(path: &str) -> PathInfo {
@@ -383,6 +388,20 @@ mod tests {
         let ps = p.to_string_lossy().into_owned();
         save_text(&ps, &["two".into()], "UTF-8", false, "LF", true, Some(&BackupSpec::default())).unwrap();
         assert_eq!(fs::read_to_string(d.path().join("f.txt.bak")).unwrap(), "one");
+    }
+
+    #[test]
+    fn save_bytes_writes_raw_data_with_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("sub").join("f.bin");
+        let ps = p.to_string_lossy().into_owned();
+        save_bytes(&ps, &[0, 0xFF, b'\r', b'\n'], Some(&BackupSpec::default())).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), vec![0, 0xFF, b'\r', b'\n']);
+        assert!(!d.path().join("sub").join("f.bin.bak").exists());
+        save_bytes(&ps, &[1], Some(&BackupSpec::default())).unwrap();
+        assert_eq!(fs::read(d.path().join("sub").join("f.bin.bak")).unwrap(), vec![0, 0xFF, b'\r', b'\n']);
+        save_bytes(&ps, &[], None).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), Vec::<u8>::new());
     }
 
     #[test]

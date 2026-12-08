@@ -1,7 +1,8 @@
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import { appVersion } from "../../scripts/version.mjs";
-import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve, join, extname, sep } from "node:path";
 import { BackendClient } from "../../extensions/vscode/src/backend";
 import type { FNode, FolderResult, Summary } from "../../src/api";
@@ -80,6 +81,20 @@ export default defineConfig({
             } else if (cmd === "save_text") {
               await writeFile(args.path, args.lines.join("\n") + (args.finalNewline ? "\n" : ""));
               result = await backend.request("path.info", { path: args.path });
+            } else if (cmd === "write_bytes") {
+              await writeFile(args.path, Buffer.from(args.data, "base64"));
+              result = await backend.request("path.info", { path: args.path });
+            } else if (cmd === "hex_align_data") {
+              // The backend aligns files, so the edited buffers go through temporary ones.
+              const dir = await mkdtemp(join(tmpdir(), "cc-hex-"));
+              try {
+                const [left, right] = [join(dir, "left"), join(dir, "right")];
+                await writeFile(left, Buffer.from(args.left, "base64"));
+                await writeFile(right, Buffer.from(args.right, "base64"));
+                result = await backend.request("hex.align", { left, right, align: args.align });
+              } finally {
+                await rm(dir, { recursive: true, force: true });
+              }
             } else if (methods[cmd]) result = await backend.request(methods[cmd], args);
             else throw new Error(`Unsupported test host command: ${cmd}`);
             response.setHeader("Content-Type", "application/json");

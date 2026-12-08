@@ -220,8 +220,21 @@ In the find bar, `Enter` finds the next match, `Shift+Enter` finds the previous 
 | --- | --- |
 | Reload | `F5` |
 | Recompare | `Ctrl+F5` |
+| Save | `Ctrl+S` |
+| Save As… | `F12` |
+| Undo | `Ctrl+Z` |
+| Redo | `Ctrl+Y` or `Shift+Ctrl+Z` |
+| Cut / Copy / Paste | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` |
+| Select All | `Ctrl+A` |
+| Copy to Left | `Ctrl+L` |
+| Copy to Right | `Ctrl+R` |
+| Insert Mode (insert or overwrite) | `Insert` |
+| Switch between hex and character column | `Tab` |
 | Next Difference | `Ctrl+N` or `Alt+Down` |
 | Previous Difference | `Ctrl+P` or `Alt+Up` |
+| Find… | `Ctrl+F` |
+| Replace… | `Ctrl+H` |
+| Find Next / Find Previous | `F3` / `Shift+F3` |
 | Go To Offset… | `Ctrl+G` |
 
 ## Picture Compare
