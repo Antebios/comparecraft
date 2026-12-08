@@ -85,6 +85,10 @@ export interface Settings {
   filterPresets: FilterPreset[];
   // View state shared by all folder views
   showToolbar: boolean;
+  /** Folder views show the status log pane (View › Log). */
+  folderShowLog: boolean;
+  /** Height of the folder status log pane, in pixels. */
+  folderLogHeight: number;
   folderColumns: { size: boolean; modified: boolean };
   /** Session defaults for new folder comparisons ("Also update session defaults"). */
   folderDefaults: Partial<FolderOptions> | null;
@@ -145,6 +149,8 @@ export const DEFAULT_SETTINGS: Settings = {
     { name: "Exclude build output", mask: "*.*;-node_modules\\;-target\\;-dist\\;-build\\;-bin\\;-obj\\" },
   ],
   showToolbar: true,
+  folderShowLog: true,
+  folderLogHeight: 120,
   folderColumns: { size: true, modified: true },
   folderDefaults: null,
   filterHistory: [],

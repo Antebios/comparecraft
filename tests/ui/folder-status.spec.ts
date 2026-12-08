@@ -566,3 +566,37 @@ test("folders are colored per side by what each side contains", async ({ page, f
   await expect(page.locator(".frow").filter({ hasText: "a.kt" }).locator(".fside").first()).toHaveClass(/\bolder\b/);
   await expect(page.locator(".frow").filter({ hasText: "a.kt" }).locator(".fside").last()).toHaveClass(/\bnewer\b/);
 });
+
+test("Diffs and Structure drop-downs filter the view and the status log records the comparison", async ({ page, folders }) => {
+  await folders.pair("same.txt", "same\n", "same\n");
+  await folders.pair("diff.txt", "left\n", "right\n");
+  await folders.pair("nested/inner.txt", "x\n", "x\n");
+  await folders.open(page);
+  const toolbar = page.locator(".tab-view:visible .toolbar");
+  const rows = page.locator(".tab-view:visible .frow");
+  await expect(rows.filter({ hasText: "same.txt" })).toHaveCount(1);
+
+  // The status log is shown by default and records loading and the outcome.
+  const logPane = page.getByRole("region", { name: "Status log" });
+  await expect(logPane).toBeVisible();
+  await expect(logPane).toContainText(`Load comparison: ${folders.left} <-> ${folders.right}`);
+  await expect(logPane).toContainText(/Comparison finished in [\d.]+ s: .*1 different/);
+
+  await toolbar.getByRole("button", { name: "More display filters" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: /Show Right Orphans/ })).toBeVisible();
+  await page.getByRole("menuitemcheckbox", { name: /Show Differences but No Orphans/ }).click();
+  await expect(rows.filter({ hasText: "same.txt" })).toHaveCount(0);
+  await expect(rows.filter({ hasText: "diff.txt" })).toHaveCount(1);
+  await expect(toolbar.getByRole("button", { name: "Diffs", exact: true })).toHaveClass(/\bactive\b/);
+  await toolbar.getByRole("button", { name: "All", exact: true }).click();
+  await expect(rows.filter({ hasText: "same.txt" })).toHaveCount(1);
+
+  await toolbar.getByRole("button", { name: "Folder structure mode" }).click();
+  await page.getByRole("menuitemcheckbox", { name: /Ignore Folder Structure/ }).click();
+  await expect(page.locator(".tab-view:visible .filterbar .badge", { hasText: "Ignoring folder structure" })).toBeVisible();
+  await expect(logPane).toContainText("Folder structure: Ignore Folder Structure");
+  await expect(toolbar.getByRole("button", { name: "Structure", exact: true })).not.toHaveClass(/\bactive\b/);
+
+  await logPane.getByRole("button", { name: "Hide log" }).click();
+  await expect(logPane).toHaveCount(0);
+});

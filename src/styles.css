@@ -260,6 +260,28 @@ button.link {
   min-width: 0;
   position: relative;
 }
+.split-btn {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+.split-btn .split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.split-btn .split-arrow {
+  position: relative;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+  padding-left: 3px;
+  padding-right: 3px;
+  min-width: 0;
+}
+.split-btn .split-arrow:hover,
+.split-btn .split-arrow:focus-visible {
+  z-index: 2;
+}
 .preset-split {
   display: inline-flex;
   min-width: 0;
@@ -2013,7 +2035,8 @@ kbd {
   background: none;
 }
 .log-pane {
-  height: 140px;
+  position: relative;
+  min-height: 48px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -2035,6 +2058,29 @@ kbd {
   font-family: var(--mono);
   font-size: 12px;
   white-space: pre-wrap;
+}
+.log-head {
+  gap: 8px;
+}
+.log-resize {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 1;
+}
+.log-line {
+  padding: 1px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.log-line.error {
+  color: var(--diff-fg);
+}
+.log-time {
+  color: var(--muted);
+  margin-right: 0.6em;
 }
 
 /* Toolbar visibility (View › Toolbar) and hints */
