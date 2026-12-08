@@ -1,6 +1,7 @@
-import { folderComparisonOnly, listen, message, openDesktopFolder, open as openDialog } from "../host";
+import { folderComparisonOnly, isEmbedded, listen, message, openDesktopFolder, open as openDialog } from "../host";
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
+import { confirmArchiveWrites } from "../archiveWrites";
 import {
   api,
   errText,
@@ -315,6 +316,8 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     flatten: folderMode() === "flatten",
     dotNamesFirst: viewSet().dotNameOrder === "inherit" ? settings.folderDotNamesFirst : viewSet().dotNameOrder === "first",
     ...(suppress() || peek() ? { include: "*", exclude: "", includeFolders: "", otherFilters: [], excludeHidden: false, respectGitignore: false } : {}),
+    // Items inside archives open only in the desktop app, so VS Code keeps archives as files.
+    ...(isEmbedded() ? { expandArchives: false } : {}),
   });
   const flatMode = () => folderMode() === "flatten";
   let loadedOnce = false;
@@ -831,8 +834,10 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
 
   /* ---------- File operations ---------- */
 
-  async function execute(actions: Action[], useTrash = true) {
-    if (!actions.length) return setMessage("Nothing to do.");
+  async function execute(planned: Action[], useTrash = true) {
+    if (!planned.length) return setMessage("Nothing to do.");
+    const actions = await confirmArchiveWrites(planned);
+    if (!actions) return;
     setBusy(true);
     try {
       report(await api.executeActions(actions, useTrash, backupSpec(settings.backupOnCopy)));
@@ -2074,8 +2079,8 @@ function SyncDialog(props: { left: string; right: string; mode?: string; options
   onMount(preview);
 
   async function start() {
-    const p = shown();
-    if (!p.length) return;
+    const p = shown().length ? await confirmArchiveWrites(shown()) : null;
+    if (!p) return;
     setBusy(true);
     try {
       props.onDone(await api.executeActions(p, useTrash(), backupSpec(settings.backupOnCopy)));

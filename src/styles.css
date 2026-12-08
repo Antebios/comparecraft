@@ -1734,6 +1734,10 @@ kbd {
   width: 100%;
   border-collapse: collapse;
 }
+.archive-types input {
+  width: 100%;
+  box-sizing: border-box;
+}
 .opt-table th,
 .opt-table td {
   text-align: left;

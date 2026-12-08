@@ -327,6 +327,7 @@ const OPTION_FIELDS: &[&str] = &[
     "align",
     "respectGitignore",
     "detectMoves",
+    "expandArchives",
 ];
 
 fn folder_options(value: Option<Value>) -> Result<folder::FolderOptions, RpcError> {

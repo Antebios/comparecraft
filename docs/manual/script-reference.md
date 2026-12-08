@@ -179,7 +179,7 @@ load <default>
 
 | Form | Description |
 |---|---|
-| `load <left> <right>` | Loads two folders as a folder comparison, or two files as a file comparison. |
+| `load <left> <right>` | Loads two folders as a folder comparison, or two files as a file comparison. A side can also be a snapshot, an archive (zip, tar, 7z, RAR or compressed file) or a folder inside one (`app.jar/META-INF`); two archive files load as a folder comparison. See [Archives](folder-compare.md#archives). |
 | `load create:<side> <left> <right>` | Creates a missing folder on the `left`, `right` or `all` sides before loading. |
 | `load <session name>` | Loads the two paths of a saved session, together with its folder comparison settings (criteria and filters). See [Sessions](sessions.md). |
 | `load <default>` | Unloads the comparison and resets criteria and filters to their defaults. Type `<default>` literally. |
@@ -433,7 +433,7 @@ sync update:all
 Saves a snapshot of one side of the loaded folder comparison. A snapshot file (`.ccsnap`) records the names, sizes and modification times of the files and folders. You can compare it with a folder later from the command line or in the application.
 
 ```text
-snapshot [save|save-version] left|right [save-crc] [no-filters] [include-empty|create-empty] [output:<file>]
+snapshot [save|save-version] left|right [save-crc] [no-filters] [include-empty|create-empty] [expand-archives] [output:<file>]
 ```
 
 | Argument | Description |
@@ -443,6 +443,7 @@ snapshot [save|save-version] left|right [save-crc] [no-filters] [include-empty|c
 | `save-crc` | Also stores a CRC checksum of each file, so contents can be compared later. |
 | `no-filters` | Includes all items, ignoring the current filters. |
 | `include-empty`, `create-empty` | Includes folders that contain no files. |
+| `expand-archives` | Records the contents of archives in the folder as folders (`app.jar/META-INF/MANIFEST.MF`), as **Handle archives › As folders** shows them, instead of the archive files. With `save-crc`, zip and 7-Zip files keep their stored CRC; other archives are unpacked to compute it. Archives inside archives stay files. |
 | `output:<file>` | The snapshot file. Default: `<folder name>_<YYYY-MM-DD>.ccsnap` in the current directory. If the name has no extension, `.ccsnap` is added. |
 
 ```text

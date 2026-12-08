@@ -1,4 +1,5 @@
 import { ask } from "../host";
+import { confirmArchiveWrites } from "../archiveWrites";
 import { batch, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { api, errText, fmtSize, fmtTime, joinPath, type Action, type FolderMergeResult, type FolderOptions, type MergeItem, type MergeStatus, type Side } from "../api";
 import { Btn, PathBar } from "../components/common";
@@ -169,9 +170,11 @@ export default function FolderMerge(props: { tab: Tab; active: boolean }) {
     const deletes = actions.filter((a) => a.op === "delete").length;
     const msg = `Merge ${actions.length} file(s) into ${output()}?` + (deletes ? `\n${deletes} file(s) will be deleted from the output.` : "") + (skipped ? `\n${skipped} conflict(s) are skipped.` : "");
     if (settings.confirmCopy && !(await ask(msg, { title: "Folder Merge", kind: "info" }))) return;
+    const confirmed = await confirmArchiveWrites(actions);
+    if (!confirmed) return;
     setBusy(true);
     try {
-      const res = await api.executeActions(actions, settings.useTrash, backupSpec(settings.backupOnCopy));
+      const res = await api.executeActions(confirmed, settings.useTrash, backupSpec(settings.backupOnCopy));
       const failed = res.filter((r) => !r.ok);
       setMessage(failed.length ? `${failed.length} of ${res.length} operation(s) failed: ${failed[0].error ?? ""}` : `Merged ${res.length} file(s)` + (skipped ? `; ${skipped} conflict(s) skipped.` : "."));
     } catch (e) {

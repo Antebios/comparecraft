@@ -9,6 +9,7 @@ Folder Compare shows two folder trees side by side and marks which files and fol
 - On the Home view, click the **Folder Compare** card, or choose **Session > New Folder Compare**. Then type a folder path in each path bar and press `Enter`, click **…** to browse, or drag folders onto either side (see [Drag and drop](getting-started.md#drag-and-drop)).
 - On the Home view, enter two folders under **Quick compare** and click **Compare**.
 - From a terminal, run `comparecraft folderA folderB`.
+- Either side can also be a zip archive or a folder inside one. See [Archives](#archives).
 
 Until both folders are set, the view shows "Choose a left and right folder to compare."
 
@@ -373,6 +374,39 @@ Right-click a row (or press the Menu key or `Shift+F10`) to open the context men
 
 Right-click the empty area below the rows for **Refresh**, **Full Refresh**, **New Folder**, **Select All**, **Expand All**, **Collapse All** and **Legend**.
 
+## Archives
+
+These archives can be browsed like folders. Zip archives can also be copied into and deleted from, after a confirmation; everything inside other archives is read-only.
+
+| Type | Files |
+| --- | --- |
+| Zip | `.zip`, `.jar`, `.war`, `.ear` |
+| Tar | `.tar`, and tar compressed with gzip (`.tar.gz`, `.tgz`), bzip2 (`.tar.bz2`, `.tbz2`, `.tbz`), xz (`.tar.xz`, `.txz`) or zstd (`.tar.zst`, `.tzst`) |
+| 7-Zip | `.7z` |
+| RAR | `.rar` (RAR 1.3 to RAR 7; not encrypted archives or multi-volume sets) |
+| Debian package | `.deb`, `.udeb`, `.ddeb`: shown as `debian-binary` plus the folders `control` and `data`, holding the contents of `control.tar.*` and `data.tar.*` |
+| One compressed file | `.gz`, `.bz2`, `.xz`, `.zst`: shown as a folder holding the decompressed file (`app.log.gz` holds `app.log`) |
+
+These are the default names; change them in [Options › Archive Types](options.md#archive-types).
+
+Tar archives are listed by reading them through once. For tar, Debian, 7-Zip and RAR archives, the first time a file's contents are needed the whole archive is unpacked to a temporary folder, so opening a large one can take a moment. Symbolic and hard links inside tar and RAR archives are not shown.
+
+- **An archive as a base folder:** type or browse to an archive file in a path bar, or run `comparecraft a.zip folderB`. Two archive files opened together (from Home, the command line or a folder comparison) are compared as folders of their contents.
+- **A folder inside an archive:** write the path as if the archive were a folder, for example `/work/app.jar/META-INF` (on Windows `C:\work\app.jar\META-INF`). The same works for a single file, for example to open `app.jar/META-INF/MANIFEST.MF` in Text Compare.
+- **Archives inside the compared folders:** set **Session Settings › Handling › Handle archives** to **As folders**. Archive files (including single `.gz`, `.bz2` and `.xz` files) then show as folders that expand to their contents. Archives inside archives stay files.
+
+Comparing works as for other files. Zip and 7-Zip files store a CRC for each file, so **CRC comparison** of their files needs no unpacking. For tar, RAR and compressed files, and for **Binary** and **Rules-based** comparison, the files are unpacked and read.
+
+Double-click a file inside an archive to open it in a file view. It is unpacked to a temporary folder and opens read-only (marked **RO**).
+
+You can copy files and folders out of an archive (**Copy to Left/Right**, synchronizing, or the `copy` and `sync` script commands).
+
+**Changing a zip:** copying files and folders into a zip (`.zip`, `.jar`, `.war`, `.ear`) and deleting items inside one work in Folder Compare, Synchronize Folders and Folder Merge. Before running them CompareCraft asks **Change Archive**, naming the archives. Yes rewrites each archive once with all its changes: untouched entries are copied as they are, new files are compressed, and the archive file is replaced when the rewrite is complete. Replaced or deleted items don't go to the trash. No cancels all the operations.
+
+Moving or renaming items inside an archive, saving a file inside one, any change inside tar, 7-Zip, RAR or compressed files, and script commands that write inside an archive fail with "…is inside an archive, and archives are read-only".
+
+In the VS Code extension archives are compared as files.
+
 ## Session settings
 
 Choose **Session > Session Settings…** to open the **Folder Compare - Session Settings** dialog. The **⚖ Rules** button opens it on the Comparison tab, and **⛃ Filters** on the Name Filters tab.
@@ -405,7 +439,7 @@ Options shown greyed out are not supported yet.
 - **Follow symbolic links** (off by default).
 - **Automatic refresh every N seconds**: refreshes the comparison automatically (at least every 5 seconds).
 
-Archives are always compared as files.
+**Handle archives** chooses how archive files (zip, tar, 7z, RAR and compressed files) inside the compared folders are shown: **As files** (default) or **As folders** of their contents. See [Archives](#archives).
 
 ### Name Filters and Other Filters
 

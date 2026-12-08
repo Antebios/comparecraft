@@ -1,6 +1,7 @@
 import { createRoot, createEffect, createSignal } from "solid-js";
 import { createStore, reconcile, unwrap } from "solid-js/store";
 import { api, type FolderOptions, type ViewKind } from "./api";
+import { defaultArchiveTypes } from "./archiveTypes";
 import { defaultPresetSettings, normalizePresetSettings, type ComparisonPresetSettings } from "./comparisonPresets";
 import { editorFontCss } from "./editorFonts";
 
@@ -89,6 +90,8 @@ export interface Settings {
   /** Session defaults for new folder comparisons ("Also update session defaults"). */
   folderDefaults: Partial<FolderOptions> | null;
   filterHistory: string[];
+  /** Archive name masks by type id (Options › Archive Types), `;`-separated. */
+  archiveTypes: Record<string, string>;
   comparisonPresets: ComparisonPresetSettings;
 }
 
@@ -148,6 +151,7 @@ export const DEFAULT_SETTINGS: Settings = {
   folderColumns: { size: true, modified: true },
   folderDefaults: null,
   filterHistory: [],
+  archiveTypes: defaultArchiveTypes(),
   comparisonPresets: defaultPresetSettings(),
 };
 
@@ -177,6 +181,7 @@ export const [comparisonPresetWarnings, setComparisonPresetWarnings] = createSig
 function normalize(raw: unknown): Settings {
   const s = { ...clone(DEFAULT_SETTINGS), ...((raw && typeof raw === "object" ? raw : {}) as Partial<Settings>) };
   s.folderColumns = { ...DEFAULT_SETTINGS.folderColumns, ...(s.folderColumns ?? {}) };
+  s.archiveTypes = { ...defaultArchiveTypes(), ...(s.archiveTypes ?? {}) };
   const presets = normalizePresetSettings(s.comparisonPresets);
   s.comparisonPresets = presets.value;
   setComparisonPresetWarnings(presets.warnings);

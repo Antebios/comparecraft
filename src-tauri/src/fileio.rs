@@ -162,7 +162,10 @@ pub fn read_all(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub fn load_text(path: &str) -> io::Result<TextFile> {
-    let p = Path::new(path);
+    // A file inside an archive is read from its unpacked copy, and can't be saved.
+    let real = crate::archive::resolve(path)?;
+    let member = real != Path::new(path);
+    let p = real.as_path();
     let meta = fs::metadata(p)?;
     if meta.is_dir() {
         return Err(io::Error::other(format!("{path} is a folder")));
@@ -181,7 +184,7 @@ pub fn load_text(path: &str) -> io::Result<TextFile> {
         size: meta.len(),
         modified: modified_ms(&meta),
         binary,
-        read_only: meta.permissions().readonly(),
+        read_only: member || meta.permissions().readonly(),
     })
 }
 
@@ -258,6 +261,10 @@ pub fn save_text(
     final_newline: bool,
     backup: Option<&BackupSpec>,
 ) -> io::Result<()> {
+    // Items inside archives can't be written.
+    if crate::archive::is_member(path) {
+        return Err(crate::archive::read_only_error(path));
+    }
     let p = Path::new(path);
     if let Some(spec) = backup {
         if p.is_file() {
@@ -286,6 +293,7 @@ pub fn path_info(path: &str) -> PathInfo {
                 kind,
             }
         }
+        Err(_) if crate::archive::is_member(path) => member_info(path),
         Err(_) => PathInfo {
             path: path.into(),
             exists: false,
@@ -295,6 +303,21 @@ pub fn path_info(path: &str) -> PathInfo {
             kind: "missing".into(),
         },
     }
+}
+
+/// Path info of an item inside an archive; "missing" when the archive has no such item.
+fn member_info(path: &str) -> PathInfo {
+    let found = crate::archive::split(path).and_then(|(file, rel)| Some((crate::archive::cached(&file).ok()?, rel)));
+    let meta = found.as_ref().and_then(|(a, rel)| a.meta(rel));
+    let Some(m) = meta else {
+        return PathInfo { path: path.into(), exists: false, is_dir: false, size: 0, modified: None, kind: "missing".into() };
+    };
+    let kind = if m.is_dir {
+        "folder".into()
+    } else {
+        crate::archive::resolve(path).map_or_else(|_| "text".into(), |p| detect_kind(&p.to_string_lossy()))
+    };
+    PathInfo { path: path.into(), exists: true, is_dir: m.is_dir, size: m.len, modified: m.modified, kind }
 }
 
 const IMAGE_EXTS: &[&str] = &[

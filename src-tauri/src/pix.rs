@@ -358,7 +358,7 @@ fn source(path: &str, data: Option<&str>) -> Result<std::sync::Arc<Picture>, Str
             let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
             load_picture_bytes(&bytes).map(std::sync::Arc::new)
         }
-        None => load_cached(path),
+        None => load_cached(&crate::archive::resolve(path).map_err(|e| e.to_string())?.to_string_lossy()),
     }
     .map_err(|e| format!("{path}: {e}"))
 }
@@ -421,7 +421,7 @@ pub fn pix_compare(left: &str, right: &str, o: &PixOptions, left_data: Option<&s
 
 /// Decodes a picture and re-encodes it as a PNG data URL (for formats a webview cannot show).
 pub fn pix_image(path: &str) -> Result<String, String> {
-    let reader = ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let reader = ImageReader::open(crate::archive::resolve(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
     let img = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
     let (w, h) = img.dimensions();
     Ok(data_url(&encode_png(w, h, img.as_raw())?))

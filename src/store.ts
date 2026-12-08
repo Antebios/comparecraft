@@ -4,6 +4,7 @@ import { getCurrentWindow, message } from "./host";
 import { api, basename, type LaunchSpec, type Session, type ViewKind } from "./api";
 import { setSetting, settings, type WorkspaceTab } from "./settings";
 import type { ComparisonListener, ComparisonStatus } from "./comparisonStatus";
+import { isArchiveMember, opensAsArchiveFolders } from "./archivePath";
 
 export interface Tab {
   id: string;
@@ -66,6 +67,8 @@ export function openTab(init: Partial<Tab> & { kind: ViewKind }): string {
     dirty: false,
     ...init,
   };
+  // Items inside archives are read-only.
+  if (tab.paths.some((p) => !!p && isArchiveMember(p))) tab.readOnly = tab.paths.map((p, i) => !!tab.readOnly?.[i] || (!!p && isArchiveMember(p)));
   setState(produce((s) => {
     const at = settings.tabNewNext ? s.tabs.findIndex((t) => t.id === s.active) : -1;
     if (at >= 0) s.tabs.splice(at + 1, 0, tab);
@@ -219,6 +222,8 @@ export async function openAuto(paths: string[], forceKind?: ViewKind, onComparis
       const first = infos.find((i) => i.exists) ?? infos[0];
       if (!first) kind = "text";
       else if (first.isDir) kind = "folder";
+      // Two archive files compare as folders of their contents (desktop only).
+      else if (infos.every((i) => i.exists) && opensAsArchiveFolders(infos.map((i) => i.path))) kind = "folder";
       else kind = (["text", "hex", "table", "picture"].includes(first.kind) ? first.kind : "text") as ViewKind;
     }
   }

@@ -6,6 +6,7 @@ import { allCommands, chordOf, displayKeys, labelOf } from "../commands";
 import { COLOR_VARS, DEFAULT_SETTINGS, replaceSettings, snapshotSettings, type BackupKind, type Settings } from "../settings";
 import { trapFocus } from "./common";
 import EditorFontPicker from "./EditorFontPicker";
+import { ARCHIVE_TYPES, defaultArchiveTypes } from "../archiveTypes";
 
 export type OptionsPage =
   | "startup" | "tabs" | "colors" | "text" | "nextdiff" | "backups" | "fileops" | "archives" | "shortcuts" | "openwith" | "tweaks";
@@ -18,7 +19,7 @@ const PAGES: { id: OptionsPage; label: string; keywords: string }[] = [
   { id: "nextdiff", label: "Next Difference", keywords: "next difference first load copy wrap message" },
   { id: "backups", label: "Backups", keywords: "backup bak tilde save copy folder" },
   { id: "fileops", label: "File Operations", keywords: "confirm copy move delete overwrite newer recycle trash" },
-  { id: "archives", label: "Archive Types", keywords: "zip tar archive plugin" },
+  { id: "archives", label: "Archive Types", keywords: "zip tar 7z rar gzip archive masks plugin" },
   { id: "shortcuts", label: "Toolbars, Shortcuts", keywords: "keyboard shortcut toolbar command key binding" },
   { id: "openwith", label: "Open With", keywords: "open with application program editor command" },
   { id: "tweaks", label: "Tweaks", keywords: "hints escape esc column line spacing log messages most recently used mru name filter presets" },
@@ -520,36 +521,41 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
 
               <Match when={page() === "archives"}>
                 <p class="muted">
-                  Archives are compared as files. Browsing archive contents as
-                  folders is not supported yet.
+                  Files whose names match these masks are archives: Folder Compare can browse them as folders (use one as a base
+                  folder, or set Session Settings › Handling › Handle archives to As folders). Separate masks with ";"; clear a
+                  type's masks to treat its files as plain files. Only zip archives can be changed; the others are read-only.
                 </p>
-                <table class="opt-table">
+                <table class="opt-table archive-types">
                   <thead>
                     <tr>
                       <th>Type</th>
                       <th>Masks</th>
-                      <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <For
-                      each={[
-                        ["Zip", "*.zip;*.jar;*.war"],
-                        ["Tar", "*.tar"],
-                        ["Gzip", "*.gz;*.tgz"],
-                        ["7-Zip", "*.7z"],
-                      ]}
-                    >
-                      {([t, m]) => (
-                        <tr class="muted">
-                          <td>{t}</td>
-                          <td>{m}</td>
-                          <td>As files</td>
+                    <For each={ARCHIVE_TYPES}>
+                      {(t) => (
+                        <tr>
+                          <td>{t.type}</td>
+                          <td>
+                            <input
+                              type="text"
+                              aria-label={`${t.type} masks`}
+                              value={draft.archiveTypes[t.id] ?? t.masks}
+                              placeholder="(not an archive)"
+                              onChange={(e) => setDraft("archiveTypes", t.id, e.currentTarget.value.trim())}
+                            />
+                          </td>
                         </tr>
                       )}
                     </For>
                   </tbody>
                 </table>
+                <div class="opt-row">
+                  <button type="button" class="tb-btn" onClick={() => setDraft("archiveTypes", defaultArchiveTypes())}>
+                    Restore Default Masks
+                  </button>
+                </div>
               </Match>
 
               <Match when={page() === "shortcuts"}>

@@ -1,4 +1,5 @@
 pub mod align;
+pub mod archive;
 pub mod backend;
 pub mod cli;
 pub mod diff;
@@ -322,7 +323,7 @@ struct DataUrl {
 #[tauri::command]
 async fn read_data_url(path: String) -> CmdResult<DataUrl> {
     blocking(move || {
-        let bytes = std::fs::read(&path).map_err(s)?;
+        let bytes = std::fs::read(archive::resolve(&path).map_err(s)?).map_err(s)?;
         let ext = std::path::Path::new(&path)
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
@@ -382,12 +383,20 @@ async fn load_settings() -> CmdResult<serde_json::Value> {
 
 #[tauri::command]
 async fn save_settings(settings: serde_json::Value) -> CmdResult<()> {
-    blocking(move || settings::save(&settings).map_err(s)).await
+    blocking(move || {
+        archive::configure(&settings);
+        settings::save(&settings).map_err(s)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn reset_settings() -> CmdResult<()> {
-    blocking(|| settings::reset().map_err(s)).await
+    blocking(|| {
+        archive::configure(&serde_json::Value::Null);
+        settings::reset().map_err(s)
+    })
+    .await
 }
 
 #[tauri::command]
