@@ -312,6 +312,22 @@ async fn compare_tables(left: String, right: String, options: table::TableOption
     blocking(move || table::compare_tables(&left, &right, &options).map_err(s)).await
 }
 
+/// Compares edited table rows (each side's rows as read, header included).
+#[tauri::command]
+async fn compare_table_data(left: Vec<Vec<String>>, right: Vec<Vec<String>>, options: table::TableOptions) -> CmdResult<table::TableResult> {
+    blocking(move || Ok(table::compare_rows(left, right, &options))).await
+}
+
+/// Saves edited table rows as delimited text.
+#[tauri::command]
+async fn save_table(path: String, rows: Vec<Vec<String>>, delimiter: String, quote: String, backup: Option<fileio::BackupSpec>) -> CmdResult<fileio::PathInfo> {
+    blocking(move || {
+        table::save_table(&path, &rows, &delimiter, &quote, backup.as_ref()).map_err(s)?;
+        Ok(fileio::path_info(&path))
+    })
+    .await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DataUrl {
@@ -491,6 +507,8 @@ pub fn run(spec: cli::LaunchSpec, solo: bool) {
             pix_compare,
             pix_image,
             compare_tables,
+            compare_table_data,
+            save_table,
             read_data_url,
             quick_compare,
             list_sessions,

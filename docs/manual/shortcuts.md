@@ -208,10 +208,22 @@ In the find bar, `Enter` finds the next match, `Shift+Enter` finds the previous 
 | --- | --- |
 | Save Session | `Shift+Ctrl+S` |
 | Reload | `F5` |
+| Save / Save As… | `Ctrl+S` / `F12` |
+| Undo / Redo | `Ctrl+Z` / `Ctrl+Y` or `Shift+Ctrl+Z` |
 | Copy | `Ctrl+C` or `Ctrl+Insert` |
+| Modify Cell | `F2` |
+| Copy Cell / Copy Row to Other Side | `Ctrl+R` / `Shift+Ctrl+R` |
+| Insert Row / Insert Row Above | `Ctrl+Enter` / `Shift+Ctrl+Enter` |
+| Delete Row | `Del` |
 | Next Difference | `Ctrl+N` or `Alt+Down` |
 | Previous Difference | `Ctrl+P` or `Alt+Up` |
+| Next / Previous Difference Cell | `Alt+Right` / `Alt+Left` |
+| Next / Previous Difference Sheet | `Ctrl+PgDn` / `Ctrl+PgUp` |
+| Find… / Replace… | `Ctrl+F` / `Ctrl+H` |
+| Find Next / Find Previous | `F3` / `Shift+F3` |
+| Go To… | `Ctrl+G` |
 | Row Up / Row Down | `Up` / `Down` |
+| Cell Left / Cell Right | `Left` / `Right` |
 | Extend Selection Up / Down | `Shift+Up` / `Shift+Down` |
 
 ## Hex Compare

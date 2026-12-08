@@ -334,6 +334,29 @@ export interface TableOptions {
   numTolerance: number;
   /** `numTolerance` is a percentage of the larger value. */
   numRelative: boolean;
+  /** Format › Type: column widths of fixed-width data (non-empty replaces the delimiter). */
+  fixedWidths?: number[];
+  /** Text qualifier (quote character); "" = none. */
+  quote?: string;
+  mergeDelimiters?: boolean;
+  /** Whitespace around each field is removed when reading. */
+  trimFields?: boolean;
+  /** Format › Regional. */
+  decimalSep?: string;
+  thousandsSep?: string;
+  /** "" (no date comparison), "ymd", "mdy" or "dmy". */
+  dateOrder?: string;
+  /** Session › Sheets: compared sheet pair, alignment ("name" / "order") and custom pairs. */
+  sheet?: number;
+  sheetAlign?: string;
+  sheetPairs?: { left: string | null; right: string | null }[];
+  /** Session › Columns: "position" / "name", custom pairs [left, right] and per-column handling. */
+  columnAlign?: string;
+  columnPairs?: [number | null, number | null][];
+  columnKinds?: string[];
+  /** Session › Rows: alignment without keys ("patience", "standard", "myers", "none") and sorting. */
+  rowAlign?: string;
+  sortRows?: boolean;
 }
 export interface TableRow {
   l?: number;
@@ -351,6 +374,15 @@ export interface TableResult {
   rows: TableRow[];
   delimiter: string;
   columns: number;
+  leftCols: (number | null)[];
+  rightCols: (number | null)[];
+  leftHeader: string[];
+  rightHeader: string[];
+  sheets: { left?: string; right?: string; status: string }[];
+  sheet: number;
+  leftRaw: string[][];
+  rightRaw: string[][];
+  editable: [boolean, boolean];
 }
 
 export interface Session {
@@ -401,6 +433,11 @@ export const api = {
   pixImage: (path: string) => invoke<string>("pix_image", { path }),
   compareTables: (left: string, right: string, options: TableOptions) =>
     invoke<TableResult>("compare_tables", { left, right, options }),
+  /** Compares edited rows (each side as read, header row included). */
+  compareTableData: (left: string[][], right: string[][], options: TableOptions) =>
+    invoke<TableResult>("compare_table_data", { left, right, options }),
+  saveTable: (path: string, rows: string[][], delimiter: string, quote: string, backup?: BackupSpec) =>
+    invoke<PathInfo>("save_table", { path, rows, delimiter, quote, backup: backup ?? null }),
   readDataUrl: (path: string) => invoke<{ url: string; size: number }>("read_data_url", { path }),
   quickCompare: (left: string, right: string, mode: string) => invoke<number>("quick_compare", { left, right, mode }),
   listSessions: () => invoke<Session[]>("list_sessions"),

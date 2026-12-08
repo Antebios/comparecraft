@@ -26,13 +26,14 @@ pub const MAX_LINES_PER_SIDE: usize = 2_000_000;
 pub const MAX_TABLE_FILE_BYTES: u64 = 64 << 20;
 /// Picture files are decoded whole and returned as PNG data URLs; larger files get `LIMIT`.
 pub const MAX_PICTURE_FILE_BYTES: u64 = 64 << 20;
-pub const METHODS: [&str; 11] = [
+pub const METHODS: [&str; 12] = [
     "path.info",
     "text.load",
     "text.diff",
     "text.merge",
     "hex.align",
     "table.compare",
+    "table.compareData",
     "pix.compare",
     "pix.image",
     "folder.compare",
@@ -190,6 +191,15 @@ struct MergeParams {
     right: Vec<String>,
     #[serde(default)]
     rules: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TableDataParams {
+    left: Vec<Vec<String>>,
+    right: Vec<Vec<String>>,
+    #[serde(default)]
+    options: table::TableOptions,
 }
 
 #[derive(Deserialize)]
@@ -465,6 +475,10 @@ pub fn call(method: &str, value: Value) -> Result<Value, RpcError> {
             // Files above hex::ALIGN_MEMORY_LIMIT are streamed and compared positionally.
             let aligned = hex::hex_align(&p.left, &p.right, p.align).map_err(|e| io_error(&format!("{} / {}", p.left, p.right), &e))?;
             to_value(aligned)
+        }
+        "table.compareData" => {
+            let p: TableDataParams = params(value)?;
+            to_value(table::compare_rows(p.left, p.right, &p.options))
         }
         "table.compare" => {
             let p: TableParams = params(value)?;
@@ -958,8 +972,8 @@ mod tests {
         assert_eq!(
             json!(METHODS),
             json!([
-                "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare", "pix.compare",
-                "pix.image", "folder.compare", "folder.compareItems", "file.quickCompare"
+                "path.info", "text.load", "text.diff", "text.merge", "hex.align", "table.compare",
+                "table.compareData", "pix.compare", "pix.image", "folder.compare", "folder.compareItems", "file.quickCompare"
             ])
         );
         assert_eq!(inits[1]["error"]["code"], json!(code::INVALID_REQUEST));
