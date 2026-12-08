@@ -183,12 +183,20 @@ const isTextInput = (el: EventTarget | null) => {
 // Editing chords that belong to a focused text input rather than the view.
 const INPUT_NATIVE = new Set(["Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y", "Shift+Ctrl+Z", "Del", "BkSp", "Ctrl+Del", "Ctrl+BkSp", "Shift+Ctrl+Del", "Shift+Ctrl+BkSp"]);
 
+// Select All chords: in text inputs they keep their native meaning, everywhere else only commands handle them.
+const SELECT_ALL_CHORDS = new Set(["Ctrl+A", "Shift+Ctrl+A"]);
+
 /** Finds and runs the command bound to the event; returns true if handled. */
 export function dispatchKey(e: KeyboardEvent, scope: string): boolean {
   if (e.defaultPrevented || e.isComposing) return false;
-  if (document.querySelector(".modal-backdrop")) return false;
   const chord = chordOf(e);
   const inInput = isTextInput(e.target);
+  // Outside a text field, Ctrl+A must never select the whole window; a view's Select All command handles it below.
+  if (SELECT_ALL_CHORDS.has(chord) && !inInput) {
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
+  }
+  if (document.querySelector(".modal-backdrop")) return false;
   const plain = !/(^|\+)(Ctrl|Alt|MacCtrl)\+/.test(chord) && !/^(Shift\+)?F\d+$/.test(chord);
   for (const c of commandsFor(scope)) {
     const bindings = [c.keys, ...(c.altKeys ?? [])].filter(Boolean) as string[];

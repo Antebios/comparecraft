@@ -2,7 +2,7 @@ import { ask, emit, isEmbedded, listen, save as saveDialog } from "../host";
 import { settings } from "../settings";
 import { batch, createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show } from "solid-js";
 import { api, errText, strictRules, type Chunk, type MergeResult, type Rules, type TextFile } from "../api";
-import { Btn, editorRowHeight, Modal, PathBar, useViewport, WrappedText } from "../components/common";
+import { Btn, editorRowHeight, Modal, PathBar, usePaneFocus, useViewport, WrappedText } from "../components/common";
 import { fixedLayout, layoutRange, PROBE, rowLayout, useWrapMetrics, wrapper } from "../wrap";
 import { displayKeys, registerCommands } from "../commands";
 import { showContextMenu } from "../components/ContextMenu";
@@ -59,6 +59,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   let bottom!: HTMLDivElement;
   let rulerTop!: HTMLDivElement;
   let rulerBot!: HTMLDivElement;
+  const paneFocus = usePaneFocus<"top" | "bottom">("top");
   const vpTop = useViewport(() => top);
   const vpBot = useViewport(() => bottom);
   const wordWrap = () => (tab().options.wordWrap as boolean | undefined) ?? settings.textWordWrap;
@@ -419,7 +420,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
           </div>
         ))}
       </div>
-      <div class="mtop" classList={{ wrapped: wordWrap() }} ref={top} onScroll={(e) => vpTop.setScrollTop(e.currentTarget.scrollTop)}>
+      <div class="mtop" classList={{ wrapped: wordWrap() }} ref={top} {...paneFocus.paneProps("top")} onScroll={(e) => vpTop.setScrollTop(e.currentTarget.scrollTop)}>
         <div style={{ height: `${topLayout().total * editorRowHeight()}px`, position: "relative" }}>
           <div class="wrap-ruler" aria-hidden="true" ref={rulerTop}>
             <div class="mcell">
@@ -459,7 +460,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
         <span class="plabel">{LABELS[3]}</span>
         <PathBar value={outputPath()} title={tab().titles?.[3]} saveDialog onCommit={(p) => setPath(3, p)} dirty={dirty()} />
       </div>
-      <div class="mbottom" classList={{ wrapped: wordWrap() }} ref={bottom} onScroll={(e) => vpBot.setScrollTop(e.currentTarget.scrollTop)}>
+      <div class="mbottom" classList={{ wrapped: wordWrap() }} ref={bottom} {...paneFocus.paneProps("bottom")} onScroll={(e) => vpBot.setScrollTop(e.currentTarget.scrollTop)}>
         <div style={{ height: `${outLayout().total * editorRowHeight()}px`, position: "relative" }}>
           <div class="wrap-ruler" aria-hidden="true" ref={rulerBot}>
             <span class="ln" />
