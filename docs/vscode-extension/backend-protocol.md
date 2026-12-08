@@ -154,11 +154,17 @@ document APIs (decision for T010).
 | `text.merge` | `{ base, left, right: string[], rules? }` | desktop `MergeResult`: `{ chunks, conflicts, changes }` |
 | `hex.align` | `{ left, right, align? }` (absolute files; `align` is `none`, `fast` or `complete`, default `complete`) | desktop `HexAlignment` (byte alignment rows and sizes) |
 | `table.compare` | `{ left, right, options? }` (absolute files; desktop `TableOptions`) | desktop `TableResult` |
+| `table.compareData` | `{ left: string[][], right: string[][], options? }` (each side's rows as read, header row included) | desktop `TableResult` for the given rows (no sheets) |
 | `pix.compare` | `{ left, right, options?, leftData?, rightData? }` (absolute files; `*Data` is an already decoded image as base64 or a data URL) | desktop `PixResult` with a PNG difference image as a data URL |
 | `pix.image` | `{ path }` (absolute file) | PNG data URL of the decoded picture (for formats the webview can't show) |
 | `folder.compare` | `{ left, right, options? }` (absolute existing directories) | desktop `FolderResult`: `{ root: Node, summary: { files, same, similar, diff, leftOnly, rightOnly, errors } }` |
 | `folder.compareItems` | `{ left, right, rels, options? }` (absolute existing directories; `rels` is an array of safe relative item paths) | `Array<Node | null>` with `null` for each item no longer present or filtered out; results retain the input order |
 | `file.quickCompare` | `{ left, right, mode }` (absolute existing files; `mode` is `rules`, `size`, `crc` or `binary`) | Integer verdict from the desktop quick engine |
+
+`table.compareData` was added within protocol 1; check `capabilities.methods` before calling it.
+`TableOptions` may also carry the format, sheet, column and row fields (all optional), and `TableResult`
+adds `leftCols`, `rightCols`, `leftHeader`, `rightHeader`, `sheets`, `sheet`, `leftRaw`, `rightRaw` and
+`editable`. Spreadsheet (`xlsx`, `xlsm`, `xls`, `xlsb`, `ods`) and HTML files are read as tables.
 
 `FolderResult` and each non-null folder item use the shared desktop shapes.
 `Node` contains `name`, `rel`, `dir`, and `status`, with optional `children`,

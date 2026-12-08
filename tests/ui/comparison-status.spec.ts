@@ -14,7 +14,10 @@ test("text and binary verdicts preserve importance and orphan differences", () =
 });
 
 test("table verdicts count all row kinds including one-sided rows", () => {
-  const table: TableResult = { header: [], left: [], right: [], rows: [], delimiter: ",", columns: 0 };
+  const table: TableResult = {
+    header: [], left: [], right: [], rows: [], delimiter: ",", columns: 0,
+    leftCols: [], rightCols: [], leftHeader: [], rightHeader: [], sheets: [], sheet: 0, leftRaw: [], rightRaw: [], editable: [true, true],
+  };
   expect(tableStatus(table).status).toBe("same");
   expect(tableStatus({ ...table, rows: [{ k: "unimportant" }] }).status).toBe("similar");
   for (const k of ["changed", "left", "right"] as const)

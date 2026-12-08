@@ -66,6 +66,7 @@ export default defineConfig({
             const methods: Record<string, string> = {
               path_info: "path.info", load_text: "text.load", diff_texts: "text.diff", merge_texts: "text.merge",
               hex_align: "hex.align", compare_tables: "table.compare", pix_compare: "pix.compare", pix_image: "pix.image",
+              compare_table_data: "table.compareData",
             };
             let result: unknown;
             if (cmd === "compare_folders") result = await folderResult(args.left, args.right, args.options ?? {});
@@ -74,6 +75,14 @@ export default defineConfig({
             else if (cmd === "find_session") result = null;
             else if (cmd === "save_session" || cmd === "save_settings") result = null;
             else if (cmd === "read_bytes") result = (await readFile(args.path)).subarray(args.offset, args.offset + args.len).toString("base64");
+            else if (cmd === "save_table") {
+              // Delimited text as the engine writes it (quotes only where needed), for edit-and-save tests.
+              const d: string = args.delimiter || ",";
+              const q: string = args.quote ?? '"';
+              const cell = (c: string) => (q && (c.includes(d) || c.includes(q) || /[\r\n]/.test(c)) ? q + c.split(q).join(q + q) + q : c);
+              await writeFile(args.path, (args.rows as string[][]).map((r) => r.map(cell).join(d)).join("\n") + "\n");
+              result = await backend.request("path.info", { path: args.path });
+            }
             else if (cmd === "read_data_url") {
               const data = await readFile(args.path);
               result = { url: `data:image/${extname(args.path).slice(1)};base64,${data.toString("base64")}`, size: data.length };
