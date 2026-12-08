@@ -1,10 +1,10 @@
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
-import { getCurrentWindow, isEmbedded, message } from "./host";
-import { isArchiveFile, isArchiveMember } from "./archivePath";
+import { getCurrentWindow, message } from "./host";
 import { api, basename, type LaunchSpec, type Session, type ViewKind } from "./api";
 import { setSetting, settings, type WorkspaceTab } from "./settings";
 import type { ComparisonListener, ComparisonStatus } from "./comparisonStatus";
+import { isArchiveMember, opensAsArchiveFolders } from "./archivePath";
 
 export interface Tab {
   id: string;
@@ -67,6 +67,8 @@ export function openTab(init: Partial<Tab> & { kind: ViewKind }): string {
     dirty: false,
     ...init,
   };
+  // Items inside archives are read-only.
+  if (tab.paths.some((p) => !!p && isArchiveMember(p))) tab.readOnly = tab.paths.map((p, i) => !!tab.readOnly?.[i] || (!!p && isArchiveMember(p)));
   setState(produce((s) => {
     const at = settings.tabNewNext ? s.tabs.findIndex((t) => t.id === s.active) : -1;
     if (at >= 0) s.tabs.splice(at + 1, 0, tab);
@@ -221,13 +223,11 @@ export async function openAuto(paths: string[], forceKind?: ViewKind, onComparis
       if (!first) kind = "text";
       else if (first.isDir) kind = "folder";
       // Two archive files compare as folders of their contents (desktop only).
-      else if (!isEmbedded() && infos.length > 1 && infos.every((i) => i.exists && isArchiveFile(i.path))) kind = "folder";
+      else if (infos.every((i) => i.exists) && opensAsArchiveFolders(infos.map((i) => i.path))) kind = "folder";
       else kind = (["text", "hex", "table", "picture"].includes(first.kind) ? first.kind : "text") as ViewKind;
     }
   }
-  // Items inside archives are read-only.
-  const readOnly = paths.map(isArchiveMember);
-  return openTab({ kind, paths, onComparison, ...(readOnly.some(Boolean) ? { readOnly } : {}) });
+  return openTab({ kind, paths, onComparison });
 }
 
 export async function openSpec(spec: LaunchSpec) {

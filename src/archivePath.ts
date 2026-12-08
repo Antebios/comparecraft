@@ -3,6 +3,7 @@
 // in the engine.
 import { ARCHIVE_TYPES, type ArchiveTypeId } from "./archiveTypes";
 import { settings } from "./settings";
+import { isEmbedded } from "./host";
 
 /** Path segments, split at `/` and `\`. */
 const segments = (path: string) => path.split("/").flatMap((s) => s.split("\\")).filter(Boolean);
@@ -57,3 +58,9 @@ export const isArchiveFile = (path: string) => hasArchiveExt(segments(path).at(-
 
 /** Whether a path names an item inside an archive: an earlier segment is an archive name. */
 export const isArchiveMember = (path: string) => segments(path).slice(0, -1).some(hasArchiveExt);
+
+/**
+ * Whether these files open as folders of their contents: two or more archives, in the desktop app.
+ * The VS Code extension reads files itself, so it keeps archives as files.
+ */
+export const opensAsArchiveFolders = (paths: string[]) => !isEmbedded() && paths.length > 1 && paths.every(isArchiveFile);
