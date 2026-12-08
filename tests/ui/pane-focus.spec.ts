@@ -135,6 +135,8 @@ test("inline text editing keeps native Ctrl+A behavior", async ({ page, folders 
   await firstLine.dblclick();
   const editor = view(page).locator(".line-edit");
   await expect(editor).toHaveValue("one");
+  // The editor takes focus just after it opens; keys pressed before that go elsewhere.
+  await expect(editor).toBeFocused();
   await page.keyboard.press("Control+a");
   await page.keyboard.type("X");
   await expect(editor).toHaveValue("X");
