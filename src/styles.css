@@ -2012,6 +2012,37 @@ kbd {
   color: var(--fg);
   background: none;
 }
+.side-status {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--border);
+  background: var(--bg2);
+  font-size: 0.85em;
+  flex: none;
+}
+.side-status-cell {
+  text-align: center;
+  padding: 1px 8px;
+  color: var(--muted);
+  min-height: 1.4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-status-cell + .side-status-cell {
+  border-left: 1px solid var(--border);
+}
+.side-status-cell.disabled {
+  color: var(--fg);
+}
+.statusbar .status-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  min-height: 0;
+  height: 1.6em;
+}
 .log-pane {
   height: 140px;
   flex: none;

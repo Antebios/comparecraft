@@ -14,6 +14,7 @@ import {
   type FolderResult,
   type FolderComparisonProgress,
   type Status,
+  type SideAccess,
   type ContentVerdict,
   type Summary,
   type ViewKind,
@@ -108,6 +109,8 @@ export const defaultOptions = (): FolderOptions => ({
   ...(settings.folderDefaults ?? {}),
   align: [],
 });
+
+const READ_ONLY_VIEW: SideAccess = { editable: false, reason: "Read-only comparison view" };
 
 interface Flat {
   node: FNode;
@@ -317,10 +320,21 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     ...(suppress() || peek() ? { include: "*", exclude: "", includeFolders: "", otherFilters: [], excludeHidden: false, respectGitignore: false } : {}),
   });
   const flatMode = () => folderMode() === "flatten";
+  /** Whether each side can be changed, for the status under each pane. */
+  const [access, setAccess] = createSignal<[SideAccess, SideAccess] | null>(null);
+  createEffect(on([left, right, () => result()], ([l, r]) => {
+    if (comparisonOnly) return setAccess([READ_ONLY_VIEW, READ_ONLY_VIEW]);
+    void Promise.all([l, r].map((p) => api.folderSideAccess(p).catch((e): SideAccess => ({ editable: false, reason: errText(e) }))))
+      .then(([a, b]) => { if (!disposed && l === left() && r === right()) setAccess([a, b]); });
+  }));
   let loadedOnce = false;
   let comparisonEpoch = 0;
   let disposed = false;
   let stopProgress: (() => void) | undefined;
+  /** Request id of the running comparison, for Stop. */
+  let runningRequest: string | undefined;
+  /** Base folders the shown result belongs to. */
+  let resultBases: [string, string] | undefined;
   const openedRows = new Map<string, number>();
   onCleanup(() => { disposed = true; stopProgress?.(); });
 
@@ -335,6 +349,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
       return;
     }
     const requestId = crypto.randomUUID();
+    runningRequest = requestId;
     let unlisten: (() => void) | undefined;
     const release = () => { const stop = unlisten; unlisten = undefined; stop?.(); };
     stopProgress = release;
@@ -349,6 +364,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
       const r = await api.compareFolders(left(), right(), compareOptions(), unlisten ? requestId : undefined);
       if (disposed || epoch !== comparisonEpoch) return;
       setResult(r);
+      resultBases = [left(), right()];
       if (!loadedOnce) {
         loadedOnce = true;
         if (tab().expandAll) expandAll(r.root);
@@ -362,11 +378,32 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     } finally {
       release();
       if (stopProgress === release) stopProgress = undefined;
+      if (runningRequest === requestId) runningRequest = undefined;
       if (!disposed && epoch === comparisonEpoch) {
         setBusy(false);
         setProgress(null);
       }
     }
+  }
+
+  /**
+   * Stops the running comparison: the engine is told to stop, and the view stops waiting for it
+   * at once. The previous result stays when it is for the same folders.
+   */
+  function stopComparison() {
+    if (!busy()) return;
+    const id = runningRequest;
+    comparisonEpoch++;
+    stopProgress?.();
+    stopProgress = undefined;
+    runningRequest = undefined;
+    if (id) void api.cancelFolderComparison(id).catch(() => false);
+    setBusy(false);
+    setProgress(null);
+    const same = resultBases?.[0] === left() && resultBases?.[1] === right();
+    if (!same) setResult(null);
+    log(same ? "Comparison stopped; showing the previous result." : "Comparison stopped.");
+    setMessageRaw("Comparison stopped.");
   }
 
   onMount(async () => {
@@ -1700,6 +1737,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
     { id: "col-size", menu: "View", hidden: true, label: "Size", checked: () => settings.folderColumns.size, run: () => setSetting("folderColumns", { ...settings.folderColumns, size: !settings.folderColumns.size }) },
     { id: "col-modified", menu: "View", hidden: true, label: "Modified", checked: () => settings.folderColumns.modified, run: () => setSetting("folderColumns", { ...settings.folderColumns, modified: !settings.folderColumns.modified }) },
     { id: "legend", menu: "View", group: "panes", label: "Legend", keys: "Ctrl+Alt+L", run: () => setLegend(true) },
+    { id: "stop", menu: "Actions", group: "stop", label: "Stop", enabled: busy, run: stopComparison },
     { id: "log", menu: "View", group: "panes", label: "Log", checked: logOpen, run: () => setLogOpen(!logOpen()) },
     { id: "expand-all", menu: "View", group: "expand", label: "Expand All", run: () => expandAll() },
     { id: "collapse-all", menu: "View", group: "expand", label: "Collapse All", run: () => setExpanded(new Set<string>()) },
@@ -1839,6 +1877,7 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
         <Btn title="Comparison rules (Session Settings)" onClick={() => settingsDialog("comparison")}>⚖ Rules</Btn>
         <Btn title="Swap sides" onClick={swap}>⇄ Swap</Btn>
         <Btn title="Refresh" kbd="F5" onClick={refresh}>⟳ Refresh</Btn>
+        <Btn title="Stop the running comparison" onClick={stopComparison} disabled={!busy()}>■ Stop</Btn>
         <SessionSaveButton tab={tab()} onSave={saveSession} />
       </div>
       <div class="filterbar">
@@ -1972,7 +2011,24 @@ export default function FolderCompare(props: { tab: Tab; active: boolean }) {
           </div>
         </div>
       </Show>
+      <div class="side-status" role="group" aria-label="Side status">
+        <For each={[0, 1] as const}>
+          {(i) => (
+            <div class={`side-status-cell ${i ? "right" : "left"}`} data-testid={`side-status-${i ? "right" : "left"}`}
+              classList={{ disabled: !!access() && !access()![i].editable }}>
+              <Show when={access()}>
+                {(a) => a()[i].editable ? (a()[i].reason || "Editing enabled") : `Editing disabled${a()[i].reason ? `: ${a()[i].reason}` : ""}`}
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
       <div class="statusbar">
+        <Show when={busy()}>
+          <button class="tb-btn status-stop" title="Stop the running comparison" onClick={stopComparison}>
+            ■ Stop
+          </button>
+        </Show>
         <Show when={result()} fallback={<span>{busy() ? "Comparing…" : ""}</span>}>
           {(r) => (
             <span>

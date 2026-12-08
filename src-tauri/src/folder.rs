@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -498,6 +499,8 @@ pub(crate) struct Ctx<'a> {
     progress: Option<&'a dyn Fn(ComparisonProgress)>,
     discovered: Cell<usize>,
     last_progress: Cell<Instant>,
+    /// Set from another thread to stop the comparison (toolbar Stop).
+    cancel: Option<&'a AtomicBool>,
 }
 
 impl<'a> Ctx<'a> {
@@ -506,6 +509,7 @@ impl<'a> Ctx<'a> {
         Ctx {
             o, masks: Masks::new(o), filters: o.other_filters.iter().filter_map(|f| Filter::compile(f, now)).collect(),
             gitignore: None, pending: RefCell::new(None), progress: None, discovered: Cell::new(0), last_progress: Cell::new(Instant::now()),
+            cancel: None,
         }
     }
 
@@ -516,6 +520,16 @@ impl<'a> Ctx<'a> {
             cx.gitignore = Some(GitIgnores::new(roots));
         }
         cx
+    }
+
+    /// Whether the comparison was asked to stop.
+    fn stopped(&self) -> bool {
+        self.cancel.is_some_and(|c| c.load(AtomicOrdering::Relaxed))
+    }
+
+    /// Fails with [`stopped_error`] once the comparison was asked to stop.
+    fn check(&self) -> io::Result<()> {
+        if self.stopped() { Err(stopped_error()) } else { Ok(()) }
     }
 
     fn notify(&self, phase: &'static str, completed: usize, total: Option<usize>, force: bool) {
@@ -834,6 +848,7 @@ fn orphan_tree(parent: &Loc, rel: &str, name: &str, m: &Meta, left: bool, cx: &C
                 let mut entries: Vec<_> = l.entries.into_iter().collect();
                 entries.sort_by(|a, b| entry_order(&a.0, &b.0, cx.o.dot_names_first));
                 for (_, (cname, cm)) in entries {
+                    if cx.stopped() { break; }
                     let crel = format!("{rel}/{cname}");
                     node.children.push(orphan_tree(&loc, &crel, &cname, &cm, left, cx, sum));
                 }
@@ -849,6 +864,7 @@ fn orphan_tree(parent: &Loc, rel: &str, name: &str, m: &Meta, left: bool, cx: &C
 }
 
 fn compare_dirs(lp: &Loc, rp: &Loc, rel: &str, cx: &Ctx, sum: &mut Summary) -> io::Result<Vec<Node>> {
+    cx.check()?;
     let o = cx.o;
     let ll = list(lp, rel, cx)?;
     let rl = list(rp, rel, cx)?;
@@ -868,6 +884,7 @@ fn compare_dirs(lp: &Loc, rp: &Loc, rel: &str, cx: &Ctx, sum: &mut Summary) -> i
     keys.dedup();
     let mut out = Vec::new();
     for key in keys {
+        cx.check()?;
         let l = ll.entries.get(&key);
         let r = match aligned.get(&key) {
             Some(rk) if l.is_some() => rl.entries.get(rk),
@@ -1005,6 +1022,7 @@ struct FlatFile {
 }
 
 fn collect_files(loc: &Loc, rel: &str, cx: &Ctx, out: &mut Vec<FlatFile>) -> io::Result<()> {
+    cx.check()?;
     for (_, (name, meta)) in list(loc, rel, cx)?.entries {
         let crel = child_rel(rel, &name);
         if meta.is_dir {
@@ -1075,6 +1093,7 @@ fn compare_flat(left: &Loc, right: &Loc, cx: &Ctx, sum: &mut Summary) -> io::Res
 
 fn finish_comparison(nodes: &mut [Node], left: &Loc, right: &Loc, cx: &Ctx, pending: &mut HashMap<String, (Meta, Meta)>, sum: &mut Summary, total: usize) {
     for node in nodes {
+        if cx.stopped() { return; }
         if node.dir {
             let left_child = node.left.as_ref().map_or_else(|| left.clone(), |side| left.join(&side.name));
             let right_child = node.right.as_ref().map_or_else(|| right.clone(), |side| right.join(&side.name));
@@ -1211,16 +1230,79 @@ fn detect_moves(nodes: &mut [Node], left: &Loc, right: &Loc, sum: &mut Summary) 
 }
 
 pub fn compare_folders(left: &str, right: &str, o: &FolderOptions) -> io::Result<FolderResult> {
-    compare_folders_impl(left, right, o, None)
+    compare_folders_impl(left, right, o, None, None)
 }
 
 pub fn compare_folders_with_progress(left: &str, right: &str, o: &FolderOptions, progress: &dyn Fn(ComparisonProgress)) -> io::Result<FolderResult> {
-    compare_folders_impl(left, right, o, Some(progress))
+    compare_folders_impl(left, right, o, Some(progress), None)
 }
 
-fn compare_folders_impl(left: &str, right: &str, o: &FolderOptions, progress: Option<&dyn Fn(ComparisonProgress)>) -> io::Result<FolderResult> {
+/// Whether one side of a folder comparison can be changed, and why not (the status under each pane).
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SideAccess {
+    pub editable: bool,
+    /// Short explanation, e.g. "Snapshot (read-only)"; empty for a writable folder.
+    pub reason: String,
+}
+
+/// Decides [`SideAccess`] for a base folder path without changing anything on disk.
+pub fn side_access(path: &str) -> SideAccess {
+    let no = |reason: &str| SideAccess { editable: false, reason: reason.into() };
+    let yes = |reason: &str| SideAccess { editable: true, reason: reason.into() };
+    if path.trim().is_empty() {
+        return no("No folder loaded");
+    }
+    let p = Path::new(path);
+    if p.is_dir() {
+        return if dir_writable(p) { yes("") } else { no("Folder is read-only") };
+    }
+    if p.is_file() && snapshot::is_snapshot(p) {
+        return no("Snapshot (read-only)");
+    }
+    no("Folder not found")
+}
+
+/// Whether the current user may create entries in `dir`, from its permission bits. Ownership
+/// is read from `/proc/self` where it exists (Linux); elsewhere only the read-only flag counts.
+fn dir_writable(dir: &Path) -> bool {
+    let Ok(m) = fs::metadata(dir) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(me) = fs::metadata("/proc/self") {
+            if me.uid() == 0 {
+                return true;
+            }
+            let mode = m.mode();
+            return if m.uid() == me.uid() { mode & 0o200 != 0 } else if m.gid() == me.gid() { mode & 0o020 != 0 } else { mode & 0o002 != 0 };
+        }
+    }
+    !m.permissions().readonly()
+}
+
+/// The error of a comparison stopped through its cancel flag.
+pub fn stopped_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "Comparison stopped")
+}
+
+/// Whether an error is the one a stopped comparison ends with.
+pub fn is_stopped(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::Interrupted && e.to_string() == "Comparison stopped"
+}
+
+/// Like [`compare_folders_with_progress`] (progress optional), but stops early with
+/// [`stopped_error`] once `cancel` is set. Scanning, listing and per-file comparisons check the
+/// flag between items; a single large file in progress is finished first.
+pub fn compare_folders_cancellable(left: &str, right: &str, o: &FolderOptions, progress: Option<&dyn Fn(ComparisonProgress)>, cancel: &AtomicBool) -> io::Result<FolderResult> {
+    compare_folders_impl(left, right, o, progress, Some(cancel))
+}
+
+fn compare_folders_impl(left: &str, right: &str, o: &FolderOptions, progress: Option<&dyn Fn(ComparisonProgress)>, cancel: Option<&AtomicBool>) -> io::Result<FolderResult> {
     let mut cx = Ctx::new(o);
     cx.progress = progress;
+    cx.cancel = cancel;
+    cx.check()?;
     cx.notify("scanning", 0, None, true);
     let lp = open_source(left)?.ok_or_else(|| io::Error::other(format!("Left folder not found: {left}")))?;
     let rp = open_source(right)?.ok_or_else(|| io::Error::other(format!("Right folder not found: {right}")))?;
@@ -1230,16 +1312,21 @@ fn compare_folders_impl(left: &str, right: &str, o: &FolderOptions, progress: Op
     if progress.is_some() { *cx.pending.borrow_mut() = Some(HashMap::new()); }
     let mut sum = Summary::default();
     let mut children = if o.flatten { compare_flat(&lp, &rp, &cx, &mut sum)? } else { compare_dirs(&lp, &rp, "", &cx, &mut sum)? };
+    // Errors of stopped subfolders are recorded on their nodes; the flag decides.
+    cx.check()?;
     let pending = cx.pending.borrow_mut().take();
     if let Some(mut pending) = pending {
         let total = sum.files as usize;
         sum = Summary { errors: sum.errors, ..Summary::default() };
         cx.notify("comparing", 0, Some(total), true);
+        cx.check()?;
         finish_comparison(&mut children, &lp, &rp, &cx, &mut pending, &mut sum, total);
+        cx.check()?;
         cx.notify("comparing", total, Some(total), true);
     }
     if o.detect_moves {
         detect_moves(&mut children, &lp, &rp, &mut sum);
+        cx.check()?;
     }
     let mut root = Node::new("", "", true, folder_status(&children));
     root.left = Some(lp.root_side(left)?);
@@ -1597,6 +1684,46 @@ fn remove(p: &Path, use_trash: bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_set_cancel_flag_stops_the_comparison() {
+        let dir = std::env::temp_dir().join(format!("cc-cancel-{}", std::process::id()));
+        let (l, r) = (dir.join("l"), dir.join("r"));
+        for d in [&l, &r] {
+            fs::create_dir_all(d.join("sub")).unwrap();
+            for i in 0..20 { fs::write(d.join(format!("sub/f{i}.txt")), format!("{i}")).unwrap(); }
+        }
+        let (ls, rs) = (l.to_string_lossy().into_owned(), r.to_string_lossy().into_owned());
+        let flag = AtomicBool::new(true);
+        for criteria in ["timesize", "binary"] {
+            let o = FolderOptions { criteria: criteria.into(), ..FolderOptions::default() };
+            let err = compare_folders_cancellable(&ls, &rs, &o, None, &flag).unwrap_err();
+            assert!(is_stopped(&err), "{criteria}: {err}");
+        }
+        // Stopping from inside progress: the flag is set as soon as comparing starts.
+        let flag = AtomicBool::new(false);
+        let o = FolderOptions { criteria: "binary".into(), ..FolderOptions::default() };
+        let err = compare_folders_cancellable(&ls, &rs, &o, Some(&|p: ComparisonProgress| if p.phase == "comparing" { flag.store(true, AtomicOrdering::Relaxed) }), &flag).unwrap_err();
+        assert!(is_stopped(&err));
+        // An unset flag gives the same result as a plain comparison.
+        let clear = AtomicBool::new(false);
+        let a = serde_json::to_value(compare_folders_cancellable(&ls, &rs, &o, None, &clear).unwrap()).unwrap();
+        let b = serde_json::to_value(compare_folders(&ls, &rs, &o).unwrap()).unwrap();
+        assert_eq!(a, b);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn side_access_explains_why_a_side_cannot_be_changed() {
+        let dir = std::env::temp_dir().join(format!("cc-access-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        assert_eq!(side_access(&d), SideAccess { editable: true, reason: String::new() });
+        assert!(!side_access("").editable);
+        assert_eq!(side_access("").reason, "No folder loaded");
+        assert_eq!(side_access(&format!("{d}/missing")).reason, "Folder not found");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn progress_preserves_results_and_reports_completed_total() {
         let (_directory, left, right) = fixture();

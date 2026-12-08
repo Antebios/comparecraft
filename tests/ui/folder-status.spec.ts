@@ -511,6 +511,50 @@ test("moved files are marked, counted, and can be hidden", async ({ page, folder
   await expect(page.locator(".frow").filter({ hasText: "gone.txt" })).toHaveCount(1);
 });
 
+test("Stop ends a running comparison from the toolbar or the status bar and logs it", async ({ page, folders }) => {
+  await folders.pair("a.txt", "a\n", "b\n");
+  const pending = await holdFolderComparisons(page);
+  const cancels: string[] = [];
+  await page.route("**/test-invoke", async (route) => {
+    const { cmd, args } = route.request().postDataJSON();
+    if (cmd === "cancel_folder_comparison") cancels.push(args.requestId);
+    await route.fallback();
+  });
+  await page.goto(`/tests/ui/?spec=${encodeURIComponent(JSON.stringify({ kind: "folder", paths: [folders.left, folders.right] }))}`);
+  const toolbarStop = page.locator(".toolbar").getByRole("button", { name: "■ Stop", exact: true });
+  const statusStop = page.locator(".statusbar").getByRole("button", { name: "Stop" });
+  await expect(toolbarStop).toBeEnabled();
+  await expect(statusStop).toBeVisible();
+  await expect.poll(() => pending.length).toBe(1);
+
+  await statusStop.click();
+  expect(cancels).toEqual([pending[0].requestId]);
+  await expect(page.locator(".folder-progress")).toHaveCount(0);
+  await expect(toolbarStop).toBeDisabled();
+  await expect(statusStop).toHaveCount(0);
+  await expect(page.locator(".statusbar [role=status]")).toHaveText("Comparison stopped.");
+  // A late answer from the stopped comparison is ignored.
+  pending[0].release();
+  await pending[0].finished;
+  await expect(page.locator(".frow")).toHaveCount(0);
+
+  // Refresh, then stop from the toolbar.
+  await page.locator(".toolbar").getByRole("button", { name: "⟳ Refresh", exact: true }).click();
+  await expect.poll(() => pending.length).toBe(2);
+  await toolbarStop.click();
+  expect(cancels).toEqual([pending[0].requestId, pending[1].requestId]);
+  await expect(toolbarStop).toBeDisabled();
+  pending[1].release();
+});
+
+test("the status under each pane says whether that side can be edited", async ({ page, folders }) => {
+  await folders.pair("a.txt", "a\n", "a\n");
+  await page.goto(`/tests/ui/?spec=${encodeURIComponent(JSON.stringify({ kind: "folder", paths: [folders.left, folders.left + "-missing"] }))}`);
+  await expect(page.getByTestId("side-status-left")).toHaveText("Editing enabled");
+  await expect(page.getByTestId("side-status-right")).toHaveText("Editing disabled: Folder not found");
+  await expect(page.getByTestId("side-status-right")).toHaveClass(/\bdisabled\b/);
+});
+
 test("folders are colored per side by what each side contains", async ({ page, folders }) => {
   const side = (name: string, size = 10) => ({ name, size, modified: 1000 });
   const pair = (name: string, rel: string, status: FNode["status"], newer?: "left" | "right"): FNode =>

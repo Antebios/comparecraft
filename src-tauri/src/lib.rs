@@ -89,23 +89,52 @@ async fn merge_texts(
     blocking(move || Ok(merge::merge3(&base, &left, &right, &rules))).await
 }
 
+/// Cancel flags of running folder comparisons, by request id.
+fn folder_cancels() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+    static CANCELS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>> = std::sync::OnceLock::new();
+    CANCELS.get_or_init(Default::default)
+}
+
 #[tauri::command]
 async fn compare_folders(window: tauri::WebviewWindow, left: String, right: String, options: folder::FolderOptions, request_id: Option<String>) -> CmdResult<folder::FolderResult> {
-    blocking(move || {
-        if let Some(request_id) = request_id {
-            folder::compare_folders_with_progress(&left, &right, &options, &|progress| {
-                let _ = window.emit_to(window.label(), "folder-comparison-progress", serde_json::json!({
-                    "requestId": request_id,
-                    "phase": progress.phase,
-                    "completed": progress.completed,
-                    "total": progress.total,
-                    "discovered": progress.discovered,
-                }));
-            }).map_err(s)
-        } else {
-            folder::compare_folders(&left, &right, &options).map_err(s)
+    let Some(request_id) = request_id else {
+        return blocking(move || folder::compare_folders(&left, &right, &options).map_err(s)).await;
+    };
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    folder_cancels().lock().unwrap_or_else(|p| p.into_inner()).insert(request_id.clone(), cancel.clone());
+    let id = request_id.clone();
+    let result = blocking(move || {
+        folder::compare_folders_cancellable(&left, &right, &options, Some(&|progress: folder::ComparisonProgress| {
+            let _ = window.emit_to(window.label(), "folder-comparison-progress", serde_json::json!({
+                "requestId": id,
+                "phase": progress.phase,
+                "completed": progress.completed,
+                "total": progress.total,
+                "discovered": progress.discovered,
+            }));
+        }), &cancel).map_err(s)
+    }).await;
+    folder_cancels().lock().unwrap_or_else(|p| p.into_inner()).remove(&request_id);
+    result
+}
+
+/// Stops the folder comparison started with `request_id` (toolbar Stop); a finished or unknown
+/// request is ignored. The comparison then fails with "Comparison stopped".
+#[tauri::command]
+fn cancel_folder_comparison(request_id: String) -> bool {
+    match folder_cancels().lock().unwrap_or_else(|p| p.into_inner()).get(&request_id) {
+        Some(flag) => {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            true
         }
-    }).await
+        None => false,
+    }
+}
+
+/// Whether a base folder can be changed, and why not (status under each folder pane).
+#[tauri::command]
+async fn folder_side_access(path: String) -> CmdResult<folder::SideAccess> {
+    blocking(move || Ok(folder::side_access(&path))).await
 }
 
 #[tauri::command]
@@ -479,6 +508,8 @@ pub fn run(spec: cli::LaunchSpec, solo: bool) {
             diff_texts,
             merge_texts,
             compare_folders,
+            cancel_folder_comparison,
+            folder_side_access,
             plan_sync,
             compare_folder_merge,
             execute_actions,
