@@ -1,4 +1,4 @@
-import { ask, emit, isEmbedded, listen, open as openDialog, save as saveDialog, readText, writeText } from "../host";
+import { ask, emit, host, isEmbedded, isTycho, listen, open as openDialog, save as saveDialog, readText, writeText } from "../host";
 import { settings } from "../settings";
 import { batch, createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show } from "solid-js";
 import { api, basename, defaultRules, errText, fmtSize, fmtTime, type DiffResult, type Row, type Rules, type TextFile } from "../api";
@@ -32,6 +32,7 @@ const splitLines = (t: string) => {
 };
 
 async function clipRead(): Promise<string> {
+  if (isTycho()) return readText();
   try {
     return await readText();
   } catch {
@@ -39,6 +40,7 @@ async function clipRead(): Promise<string> {
   }
 }
 async function clipWrite(t: string) {
+  if (isTycho()) return writeText(t);
   try {
     await writeText(t);
   } catch {
@@ -116,6 +118,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const [R, setR] = createSignal<string[]>([]);
   const [dirty, setDirty] = createSignal<[boolean, boolean]>([false, false]);
   const [errors, setErrors] = createSignal<[string, string]>(["", ""]);
+  const [comparisonError, setComparisonError] = createSignal("");
+  const [byteCheck, setByteCheck] = createSignal("");
   const [rules, setRules] = createSignal<Rules>({ ...defaultRules(), ...((tab().options.rules as Rules) ?? {}) });
   const [ruleProfile, setRuleProfile] = createSignal<{ id: string; revision: number } | null>((tab().options.textRuleProfile as { id: string; revision: number } | undefined) ?? null);
   const [ignoreUnimportant, setIgnoreUnimportant] = createSignal((tab().options.ignoreUnimportant as boolean) ?? false);
@@ -223,6 +227,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   let goFirst = settings.nextDiffLoadFirst;
   function recompute(immediate = false) {
     clearTimeout(timer);
+    setComparisonError("");
+    setByteCheck("");
     const t = ++token;
     const run = async () => {
       const [l, r] = [L(), R()];
@@ -255,6 +261,10 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         }
       } catch (e) {
         if (t === token) {
+          if (isTycho()) {
+            setResult(null);
+            setComparisonError(errText(e));
+          }
           setMessage(errText(e));
           publish({ status: "error", error: errText(e) });
         }
@@ -355,7 +365,10 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     updateTab(tab().id, { options });
   }, { defer: true }));
   createEffect(on(ignoreUnimportant, (v) => updateTab(tab().id, { options: { ...tab().options, ignoreUnimportant: v } }), { defer: true }));
-  createEffect(() => updateTab(tab().id, { dirty: dirty()[0] || dirty()[1] }));
+  createEffect(() => {
+    const pendingEdit = isTycho() && (editAll() !== null || !!editing());
+    updateTab(tab().id, { dirty: dirty()[0] || dirty()[1] || pendingEdit, pendingEdit });
+  });
 
   // Effective kind of a row given the "ignore unimportant" toggle.
   const kindOf = (row: Row) => (ignoreUnimportant() && row.k === "unimportant" ? "same" : row.k);
@@ -818,8 +831,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     const m = meta()[s];
     const savedLines = lines(s);
     try {
-      await api.saveText({
+      const saved = await api.saveText({
         path,
+        ...(m?.version && m.path === path ? { version: m.version } : {}),
         lines: savedLines,
         encoding: m?.encoding ?? "UTF-8",
         bom: m?.bom ?? false,
@@ -829,11 +843,18 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         backupKind: settings.backupKind,
         backupDir: settings.backupDir || null,
       });
+      if (saved?.version) {
+        const next = [...meta()] as [TextFile | null, TextFile | null];
+        next[s] = { encoding: "UTF-8", bom: false, eol: "LF", finalNewline: true,
+          size: 0, modified: null, binary: false, readOnly: false, ...m,
+          lines: savedLines, path, version: saved.version };
+        setMeta(next);
+      }
       const d = [...dirty()] as [boolean, boolean];
       d[s] = lines(s) !== savedLines;
       setDirty(d);
       newBase(s);
-      setMessage(`Saved ${path}`);
+      setMessage(`Saved ${path}${saved?.backup ? ` · Backup: ${saved.backup}` : ""}`);
       if (path === tab().paths[s]) recompute(true);
       return true;
     } catch (e) {
@@ -871,6 +892,19 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     if ((dirty()[0] || dirty()[1]) && !(await ask("Reload from disk and discard unsaved changes?", { kind: "warning" }))) return;
     await Promise.all([loadSide(0, tab().paths[0] ?? ""), loadSide(1, tab().paths[1] ?? "")]);
     recompute(true);
+  }
+
+  async function checkDiskBytes() {
+    const compare = host().compareDiskBytes;
+    if (!compare) return;
+    const version = token;
+    setByteCheck("Checking file bytes…");
+    try {
+      const result = await compare(tab().paths[0], tab().paths[1]);
+      if (version === token) setByteCheck(result);
+    } catch (error) {
+      if (version === token) setByteCheck(errText(error));
+    }
   }
 
   function swap() {
@@ -1619,6 +1653,18 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
             <input type="checkbox" checked={backup()} onChange={(e) => setBackup(e.currentTarget.checked)} /> Create backup on save
           </label>
         </RulesPanel>
+      </Show>
+      <Show when={isTycho() && (errors().some(Boolean) || comparisonError())}>
+        <div role="alert" class="banner err">
+          <For each={errors()}>{(error, i) => error && <div>{i() ? "Right" : "Left"}: {error}</div>}</For>
+          <Show when={comparisonError()}><div>{comparisonError()}</div></Show>
+          <button class="tb-btn" onClick={() => host().comparisonSettings?.().catch(e => setMessage(errText(e)))}>Comparison settings</button>{" "}
+          <button class="tb-btn" onClick={reload}>Retry</button>{" "}
+          <Show when={tab().paths[0] && tab().paths[1]}>
+            <button class="tb-btn" title="Compare the saved file bytes without loading them into the editor"
+              onClick={checkDiskBytes}>Quick Compare</button>{" "}{byteCheck()}
+          </Show>
+        </div>
       </Show>
       <Show when={isBinary()}>
         <div class="banner">

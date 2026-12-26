@@ -12,8 +12,8 @@ import { tableStatus } from "../comparisonStatus";
 import { tableInfo } from "../components/InfoDialog";
 import { sessionCommands } from "./sessionMenu";
 import { dropTarget, sideDrop } from "../fileDrop";
+import { COL_W, TableCells, tableCounts } from "../embedded/table";
 
-const COL_W = 140;
 type Filter = "all" | "diffs" | "same";
 type Kind = TableRow["k"];
 
@@ -298,12 +298,6 @@ export default function TableCompare(props: { tab: Tab; active: boolean }) {
   const gridWidth = () => cols().length * COL_W + lnW();
   const selSet = createMemo(() => new Set(selected()));
 
-  const cellClass = (r: TableRow | undefined, c: number, filler: boolean) => {
-    const changed = !!r?.cells?.includes(c);
-    const unimp = changed && !!r?.minor?.includes(c);
-    return { tchanged: changed && !unimp, tminor: unimp, tkey: opts.keys.includes(c), tunimpcol: opts.unimportant.includes(c), filler };
-  };
-
   const side = (s: 0 | 1, ri: number) => {
     const r = () => result()!.rows[ri];
     const n = () => (s === 0 ? r().l : r().r);
@@ -322,23 +316,12 @@ export default function TableCompare(props: { tab: Tab; active: boolean }) {
         <Show when={showRowNums()}>
           <span class="tln">{n() !== undefined ? n()! + 1 : ""}</span>
         </Show>
-        <For each={cols()}>
-          {(c) => (
-            <span class="tcell" classList={cellClass(r(), c, !cells())} style={{ width: `${COL_W}px` }} title={cells()?.[c] ?? ""}>
-              {cells()?.[c] ?? ""}
-            </span>
-          )}
-        </For>
+        <TableCells columns={cols()} row={r()} cells={cells()} keys={opts.keys} unimportant={opts.unimportant} />
       </div>
     );
   };
 
-  const counts = () => {
-    const r = result();
-    const c: Record<Kind, number> = { same: 0, changed: 0, unimportant: 0, left: 0, right: 0 };
-    r?.rows.forEach((x) => c[x.k]++);
-    return c;
-  };
+  const counts = createMemo(() => tableCounts(result()?.rows ?? []));
 
   const headerSide = () => (
     <div class="tside" style={{ width: `${gridWidth()}px` }}>
@@ -384,13 +367,7 @@ export default function TableCompare(props: { tab: Tab; active: boolean }) {
         </div>
         <div class="tdrow" classList={{ [`k-${row ? kindOf(row) : "same"}`]: true }}>
           <span class="tdlab">{s === 0 ? "Left" : "Right"}{n !== undefined ? ` ${n + 1}` : ""}</span>
-          <For each={cols()}>
-            {(c) => (
-              <span class="tcell" classList={cellClass(row, c, !cells)} style={{ width: `${COL_W}px` }} title={cells?.[c] ?? ""}>
-                {cells?.[c] ?? ""}
-              </span>
-            )}
-          </For>
+          <TableCells columns={cols()} row={row} cells={cells} keys={opts.keys} unimportant={opts.unimportant} />
         </div>
       </div>
     );

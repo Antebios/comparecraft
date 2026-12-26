@@ -11,6 +11,7 @@ import { hexStatus } from "../comparisonStatus";
 import { hexInfo } from "../components/InfoDialog";
 import { sessionCommands } from "./sessionMenu";
 import { dropTarget, sideDrop } from "../fileDrop";
+import { alignedSlot, floorIndex, hex2, hexRows, hexSide, layoutOf } from "../embedded/hex";
 
 const PAGE = 64 * 1024;
 
@@ -53,58 +54,6 @@ function pageCache(path: () => string) {
     setVersion((v) => v + 1);
   };
   return { get, reset };
-}
-
-const hex2 = (b: number | undefined) => (b === undefined ? "  " : b.toString(16).padStart(2, "0").toUpperCase());
-const printable = (b: number | undefined) => (b === undefined ? " " : b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : "·");
-
-/** Index of the last element whose key is <= v (keys ascending). */
-function floorIndex(keys: number[], v: number): number {
-  let lo = 0;
-  let hi = keys.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const m = (lo + hi) >> 1;
-    if (keys[m] <= v) {
-      ans = m;
-      lo = m + 1;
-    } else hi = m - 1;
-  }
-  return ans;
-}
-
-/** Precomputed geometry of an aligned map. */
-interface Layout {
-  /** Per map entry: first slot, left offset, right offset. */
-  slot: number[];
-  lOff: number[];
-  rOff: number[];
-  kind: number[];
-  /** Blocks: runs of entries that are all same or all different, each starting a new row. */
-  blocks: { slot: number; end: number; diff: boolean }[];
-  slots: number;
-}
-
-function layoutOf(h: HexAlignment): Layout {
-  const L: Layout = { slot: [], lOff: [], rOff: [], kind: [], blocks: [], slots: 0 };
-  let s = 0;
-  let l = 0;
-  let r = 0;
-  for (const [k, n] of h.map) {
-    L.slot.push(s);
-    L.lOff.push(l);
-    L.rOff.push(r);
-    L.kind.push(k);
-    const diff = k !== 0;
-    const last = L.blocks[L.blocks.length - 1];
-    if (last && last.diff === diff) last.end = s + n;
-    else L.blocks.push({ slot: s, end: s + n, diff });
-    s += n;
-    if (k !== 2) l += n;
-    if (k !== 1) r += n;
-  }
-  L.slots = s;
-  return L;
 }
 
 const KIND_LABEL = ["Same", "Left orphan", "Right orphan", "Different"];
@@ -156,42 +105,8 @@ export default function HexCompare(props: { tab: Tab; active: boolean }) {
     if (left() && right()) void persistSession(tab());
   });
 
-  /** Visible blocks and the first row of each. */
-  const rows = createMemo(() => {
-    const L = layout();
-    const w = width();
-    const blocks: { slot: number; end: number; diff: boolean }[] = [];
-    const first: number[] = [];
-    let n = 0;
-    for (const b of L?.blocks ?? []) {
-      if ((filter() === "diffs" && !b.diff) || (filter() === "same" && b.diff)) continue;
-      blocks.push(b);
-      first.push(n);
-      n += Math.ceil((b.end - b.slot) / w);
-    }
-    return { blocks, first, count: n };
-  });
-
-  /** Slot range [start, end) shown on visible row i. */
-  const rowSlots = (i: number): [number, number] => {
-    const R = rows();
-    const bi = floorIndex(R.first, i);
-    if (bi < 0) return [0, 0];
-    const b = R.blocks[bi];
-    const s = b.slot + (i - R.first[bi]) * width();
-    return [s, Math.min(s + width(), b.end)];
-  };
-
-  /** Map entry, left and right offsets for an aligned slot. */
-  const slotInfo = (slot: number) => {
-    const L = layout();
-    if (!L) return null;
-    const e = floorIndex(L.slot, slot);
-    if (e < 0 || slot >= L.slots) return null;
-    const d = slot - L.slot[e];
-    const k = L.kind[e];
-    return { k, l: k === 2 ? null : L.lOff[e] + d, r: k === 1 ? null : L.rOff[e] + d, lBase: L.lOff[e] + (k === 2 ? 0 : d), rBase: L.rOff[e] + (k === 1 ? 0 : d) };
-  };
+  const rows = createMemo(() => hexRows(layout(), width(), filter()));
+  const slotInfo = (slot: number) => alignedSlot(layout(), slot);
 
   const rowOfSlot = (slot: number) => {
     const R = rows();
@@ -298,32 +213,8 @@ export default function HexCompare(props: { tab: Tab; active: boolean }) {
     void persistSession({ ...tab(), paths });
   }
 
-  const side = (which: 0 | 1, i: number) => {
-    const w = width();
-    const [s0, s1] = rowSlots(i);
-    const get = which === 0 ? lc.get : rc.get;
-    const first = slotInfo(s0);
-    const base = first ? (which === 0 ? first.lBase : first.rBase) : 0;
-    const cells = [];
-    const chars = [];
-    for (let k = 0; k < w; k++) {
-      const slot = s0 + k;
-      const info = slot < s1 ? slotInfo(slot) : null;
-      const off = info ? (which === 0 ? info.l : info.r) : null;
-      const b = off != null ? get(off) : undefined;
-      const kind = info?.k ?? 0;
-      const cls = `hb${off == null ? (info ? " hmiss" : " hpad") : kind === 3 ? " hdiff" : kind !== 0 ? " horph" : ""}${slot === cursor() ? " hcur" : ""}`;
-      cells.push(<span class={cls} onMouseDown={() => info && setCursor(slot)}>{off != null ? hex2(b) : "  "}</span>);
-      chars.push(<span class={cls}>{off != null ? printable(b) : " "}</span>);
-    }
-    return (
-      <div class="hside">
-        <span class="hoff">{base.toString(16).padStart(8, "0").toUpperCase()}</span>
-        <span class="hbytes">{cells}</span>
-        <span class="hchars">{chars}</span>
-      </div>
-    );
-  };
+  const side = (which: 0 | 1, i: number) =>
+    hexSide(layout(), rows(), which, i, width(), which === 0 ? lc.get : rc.get, cursor(), setCursor);
 
   const cur = createMemo(() => (cursor() >= 0 ? slotInfo(cursor()) : null));
   const offStr = (o: number | null, get: (o: number) => number | undefined) =>

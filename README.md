@@ -43,6 +43,59 @@
 
 ## Features
 
+### Embedded read-only viewer
+
+The experimental `@comparecraft/embedded` Solid package renders text,
+hex, table and picture comparisons and unified patches from in-memory
+results. It does not start
+CompareCraft, connect to VS Code, or read or write files. The embedding
+application supplies the data and owns the surrounding controls.
+
+After installing the root dependencies, run `npm --prefix embedded run build`
+to build the local package or `npm pack ./embedded` to produce an archive.
+Run `npm --prefix embedded test` for the isolated browser check. The host
+must provide SolidJS 1.9 and a container with a defined height. Import
+`TextComparisonView` from `@comparecraft/embedded` and pass `left`, `right`
+and `diff` as shown in [the two-instance fixture](tests/ui/viewer.tsx).
+Version 0.2.0 also accepts `onReady(capture)` and `initialViewport` for
+moving a read-only comparison between windows. Call `capture()` before
+unmounting and pass its `TextViewport` to the new instance with the same
+result. The viewport contains the difference index and scroll offsets, not
+file contents or paths.
+Version 0.3.0 adds `HexComparisonView`. Supply `left` and `right` with
+`label` and `bytes` (`Uint8Array`) plus an `alignment` from the same
+snapshot. It shares the desktop byte and offset renderer, windowed
+navigation and viewport handoff. The host chooses the alignment strategy.
+Version 0.4.0 adds `TableComparisonView`. Supply `data` (`TableResult`),
+`leftLabel`, `rightLabel`, `rightHeader`, `rightDelimiter` and the current
+zero-based `keys`. The host recomputes on `onKeysChange`. The component
+shares the desktop table cells and counts without file or clipboard access.
+Version 0.5.0 adds `PictureComparisonView` (two labels, dimensions,
+pixel counts and three bounded PNG previews) and `PatchViewer` (one
+label and decoded lines, with optional viewport handoff). Patch paths
+are display text only. The host decodes all pictures and owns the limits.
+Version 0.6.0 adds `WorkbenchTabs`, `SessionList` and `comparisonTitle`.
+The host supplies display labels, selection and session actions. The package
+does not open files, import desktop state or store session history.
+Version 0.7.0 adds `comparisonReport(input, details)` for existing text,
+hex, table, picture and patch results. It returns plain text or `null`
+above 512 KiB. The host handles escaping for HTML, printing and saving.
+Version 0.8.0 additionally builds `desktop.js` and `desktop.css` for
+Tycho's isolated docked editor. This is the actual desktop `App` with a
+private message-port host, session-only state and local file tools.
+Tycho owns native pickers, guarded saves and rendering disk reports.
+The standalone application and VS Code entry points remain separate.
+Version 0.9.0 keeps that document alive while switching back to Files.
+The host waits for `ready` and sends `openComparison` messages on the
+private port; tab IDs and the active ID are returned without edit buffers.
+Version 0.9.1 enables close-on-last-tab for Tycho only. Closing the last
+comparison asks Tycho to remove the workspace, not to quit the file manager.
+Version 0.10.0 supports Tycho's unsaved changes checklist. The desktop
+host enumerates dirty sides and merge outputs, runs selected save commands
+sequentially and reports what remains. No edit buffers are sent for review.
+Version 0.11.0 keeps failed text loads inside the desktop editor, with
+Retry, Tycho's Comparison settings and a byte check for the selected pair.
+
 ### VS Code extension
 
 Use the [CompareCraft VS Code extension](extensions/vscode/README.md) to open file,

@@ -1,4 +1,4 @@
-import { ask, canOpenDesktop, isEmbedded, message, openDesktopSession, reportsAvailable } from "../host";
+import { ask, canOpenDesktop, isEmbedded, isTycho, message, openDesktopSession, reportsAvailable } from "../host";
 import { createSignal, Show, type JSX } from "solid-js";
 import { api, dirname, type ReportRequest } from "../api";
 import type { Command } from "../commands";
@@ -113,7 +113,7 @@ export function sessionCommands(o: SessionMenuOptions): Command[] {
     cmds.push({
       id: "session-report", menu: "Session", group: "report", label: `${o.title} Report…`,
       visible: reportsAvailable,
-      enabled: () => (r.enabled ? r.enabled() : t().paths.some(Boolean)),
+      enabled: () => (!isTycho() || !!(t().paths[0] && t().paths[1])) && (r.enabled ? r.enabled() : t().paths.some(Boolean)),
       run: () => showModal(() => <ReportDialog kind={r.kind} title={tabTitle(t())} request={r.request} columns={r.columns?.()} onClose={closeModal} />),
     });
   const i = o.info;

@@ -1,4 +1,4 @@
-import { ask, emit, isEmbedded, listen, save as saveDialog } from "../host";
+import { ask, emit, isEmbedded, isTycho, listen, save as saveDialog } from "../host";
 import { settings } from "../settings";
 import { batch, createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show } from "solid-js";
 import { api, errText, strictRules, type Chunk, type MergeResult, type Rules, type TextFile } from "../api";
@@ -53,7 +53,10 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   const [dirty, setDirty] = createSignal(false);
   const [editChunk, setEditChunk] = createSignal<number | null>(null);
 
-  createEffect(() => updateTab(tab().id, { dirty: dirty() }));
+  createEffect(() => {
+    const pendingEdit = isTycho() && editChunk() !== null;
+    updateTab(tab().id, { dirty: dirty() || pendingEdit, pendingEdit });
+  });
 
   let top!: HTMLDivElement;
   let bottom!: HTMLDivElement;
@@ -81,7 +84,11 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
   // edits made elsewhere before the output is written.
   const [outFile, setOutFile] = createSignal<TextFile | null>(null);
 
+  let generation = 0;
+  const allowReset = async () => !isTycho() || !dirty() || await ask("Discard unsaved merge choices?", { kind: "warning" });
   async function loadAll() {
+    const run = ++generation;
+    if (isTycho()) setMerge(null);
     const fs: (TextFile | null)[] = [];
     const errs: string[] = [];
     if (isEmbedded() && outputPath()) {
@@ -112,15 +119,28 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
         errs.push(errText(e));
       }
     }
+    if (isTycho() && run !== generation) return;
     setFiles(fs);
     setErrors(errs);
+    if (isTycho() && fs.some(f => !f)) {
+      setDirty(false);
+      setMessage("Choose left, right and center (base) files to merge.");
+      return;
+    }
     await recompute();
   }
 
   async function recompute() {
+    if (isTycho() && files().some(file => !file)) return;
+    const run = ++generation;
     const [l, r, c] = files();
     try {
       const m = await api.mergeTexts(c?.lines ?? [], l?.lines ?? [], r?.lines ?? [], rules());
+      if (isTycho() && run !== generation) return;
+      if (isTycho()) {
+        undoStack.length = redoStack.length = 0;
+        setMessage("");
+      }
       batch(() => {
         setChoices(m.chunks.map(defaultChoice));
         setMerge(m);
@@ -264,7 +284,10 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     setDirty(true);
   }
 
+  let previousOutput: { path: string; version: string } | undefined;
   async function saveOutput() {
+    if (isTycho() && !merge()) return setMessage("Load all three inputs before saving.");
+    const chosen = choices();
     let p = outputPath();
     if (!p) {
       const picked = await saveDialog({ defaultPath: path(0) || undefined });
@@ -278,8 +301,9 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
       return;
     const base = outFile() ?? files()[2] ?? files()[0];
     try {
-      await api.saveText({
+      const saved = await api.saveText({
         path: p,
+        ...(previousOutput?.path === p ? { version: previousOutput.version } : {}),
         lines: outRows().map((r) => r.text),
         encoding: base?.encoding ?? "UTF-8",
         bom: base?.bom ?? false,
@@ -289,8 +313,9 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
         backupKind: settings.backupKind,
         backupDir: settings.backupDir || null,
       });
-      setDirty(false);
-      setMessage(`Saved ${p}`);
+      if (saved?.version) previousOutput = { path: p, version: saved.version };
+      setDirty(choices() !== chosen);
+      setMessage(`Saved ${p}${saved?.backup ? ` · Backup: ${saved.backup}` : ""}`);
     } catch (e) {
       setMessage(`Save failed: ${errText(e)}`);
     }
@@ -306,7 +331,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
       info: { enabled: () => !!merge(), lines: () => mergeInfo(merge()!.chunks) },
       parents: { label: "Merge Parent Folders", kind: "fmerge", paths: () => [path(0), path(1), path(2), outputPath()] },
     }),
-    { id: "reload", menu: "Session", group: "files", label: "Reload", keys: "F5", run: loadAll },
+    { id: "reload", menu: "Session", group: "files", label: "Reload", keys: "F5", run: refresh },
     { id: "save", menu: "File", label: "Save Output", keys: "Ctrl+S", run: saveOutput },
     { id: "undo", menu: "Edit", group: "undo", label: "Undo", keys: "Ctrl+Z", run: () => undoChoice(undoStack, redoStack) },
     { id: "redo", menu: "Edit", group: "undo", label: "Redo", keys: "Ctrl+Y", altKeys: ["Shift+Ctrl+Z"], run: () => undoChoice(redoStack, undoStack) },
@@ -325,7 +350,11 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     { id: "line-numbers", menu: "View", group: "wrap", label: "Line Numbers", checked: lineNumbers, run: toggleLineNumbers },
   ]);
 
-  function setPath(i: number, p: string) {
+  async function refresh() {
+    if (await allowReset()) await loadAll();
+  }
+  async function setPath(i: number, p: string) {
+    if (i < 3 && !(await allowReset())) return;
     const paths = [...tab().paths];
     while (paths.length < 4) paths.push("");
     paths[i] = p;
@@ -333,7 +362,8 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
     if (i < 3) void loadAll().then(() => persistSession(tab()));
   }
   /** Replaces the given inputs (left, right, base) at once. */
-  function setInputs(next: (string | undefined)[]) {
+  async function setInputs(next: (string | undefined)[]) {
+    if (!(await allowReset())) return;
     const paths = [...tab().paths];
     while (paths.length < 4) paths.push("");
     next.slice(0, 3).forEach((p, i) => p !== undefined && (paths[i] = p));
@@ -406,6 +436,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
           active={rules().ignoreTrailingWs}
           onClick={async () => {
             const on = !rules().ignoreTrailingWs;
+            if (!(await allowReset())) return;
             setRules({ ...strictRules(), ignoreLeadingWs: on, ignoreTrailingWs: on, ignoreEmbeddedWs: on });
             await recompute();
           }}
@@ -413,7 +444,7 @@ export default function TextMerge(props: { tab: Tab; active: boolean }) {
           ≈ Ignore whitespace
         </Btn>
         <Btn title="Wrap long lines" kbd={displayKeys("Alt+Z")} active={wordWrap()} onClick={toggleWordWrap}>↵ Wrap</Btn>
-        <Btn title="Reload inputs" kbd="F5" onClick={loadAll}>⟳ Refresh</Btn>
+        <Btn title="Reload inputs" kbd="F5" onClick={refresh}>⟳ Refresh</Btn>
         <Btn title="Save output" kbd={displayKeys("Ctrl+S")} onClick={saveOutput}>💾 Save Output</Btn>
       </div>
       <div class="paths three">

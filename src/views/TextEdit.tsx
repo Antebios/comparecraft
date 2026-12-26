@@ -43,9 +43,11 @@ export default function TextEdit(props: { tab: Tab; active: boolean }) {
   async function saveTo(path: string) {
     const m = meta();
     try {
-      await api.saveText({
+      const buffer = text();
+      const saved = await api.saveText({
         path,
-        lines: text().split("\n"),
+        ...(m?.version && path === m.path ? { version: m.version } : {}),
+        lines: buffer.split("\n"),
         encoding: m?.encoding ?? "UTF-8",
         bom: m?.bom ?? false,
         eol: m?.eol === "Mixed" || !m ? "LF" : m.eol,
@@ -54,8 +56,9 @@ export default function TextEdit(props: { tab: Tab; active: boolean }) {
         backupKind: settings.backupKind,
         backupDir: settings.backupDir || null,
       });
-      setDirty(false);
-      setMessage(`Saved ${path}`);
+      if (m && saved?.version) setMeta({ ...m, path, version: saved.version });
+      setDirty(text() !== buffer);
+      setMessage(`Saved ${path}${saved?.backup ? ` · Backup: ${saved.backup}` : ""}`);
       if (path !== tab().paths[0]) updateTab(tab().id, { paths: [path] });
     } catch (e) {
       setMessage(`Save failed: ${errText(e)}`);

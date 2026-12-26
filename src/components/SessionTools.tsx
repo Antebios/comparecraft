@@ -1,5 +1,6 @@
 import { api, type Session } from "../api";
-import { displayKeys, type Command, type MenuRef } from "../commands";
+import { commandsFor, displayKeys, isEnabled, type Command, type MenuRef } from "../commands";
+import { isTycho } from "../host";
 import { activate, openSession, type Tab } from "../store";
 import { Btn } from "./common";
 import { showContextMenu } from "./ContextMenu";
@@ -25,9 +26,16 @@ export async function sessionsMenu(button: Element, tab: Tab) {
 
 /** The leading Home / Sessions toolbar buttons shared by the file views. */
 export function SessionButtons(props: { tab: Tab }) {
+  const report = () => commandsFor(props.tab.id).find(c => c.id === "session-report");
+  const canReport = () => {
+    const command = report();
+    return !!command && isEnabled(command, props.tab.id);
+  };
   return (
     <>
       <Btn title="Home: show the Home view" kbd={displayKeys("Alt+Home")} onClick={() => activate("home")}>⌂ Home</Btn>
+      {isTycho() && <Btn title="CompareCraft report from the files on disk" disabled={!canReport()}
+        onClick={() => report()?.run()}>Report…</Btn>}
       <button class="tb-btn" title="Sessions: open a saved session of this type" onClick={(e) => void sessionsMenu(e.currentTarget, props.tab)}>
         ☰ Sessions ▾
       </button>

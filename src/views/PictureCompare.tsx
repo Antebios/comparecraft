@@ -10,6 +10,7 @@ import { pictureStatus } from "../comparisonStatus";
 import { pictureInfo } from "../components/InfoDialog";
 import { sessionCommands } from "./sessionMenu";
 import { dropTarget, sideDrop } from "../fileDrop";
+import { pictureLabel } from "../embedded/picture";
 
 const DEFAULTS: PixOptions = {
   mode: "tolerance",
@@ -391,8 +392,7 @@ export default function PictureCompare(props: { tab: Tab; active: boolean }) {
     const d = dims(i);
     return s && d ? (
       <span class="muted small">
-        {d.width}×{d.height} · {s.raster ? ext(paths()[i]).toUpperCase() : d.format}
-        {d.hasAlpha ? " · alpha" : ""} · {fmtSize(s.size)}
+        {pictureLabel(d, s.raster ? ext(paths()[i]).toUpperCase() : d.format)} · {fmtSize(s.size)}
       </span>
     ) : undefined;
   };

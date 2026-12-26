@@ -1,4 +1,6 @@
 import { invoke } from "./host";
+import type { DiffResult, HexAlign, HexAlignment, PixResult, TableResult } from "./embedded/model";
+export type { DiffResult, HexAlign, HexAlignment, Hunk, PicInfo, PixResult, Row, RowKind, TableResult, TableRow } from "./embedded/model";
 
 export type ViewKind = "home" | "text" | "folder" | "sync" | "fmerge" | "merge" | "hex" | "table" | "picture" | "edit" | "patch";
 
@@ -17,6 +19,8 @@ export interface LaunchSpec {
 }
 
 export interface PathInfo {
+  version?: string;
+  backup?: string;
   path: string;
   exists: boolean;
   isDir: boolean;
@@ -26,6 +30,7 @@ export interface PathInfo {
 }
 
 export interface TextFile {
+  version?: string;
   path: string;
   lines: string[];
   encoding: string;
@@ -112,31 +117,6 @@ export const strictRules = (): Rules => ({
   ignoreBlankLines: false,
   algorithm: "patience",
 });
-
-export type RowKind = "same" | "unimportant" | "changed" | "left" | "right";
-export interface Row {
-  l?: number;
-  r?: number;
-  k: RowKind;
-  h?: number;
-  ls?: [number, number][];
-  rs?: [number, number][];
-}
-export interface Hunk {
-  start: number;
-  end: number;
-  important: boolean;
-  /** Marked "Ignored" by the user (frontend only); treated as unimportant. */
-  ignored?: boolean;
-}
-export interface DiffResult {
-  rows: Row[];
-  hunks: Hunk[];
-  important: number;
-  unimportant: number;
-  sameLines: number;
-  identical: boolean;
-}
 
 export type ChunkKind = "stable" | "left" | "right" | "both" | "conflict";
 export interface Chunk {
@@ -298,17 +278,6 @@ export interface ActionResult {
   error?: string;
 }
 
-export type HexAlign = "none" | "fast" | "complete";
-
-/** Aligned byte map. Kinds: 0 same, 1 left only, 2 right only, 3 different. */
-export interface HexAlignment {
-  leftSize: number;
-  rightSize: number;
-  align: HexAlign;
-  map: [number, number][];
-  counts: [number, number, number, number];
-}
-
 export type PixMode = "tolerance" | "range" | "blend";
 
 export interface PixOptions {
@@ -330,25 +299,6 @@ export interface PixOptions {
   autoScale: boolean;
 }
 
-export interface PicInfo {
-  width: number;
-  height: number;
-  format: string;
-  hasAlpha: boolean;
-}
-
-export interface PixResult {
-  left: PicInfo;
-  right: PicInfo;
-  width: number;
-  height: number;
-  counts: { same: number; unimportant: number; important: number; leftOrphan: number; rightOrphan: number };
-  /** PNG data URL of the rendered difference picture. */
-  image: string;
-  /** Transformed pictures (rotated/flipped/scaled), null when shown as loaded. */
-  sides: [string | null, string | null];
-}
-
 export interface TableOptions {
   delimiter: string;
   header: boolean;
@@ -363,23 +313,6 @@ export interface TableOptions {
   numTolerance: number;
   /** `numTolerance` is a percentage of the larger value. */
   numRelative: boolean;
-}
-export interface TableRow {
-  l?: number;
-  r?: number;
-  k: "same" | "changed" | "unimportant" | "left" | "right";
-  /** Columns that differ. */
-  cells?: number[];
-  /** Subset of `cells` whose differences are unimportant. */
-  minor?: number[];
-}
-export interface TableResult {
-  header: string[];
-  left: string[][];
-  right: string[][];
-  rows: TableRow[];
-  delimiter: string;
-  columns: number;
 }
 
 export interface Session {
@@ -400,7 +333,7 @@ export const api = {
   takeLaunchSpec: () => invoke<LaunchSpec | null>("take_launch_spec"),
   pathInfo: (path: string) => invoke<PathInfo>("path_info", { path }),
   loadText: (path: string) => invoke<TextFile>("load_text", { path }),
-  saveText: (f: { path: string; lines: string[]; encoding: string; bom: boolean; eol: string; finalNewline: boolean; backup: boolean; backupKind?: string; backupDir?: string | null }) =>
+  saveText: (f: { path: string; version?: string; lines: string[]; encoding: string; bom: boolean; eol: string; finalNewline: boolean; backup: boolean; backupKind?: string; backupDir?: string | null }) =>
     invoke<PathInfo>("save_text", f),
   diffTexts: (left: string[], right: string[], rules: Rules) => invoke<DiffResult>("diff_texts", { left, right, rules }),
   validateTextRules: (rules: Rules) => invoke<void>("validate_text_rules", { rules }),

@@ -78,7 +78,7 @@ export interface FolderOps {
 const ALL_FOLDER_OPS: FolderOps = { change: true, trash: true, times: true, attributes: true, windows: navigator.userAgent.includes("Windows"), sync: true, merge: true, snapshots: true };
 
 export interface Host {
-  readonly name: "tauri" | "vscode";
+  readonly name: "tauri" | "vscode" | "tycho";
   /** Current capabilities (reactive where the host can change them); undefined allows everything. */
   capabilities?(): HostCapabilities;
   /** Restricts folder UI only; editable child file views retain their own capabilities. */
@@ -98,6 +98,11 @@ export interface Host {
   openPath: typeof Opener.openPath;
   revealItemInDir: typeof Opener.revealItemInDir;
   window(): HostWindow;
+  /** Review just the indicated tab before closing it in an embedding host. */
+  reviewTab?(tabId: string): Promise<boolean>;
+  comparisonSettings?(): Promise<void>;
+  compareDiskBytes?(left: string, right: string): Promise<string>;
+  loadPatch?(path: string): Promise<string[]>;
   /** Reports files dragged onto the window; hosts without file drops leave this undefined. */
   onFileDrop?(handler: (event: FileDropEvent) => void): Promise<() => void>;
   /** Publishes view state to an embedding host (VS Code). Desktop leaves this undefined. */
@@ -120,6 +125,7 @@ export function host(): Host {
 }
 
 export const isEmbedded = () => current?.name === "vscode";
+export const isTycho = () => current?.name === "tycho";
 export const canOpenDesktop = () => current?.capabilities?.().desktop ?? true;
 export const revealsInOS = () => current?.capabilities?.().revealInOS ?? true;
 export const reportsAvailable = () => current?.capabilities?.().reports ?? true;

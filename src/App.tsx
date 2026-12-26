@@ -1,4 +1,4 @@
-import { listen, getCurrentWindow, ask, open as openDialog, openUrl } from "./host";
+import { listen, getCurrentWindow, ask, open as openDialog, openUrl, host } from "./host";
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { api, type LaunchSpec } from "./api";
 import { dispatchKey, IS_MAC, registerCommands } from "./commands";
@@ -74,7 +74,12 @@ export default function App() {
   });
 
   async function requestClose(t: Tab) {
-    if (t.dirty && settings.tabsConfirmClose && !(await ask(`“${tabTitle(t)}” has unsaved changes. Close anyway?`, { kind: "warning" }))) return;
+    if (t.dirty) {
+      const review = host().reviewTab;
+      if (review) {
+        if (!await review(t.id)) return;
+      } else if (settings.tabsConfirmClose && !(await ask(`“${tabTitle(t)}” has unsaved changes. Close anyway?`, { kind: "warning" }))) return;
+    }
     closeTab(t.id);
   }
 

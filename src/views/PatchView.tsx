@@ -1,25 +1,10 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { api, errText } from "../api";
+import { host } from "../host";
 import { registerCommands } from "../commands";
 import { Btn, PathBar } from "../components/common";
 import { persistSession, updateTab, type Tab } from "../store";
-
-interface PatchFile {
-  name: string;
-  start: number;
-  added: number;
-  removed: number;
-}
-type LineKind = "meta" | "file" | "hunk" | "add" | "del" | "ctx";
-
-function classify(l: string): LineKind {
-  if (l.startsWith("+++ ") || l.startsWith("--- ")) return "file";
-  if (l.startsWith("@@")) return "hunk";
-  if (l.startsWith("+")) return "add";
-  if (l.startsWith("-")) return "del";
-  if (l.startsWith(" ") || l === "") return "ctx";
-  return "meta";
-}
+import { parsePatch } from "../embedded/patch";
 
 /** Read-only viewer for unified diff / patch files ("Text Patch" view). */
 export default function PatchView(props: { tab: Tab; active: boolean }) {
@@ -29,30 +14,15 @@ export default function PatchView(props: { tab: Tab; active: boolean }) {
   const [current, setCurrent] = createSignal(0);
   let body!: HTMLDivElement;
 
-  const kinds = createMemo(() => lines().map(classify));
-  const files = createMemo(() => {
-    const out: PatchFile[] = [];
-    const ls = lines();
-    const ks = kinds();
-    for (let i = 0; i < ls.length; i++) {
-      if (ls[i].startsWith("--- ") && ls[i + 1]?.startsWith("+++ ")) {
-        const name = ls[i + 1].slice(4).split("\t")[0].replace(/^b\//, "");
-        const prev = out[out.length - 1];
-        let start = i;
-        while (start > 0 && ks[start - 1] === "meta" && (!prev || start - 1 > prev.start)) start--;
-        out.push({ name: name === "/dev/null" ? ls[i].slice(4).split("\t")[0].replace(/^a\//, "") : name, start, added: 0, removed: 0 });
-        i++;
-      } else if (out.length && ks[i] === "add") out[out.length - 1].added++;
-      else if (out.length && ks[i] === "del") out[out.length - 1].removed++;
-    }
-    return out;
-  });
+  const patch = createMemo(() => parsePatch(lines()));
+  const kinds = () => patch().kinds;
+  const files = () => patch().files;
 
   async function load(path: string) {
     if (!path) return;
     try {
-      const f = await api.loadText(path);
-      setLines(f.lines);
+      const loadPatch = host().loadPatch;
+      setLines(loadPatch ? await loadPatch(path) : (await api.loadText(path)).lines);
       setMessage(`${files().length} file(s)`);
     } catch (e) {
       setLines([]);
