@@ -43,6 +43,7 @@ permissions:
 jobs:
   version:
     name: Version
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'embedded-v')
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.release-version.outputs.version }}

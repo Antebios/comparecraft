@@ -1,0 +1,80 @@
+name: CompareCraft embedded
+
+on:
+  pull_request:
+  push:
+    tags: ['embedded-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libfontconfig1-dev libfreetype6-dev
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run build:webview
+      - run: npx playwright install --with-deps chromium
+      - run: npm --prefix embedded test
+      - name: Stamp, pack and inspect the embedded contract
+        id: package
+        run: |
+          version=$(node -p 'require("./embedded/package.json").version')
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "embedded-v$version" ]]; then
+            echo "::error::Tag must match embedded/package.json version $version"
+            exit 1
+          fi
+          npm --prefix embedded pkg set comparecraftRevision="$(git rev-parse HEAD)"
+          npm pack ./embedded
+          tar -xzf "comparecraft-embedded-$version.tgz"
+          for entry in index.js dist/{LICENSE,index.js,index.d.ts,viewer.css,desktop.js,desktop.css}; do
+            test -s "package/$entry"
+          done
+          cmp LICENSE package/dist/LICENSE
+          node -e 'const p = require("./package/package.json"); if (p.name !== "@comparecraft/embedded" || p.tychoContract !== 1 || p.comparecraftRevision !== process.env.GITHUB_SHA || !p.peerDependencies["solid-js"]) process.exit(1)'
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comparecraft-embedded
+          path: comparecraft-embedded-*.tgz
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/embedded-v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: comparecraft-embedded
+      - name: Publish only the tested package without changing the desktop latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "comparecraft-embedded-$VERSION.tgz" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "CompareCraft embedded $VERSION" --notes "Embedded UI and engine revision: $GITHUB_SHA"
