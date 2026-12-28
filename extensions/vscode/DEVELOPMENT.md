@@ -419,25 +419,15 @@ resetting the view during capture. Validate with the root `npm run docs:build`,
 
 1. Create or verify the Marketplace publisher **MacrossPlusInc**, matching `publisher`
   in the extension manifest. The account used to publish must have access to it.
-2. Follow the [VS Code publishing guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)
-  to create a Personal Access Token with **Marketplace > Manage** scope and
-  **All accessible organizations**. Use a limited lifetime and rotate it before
-  expiry. A GitHub token cannot replace this Marketplace token.
-
-  > **Important:** Azure DevOps retires global Personal Access Tokens (those for
-  > **All accessible organizations**) on December 1, 2026, so after that date
-  > `VSCE_PAT` can't publish. Before the next release, switch the publish job to
-  > [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing):
-  > a Trusted Publishing policy on the publisher's management page for owner
-  > `Antebios`, repository `comparecraft`, workflow `vscode-extension.yml` and
-  > environment `vscode-marketplace`; `id-token: write` permission for the job;
-  > and `vsce publish --oidc`, which needs vsce 4 (the extension uses 3.9). See
-  > H037 in the [host support handoff](../../docs/vscode-extension/handoff-host-support.md).
+2. On the [publisher management page](https://marketplace.visualstudio.com/manage),
+  create a [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)
+  policy for owner `Antebios`, repository `comparecraft`, workflow
+  `vscode-extension.yml` and environment `vscode-marketplace`. Update the policy
+  if any of these names change. No Marketplace token or secret is needed: the
+  publish job has `id-token: write` and runs `vsce publish --oidc` (vsce 4).
 3. In the repository's **Settings > Environments**, create **vscode-marketplace**.
   Allow release tags matching **v*** in the deployment branch/tag rules and add
   required reviewers where your GitHub plan supports them.
-4. Add the token as an environment secret named **VSCE_PAT**. Do not put it in
-  source files, workflow inputs, or logs.
 
 ### Release an extension version
 
@@ -460,8 +450,8 @@ resetting the view during capture. Validate with the root `npm run docs:build`,
   workflow also publishes to Open VSX (below) and attaches the packages and Linux
   helper archives to the GitHub release.
 
-Publishing is serialized to avoid concurrent uploads, and the job only receives the Marketplace token
-after the platform checks and environment protection rules pass. If an upload
+Publishing is serialized to avoid concurrent uploads, and the job can only get a Marketplace
+credential after the platform checks and environment protection rules pass. If an upload
 fails, check the Marketplace before retrying: a version already accepted there
 cannot be overwritten.
 

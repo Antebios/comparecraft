@@ -329,6 +329,10 @@ jobs:
     if: github.event_name == 'release' && needs.version.outputs.prerelease != 'true'
     runs-on: ubuntu-22.04
     environment: vscode-marketplace
+    permissions:
+      contents: read
+      # Trusted Publishing: the Marketplace verifies this run's OIDC token instead of a stored PAT.
+      id-token: write
     concurrency:
       group: vscode-marketplace-publish
       cancel-in-progress: false
@@ -351,14 +355,7 @@ jobs:
           name: comparecraft-vscode-vsix
           path: ${{ runner.temp }}/vsix
       - name: Publish the tested platform and universal packages
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ -z "$VSCE_PAT" ]; then
-            echo "Set the VSCE_PAT secret in the vscode-marketplace environment."
-            exit 1
-          fi
-          npx --no-install vsce publish --packagePath "$RUNNER_TEMP"/vsix/*.vsix
+        run: npx --no-install vsce publish --oidc --packagePath "$RUNNER_TEMP"/vsix/*.vsix
 
   publish-open-vsx:
     name: Publish to Open VSX
