@@ -87,7 +87,7 @@ jobs:
           - { target: win32-x64, os: windows-latest, smoke: native }
           - { target: win32-arm64, os: windows-latest, smoke: none }
           - { target: darwin-arm64, os: macos-latest, smoke: native }
-          - { target: darwin-x64, os: macos-latest, smoke: none }
+          - { target: darwin-x64, os: macos-26-intel, smoke: native }
     runs-on: ${{ matrix.os }}
     defaults:
       run:

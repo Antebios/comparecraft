@@ -348,8 +348,10 @@ curl -fsSL https://raw.githubusercontent.com/Antebios/comparecraft/main/extensio
 The [vscode-extension workflow](../../.github/workflows/vscode-extension.yml)
 builds the helper for every target (static musl on Linux, smoke-tested with
 `--version`, on Alpine and, for Arm64, under QEMU), packages the eight platform
-VSIX files and the universal one, and uploads them as a workflow artifact. Test
-jobs on Linux x64, Windows x64 and macOS Arm64 run the unit and parity tests
+VSIX files and the universal one, and uploads them as a workflow artifact.
+The macOS helpers are built and smoke-tested with `--version` on separate
+Intel and Arm64 runners. Test jobs on Linux x64, Windows x64 and macOS Arm64
+run the unit and parity tests
 against their platform's helper and `test:vsix` on their platform package;
 Linux also tests the universal package without a helper and runs `test:web`.
 Linux runs `test:remote` over SSH and Dev Containers, which reports problems
