@@ -4,10 +4,15 @@ import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  ConflictError, dialogFilters, DocumentGuard, joinLines, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, specFromInputs, splitLines,
-  textFileFromBuffer, titleOf, unsupportedCommand, VIEW_METHODS
+  ConflictError, CopyLease, dialogFilters, DocumentGuard, joinLines, mapPlanPaths, MAX_READ_BYTES, pairViewKind, parseSpec, readBytes, readDataUrl, readExternalTools,
+  reportFiles, reportOmissions, reportPage, specFromInputs, splitLines, textFileFromBuffer, titleOf, toolCommand, unsupportedCommand
 } from "../src/embeddedCore";
 import { desktopViewArguments } from "../src/process";
+import { NodeFiles } from "../src/nodeFiles";
+import type { FileAccess } from "../src/fileAccess";
+
+/** Local files only; these tests never use URI strings. */
+const files = new NodeFiles({} as FileAccess);
 
 const a = path.resolve("a.txt"), b = path.resolve("b.txt");
 
@@ -25,8 +30,6 @@ test("read-only view specs keep their kind, files, titles and options only", () 
   assert.equal(titleOf(parseSpec({ kind: "table", paths: [a, a] })), "Table: a.txt");
   assert.equal(titleOf(parseSpec({ kind: "picture", paths: [png, ""], titles: [null, "Right"] })), "Picture: b.png ↔ Right");
   assert.equal(titleOf(parseSpec({ kind: "patch", paths: [path.resolve("fix.patch")] })), "Patch: fix.patch");
-  assert.deepEqual(VIEW_METHODS.patch, []);
-  assert.deepEqual(VIEW_METHODS.picture, ["pix.compare", "pix.image"]);
 });
 
 test("folder specs persist only local paths, options and session identity", () => {
@@ -42,6 +45,101 @@ test("folder specs persist only local paths, options and session identity", () =
     { kind: "folder", paths: [a, b], restore: [["dirty"], null] },
     { kind: "folder", paths: [a, b], locked: "yes" }
   ]) assert.throws(() => parseSpec(invalid));
+  const sync = parseSpec({ kind: "sync", paths: [a, b], options: {} });
+  assert.equal(sync.kind, "sync");
+  assert.deepEqual(sync.readOnly, [true, true]);
+  assert.equal(titleOf(sync), "Sync: a.txt ↔ b.txt");
+  assert.throws(() => parseSpec({ kind: "sync", paths: [a, b], restore: [["dirty"], null] }));
+  // A folder merge: left, right, an optional base and the output folder.
+  const merge = parseSpec({ kind: "fmerge", paths: [a, b, "", a], options: {} });
+  assert.deepEqual([merge.kind, merge.paths, merge.readOnly], ["fmerge", [a, b, "", a], [true, true, true, true]]);
+  assert.equal(titleOf(merge), "Folder Merge: a.txt ↔ b.txt");
+  for (const invalid of [{ kind: "fmerge", paths: [a, b] }, { kind: "fmerge", paths: [a, b, "", "relative"] }, { kind: "fmerge", paths: ["", "", "", ""] }]) {
+    assert.throws(() => parseSpec(invalid));
+  }
+});
+
+test("reports in VS Code tabs run no scripts and show plain text as text", () => {
+  const csp = /<meta http-equiv="Content-Security-Policy" content="default-src 'none';[^"]*">/;
+  const html = reportPage({ html: true, title: "R", content: "<!DOCTYPE html><html><HEAD lang=\"en\"><title>R</title></head><body>x</body></html>" });
+  assert.match(html, new RegExp(`^<!DOCTYPE html><html><HEAD lang="en">${csp.source}<title>`));
+  assert.doesNotMatch(csp.source, /script-src/);
+  assert.match(reportPage({ html: true, title: "R", content: "<p>fragment</p>" }), new RegExp(`^${csp.source}<p>fragment</p>$`));
+  const text = reportPage({ html: false, title: "<T>", content: "a < b & \"c\"\n" });
+  assert.match(text, csp);
+  assert.match(text, /<title>&#60;T&#62;<\/title>/);
+  assert.match(text, /<pre[^>]*>a &#60; b &#38; &#34;c&#34;\n<\/pre>/);
+});
+
+test("reports without the helper read the files their request names", () => {
+  // A pair side held only by the viewer is "", and a selected file's missing side is null.
+  assert.deepEqual(reportFiles({ type: "pair", kind: "text", left: "/a", right: "" }), ["/a"]);
+  assert.deepEqual(reportFiles({ type: "files", files: [["x", "/l/x", "/r/x"], ["y", null, "/r/y"], "bad"] }), ["/l/x", "/r/x", "/r/y"]);
+  assert.deepEqual(reportFiles({ type: "folder", root: {}, leftBase: "/l", rightBase: "/r" }), []);
+  // Folder reports can't show what only the disk knows.
+  const folder = { type: "folder" };
+  assert.deepEqual(reportOmissions(folder, { options: ["display-all", "column-crc", "include-file-links"] }), ["links to file reports", "CRCs"]);
+  assert.deepEqual(reportOmissions(folder, { options: ["column-size", "column-timestamp"] }), []);
+  assert.deepEqual(reportOmissions({ type: "pair" }, { options: ["column-crc"] }), []);
+});
+
+test("external tools take the desktop's Open With placeholders and quoting", () => {
+  const files = ["/l/a b.txt", "/l/c.txt"];
+  assert.deepEqual(toolCommand(`"/opt/My Tool/tool" --diff %1 %2 '--title=%1 vs %2'`, "/l/a b.txt", "/r/a b.txt", files),
+    ["/opt/My Tool/tool", "--diff", "/l/a b.txt", "/r/a b.txt", "--title=/l/a b.txt vs /r/a b.txt"]);
+  // %F alone is one argument per file; inside a word it joins them.
+  assert.deepEqual(toolCommand("open %F --all=%F", "", "", files), ["open", ...files, "--all=/l/a b.txt /l/c.txt"]);
+  assert.deepEqual(toolCommand("   ", "/a", "/b", []), []);
+  assert.deepEqual(readExternalTools([{ name: "Meld", command: "meld %1 %2" }, { name: " ", command: "x" }, { name: "No command", command: "" }, "meld", null]),
+    [{ name: "Meld", command: "meld %1 %2" }]);
+  assert.deepEqual(readExternalTools({ name: "Meld", command: "meld" }), []);
+});
+
+test("sync plans made on copies of virtual folders name the original folders", () => {
+  const copies = [path.resolve("copies", "left"), path.resolve("copies", "right")];
+  const plan = [
+    { op: "copy", from: path.join(copies[0]!, "sub", "a b.txt"), to: path.join(copies[1]!, "sub", "a b.txt"), rel: "sub/a b.txt", dir: false, size: 1 },
+    { op: "delete", to: path.join(copies[1]!, "only"), rel: "only", dir: true, size: 0 }
+  ];
+  const mapped = mapPlanPaths(plan, copies, ["vscode-vfs://github/o/r/left", "vscode-vfs://github/o/r/right"]);
+  assert.deepEqual(mapped.map(action => [action.from, action.to]), [
+    ["vscode-vfs://github/o/r/left/sub/a%20b.txt", "vscode-vfs://github/o/r/right/sub/a%20b.txt"],
+    [undefined, "vscode-vfs://github/o/r/right/only"]
+  ]);
+  assert.deepEqual(mapped.map(action => [action.op, action.rel, action.size]), [["copy", "sub/a b.txt", 1], ["delete", "only", 0]]);
+  // Local folders are planned in place.
+  assert.deepEqual(mapPlanPaths(plan, copies, copies), plan);
+});
+
+test("a panel's folder copies: jobs take turns, and closing removes the copies once the running job ends", async () => {
+  const order: string[] = [];
+  const open = new CopyLease(async () => undefined);
+  await Promise.all([
+    open.run(async () => { order.push("a starts"); await new Promise(resolve => setTimeout(resolve, 5)); order.push("a ends"); }),
+    open.run(async () => { order.push("b"); })
+  ]);
+  assert.deepEqual(order, ["a starts", "a ends", "b"]);
+
+  const events: string[] = [];
+  const lease = new CopyLease(async () => { events.push("copies removed"); });
+  let finish!: () => void;
+  const running = lease.run(async () => {
+    events.push("running");
+    await new Promise<void>(resolve => { finish = resolve; });
+    events.push(`stop requested: ${lease.closed}`);
+    return "done";
+  });
+  const waiting = lease.run(async () => { events.push("waiting job ran"); });
+  await new Promise(resolve => setImmediate(resolve));
+  const closed = lease.close();
+  assert.equal(lease.close(), closed);
+  const later = lease.run(async () => { events.push("later job ran"); });
+  finish();
+  assert.equal(await running, "done");
+  await assert.rejects(waiting, { name: "CancelledError" });
+  await assert.rejects(later, { name: "CancelledError" });
+  await closed;
+  assert.deepEqual(events, ["running", "stop requested: true", "copies removed"]);
 });
 
 test("file pairs pick the view of the first existing file; text and folders stay text", () => {
@@ -59,21 +157,21 @@ test("bytes and pictures are read like the desktop commands", async () => {
   try {
     const bin = path.join(dir, "data.bin");
     await writeFile(bin, Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]));
-    assert.deepEqual([...Buffer.from(await readBytes(bin, 2, 3), "base64")], [2, 3, 4]);
-    assert.deepEqual([...Buffer.from(await readBytes(bin, 6, 100), "base64")], [6, 7]);
-    assert.equal(await readBytes(bin, 100, 10), "");
+    assert.deepEqual([...Buffer.from(await readBytes(files, bin, 2, 3), "base64")], [2, 3, 4]);
+    assert.deepEqual([...Buffer.from(await readBytes(files, bin, 6, 100), "base64")], [6, 7]);
+    assert.equal(await readBytes(files, bin, 100, 10), "");
     await truncate(bin, MAX_READ_BYTES + 10);
-    assert.equal(Buffer.from(await readBytes(bin, 0, MAX_READ_BYTES * 2), "base64").length, MAX_READ_BYTES);
-    await assert.rejects(readBytes(path.join(dir, "missing.bin"), 0, 1));
+    assert.equal(Buffer.from(await readBytes(files, bin, 0, MAX_READ_BYTES * 2), "base64").length, MAX_READ_BYTES);
+    await assert.rejects(readBytes(files, path.join(dir, "missing.bin"), 0, 1));
 
     const jpg = path.join(dir, "photo.JPEG");
     await writeFile(jpg, "abc");
-    assert.deepEqual(await readDataUrl(jpg), { url: "data:image/jpeg;base64,YWJj", size: 3 });
+    assert.deepEqual(await readDataUrl(files, jpg), { url: "data:image/jpeg;base64,YWJj", size: 3 });
     const other = path.join(dir, "x.tga");
     await writeFile(other, "abc");
-    assert.match((await readDataUrl(other)).url, /^data:application\/octet-stream;base64,/);
-    await assert.rejects(readDataUrl(jpg, 2), /too large/);
-    await assert.rejects(readDataUrl(dir), /not a file/);
+    assert.match((await readDataUrl(files, other)).url, /^data:application\/octet-stream;base64,/);
+    await assert.rejects(readDataUrl(files, jpg, 2), /too large/);
+    await assert.rejects(readDataUrl(files, dir), /not a file/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -83,6 +181,8 @@ test("desktop fallbacks request the matching viewer type", () => {
   assert.deepEqual(desktopViewArguments("hex", [a, b]), ["-fv=hex", "--", a, b]);
   assert.deepEqual(desktopViewArguments("patch", [a]), ["-fv=patch", "--", a]);
   assert.deepEqual(desktopViewArguments("bogus", [a, b]), ["--", a, b]);
+  assert.deepEqual(desktopViewArguments("text", [a, b], { titles: ["Left\nrevision", "Working copy"], readOnly: [true, false] }),
+    ["-fv=text", "-title1=Left revision", "-ro1", "-title2=Working copy", "--", a, b]);
 });
 
 test("persisted and webview specs are validated before use", () => {

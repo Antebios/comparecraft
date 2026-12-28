@@ -100,7 +100,7 @@ packages, native menus, or the desktop GUI.
 | Installed helper, incompatibility, crash | installed 0.1.0 helper: contract test, Check Embedded Backend and all host tests pass; crash/mismatch/timeout/framing via fake helper pass | source-built helper contract + host tests (CI); installed deb/rpm/AppImage not run | source-built helper (CI); installed app/signing not run |
 | Embedded text, edits, undo/save/close/reload | host test pass (CSP bundle, concurrent panels, CRLF, unsaved buffers, stale-write refusal); owner F5 pass 2026-10-22 | host test (CI) | host test (CI) |
 | Embedded merge and remaining views | host test pass with installed helper (merge result-only/CRLF/unsaved refusal; hex/table/picture/patch/Text Edit); owner F5 pass 2026-10-23 | host test (CI) | host test (CI) |
-| Formats/backups, read-only, destructive confirmations | line endings preserved and read-only sides refuse writes (host); embedded mode has no backups and no destructive folder operations (desktop only); staging asks for confirmation (unit) | host/unit (CI) | host/unit (CI) |
+| Formats/backups, read-only, destructive confirmations | line endings preserved and read-only sides refuse writes (host); embedded mode has no backups and no destructive folder operations (desktop only; *superseded by the parity work, see [handoff-host-support.md](handoff-host-support.md) H024–H034*); staging asks for confirmation (unit) | host/unit (CI) | host/unit (CI) |
 | VSIX install/upgrade/removal | `test:vsix` pass 2026-10-23: isolated install 0.0.1, upgrade to 0.1.0, 20-file content check, 8 host tests on the installed files with the installed helper, uninstall; separate owner install in normal Windows VS Code not recorded | local `test:vsix` PASS 2026-10-24: install 0.0.1, upgrade 0.1.0, 24-file content check including icon, host tests, uninstall; helper steps skipped | `test:vsix` (CI) |
 | Desktop regressions | desktop typecheck/build pass; Rust: all suites pass except 14 pre-existing `script_golden` failures ("Unexpected argument(s)"), unchanged by this work | existing `build` workflow | existing `build` workflow |
 
@@ -374,6 +374,8 @@ Phase 4 checks (Windows x64, VS Code 1.143.0, installed helper 0.1.0, 2026-10-22
   `load_text` reads the VS Code buffer; read-only inputs such as "saved on disk"
   become content sides. Backups, sessions, reports, and Open With are
   desktop-only; embedded settings are separate from the desktop app.
+  *(Superseded: all four are available in VS Code since the desktop parity work;
+  see [handoff-host-support.md](handoff-host-support.md).)*
   Format-on-save results are reloaded into the view after saving. Commands
   titled "in Desktop App" (Open Active Diff, Resolve Conflict) pass
   `mode: "desktop"` and never open a panel or ask.

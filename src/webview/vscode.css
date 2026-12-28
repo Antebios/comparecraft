@@ -49,3 +49,7 @@ body.vscode-high-contrast .trow.cur {
 body.vscode-high-contrast .fi-edge {
   stroke: var(--vscode-contrastBorder, var(--fg));
 }
+
+.embedded .ln {
+  color: var(--vscode-editorLineNumber-foreground, var(--muted));
+}

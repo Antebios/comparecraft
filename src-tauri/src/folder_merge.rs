@@ -3,7 +3,10 @@
 //! Each file is classified by which side changed relative to the base, using the pairwise
 //! folder comparisons (so the session's filters and comparison criteria apply).
 
-use crate::folder::{self, FolderOptions, Node, Side, Status};
+use crate::folder::{self, FolderOptions, Loc, Node, Side, Status};
+use crate::snapshot::SnapshotFile;
+use serde::Deserialize;
+use std::collections::HashMap;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -80,20 +83,29 @@ fn flatten(n: &Node, out: &mut BTreeMap<String, Pair>) {
     }
 }
 
-fn pairs(a: &str, b: &str, o: &FolderOptions) -> std::io::Result<BTreeMap<String, Pair>> {
+fn pairs(a: &Loc, b: &Loc, o: &FolderOptions) -> std::io::Result<BTreeMap<String, Pair>> {
     let mut m = BTreeMap::new();
-    flatten(&folder::compare_folders(a, b, o)?.root, &mut m);
+    flatten(&folder::compare_locs(a, b, "", "", o, None)?.root, &mut m);
     Ok(m)
 }
 
-fn stat(root: &str, rel: &str) -> Option<Side> {
-    let p = folder::join_rel(root, rel);
-    let m = fs::metadata(&p).ok().filter(|m| m.is_file())?;
-    Some(Side {
-        name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        size: m.len(),
-        modified: m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64),
-    })
+/// The output folder's file at `rel`, if there is one.
+fn stat(root: &Loc, rel: &str) -> Option<Side> {
+    match root {
+        Loc::Disk(dir) => {
+            let p = dir.join(rel);
+            let m = fs::metadata(&p).ok().filter(|m| m.is_file())?;
+            Some(Side {
+                name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                size: m.len(),
+                modified: m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64),
+            })
+        }
+        Loc::Snap(..) => {
+            let meta = root.entry(rel).filter(|m| !m.is_dir)?;
+            Some(Side { name: rel.rsplit('/').next().unwrap_or(rel).to_string(), size: meta.len, modified: meta.modified })
+        }
+    }
 }
 
 /// Classifies one file from its presence on each side and the pairwise equalities.
@@ -124,12 +136,45 @@ pub fn classify(has_base: bool, l: bool, r: bool, b: bool, lb_eq: bool, rb_eq: b
 
 /// Compares `left` and `right` against `base` (optional) and reports the files in `output`.
 pub fn compare_merge(left: &str, right: &str, base: Option<&str>, output: Option<&str>, o: &FolderOptions) -> std::io::Result<FolderMergeResult> {
+    let open = |path: &str, what: &str| folder::open_source(path)?.ok_or_else(|| std::io::Error::other(format!("{what} folder not found: {path}")));
+    let (l, r) = (open(left, "Left")?, open(right, "Right")?);
+    let b = base.map(|b| open(b, "Base")).transpose()?;
+    // A missing output folder has no files yet.
+    let out = output.filter(|s| !s.is_empty()).and_then(|out| folder::open_source(out).ok().flatten());
+    compare_merge_locs(&l, &r, b.as_ref(), out.as_ref(), o, None)
+}
+
+/// Content verdicts a client computed for each compared pair of a merge of trees, by the first item's path.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct MergeVerdicts {
+    pub left_right: HashMap<String, i32>,
+    pub left_base: HashMap<String, i32>,
+    pub right_base: HashMap<String, i32>,
+}
+
+/// `compare_merge` on folder trees given by the client (WebAssembly).
+pub fn compare_merge_trees(
+    left: SnapshotFile, right: SnapshotFile, base: Option<SnapshotFile>, output: Option<SnapshotFile>, o: &FolderOptions, verdicts: MergeVerdicts,
+) -> std::io::Result<FolderMergeResult> {
+    let (l, r) = (folder::tree_loc(left), folder::tree_loc(right));
+    let (b, out) = (base.map(folder::tree_loc), output.map(folder::tree_loc));
+    compare_merge_locs(&l, &r, b.as_ref(), out.as_ref(), o, Some(verdicts))
+}
+
+fn compare_merge_locs(
+    left: &Loc, right: &Loc, base: Option<&Loc>, output: Option<&Loc>, o: &FolderOptions, verdicts: Option<MergeVerdicts>,
+) -> std::io::Result<FolderMergeResult> {
     let mut o = o.clone();
     o.flatten = false;
     o.align.clear();
-    let lr = pairs(left, right, &o)?;
+    let (vlr, vlb, vrb) = match verdicts {
+        Some(v) => (Some(v.left_right), Some(v.left_base), Some(v.right_base)),
+        None => (None, None, None),
+    };
+    let lr = folder::with_verdicts(vlr, || pairs(left, right, &o))?;
     let (lb, rb) = match base {
-        Some(b) => (pairs(left, b, &o)?, pairs(right, b, &o)?),
+        Some(b) => (folder::with_verdicts(vlb, || pairs(left, b, &o))?, folder::with_verdicts(vrb, || pairs(right, b, &o))?),
         None => (BTreeMap::new(), BTreeMap::new()),
     };
     let mut rels: Vec<&String> = lr.keys().chain(lb.keys()).chain(rb.keys()).collect();
@@ -167,7 +212,7 @@ pub fn compare_merge(left: &str, right: &str, base: Option<&str>, output: Option
             left: left_side,
             right: right_side,
             base: base_side,
-            output: output.filter(|s| !s.is_empty()).and_then(|out| stat(out, rel)),
+            output: output.and_then(|out| stat(out, rel)),
             status,
             error: p_lr.error.clone().or_else(|| p_lb.error.clone()).or_else(|| p_rb.error.clone()),
         });

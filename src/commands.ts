@@ -1,5 +1,6 @@
 import { createSignal, onCleanup } from "solid-js";
 import { settings } from "./settings";
+import { isTycho } from "./host";
 
 /**
  * Menu names and order follow the reference application's action categories.
@@ -57,6 +58,12 @@ const [scopes, setScopes] = createSignal<Record<string, Command[]>>({});
 
 /** Registers commands for a scope ("global" or a tab id) for the lifetime of the calling component. */
 export function registerCommands(scope: string, cmds: Command[]) {
+  if (isTycho()) {
+    const unsupported = new Set(["new-window", "new-folder-compare", "new-fmerge", "new-sync", "compare-parents",
+      "open-default", "reveal", "open-with", "save-snapshot", "profiles", "import-settings", "export-settings",
+      "factory-defaults", "online-manual", "file-formats", "options"]);
+    cmds = cmds.filter(command => !unsupported.has(command.id));
+  }
   setScopes((s) => ({ ...s, [scope]: cmds }));
   onCleanup(() =>
     setScopes((s) => {

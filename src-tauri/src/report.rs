@@ -5,11 +5,13 @@ use crate::folder::{Content, FolderOptions, Node, OtherFilter, Status};
 use serde::Deserialize;
 use std::cell::RefCell;
 use crate::{fileio, hex, pix, quick, table};
-use chrono::{Local, TimeZone};
+use chrono::{DateTime, NaiveDateTime, TimeDelta};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 
 #[path = "report_html.rs"]
 mod html;
@@ -19,18 +21,168 @@ const CONTEXT: usize = 6;
 /// Lines of context in unified and context patches.
 const PATCH_CONTEXT: usize = 3;
 
+/// The clock and time zone of the operating system.
+#[cfg(not(target_arch = "wasm32"))]
+mod clock {
+    use chrono::{Local, NaiveDateTime, TimeZone};
+
+    pub fn now_ms() -> i64 {
+        Local::now().timestamp_millis()
+    }
+
+    /// Seconds east of UTC of local time at `utc` (`ms`).
+    pub fn offset_secs(utc: &NaiveDateTime, _ms: i64) -> i64 {
+        Local.offset_from_utc_datetime(utc).local_minus_utc().into()
+    }
+}
+
+/// The WebAssembly engine's clock and time zone: its host's (imports of module `comparecraft`).
+#[cfg(target_arch = "wasm32")]
+mod clock {
+    use chrono::NaiveDateTime;
+
+    #[link(wasm_import_module = "comparecraft")]
+    extern "C" {
+        /// Milliseconds since the Unix epoch (JavaScript's `Date.now()`).
+        fn cc_now() -> f64;
+        /// Minutes east of UTC of local time at `ms` (JavaScript's `-new Date(ms).getTimezoneOffset()`).
+        fn cc_local_offset(ms: f64) -> i32;
+    }
+
+    pub fn now_ms() -> i64 {
+        // SAFETY: imports without memory arguments.
+        unsafe { cc_now() as i64 }
+    }
+
+    pub fn offset_secs(_utc: &NaiveDateTime, ms: i64) -> i64 {
+        // SAFETY: as above.
+        i64::from(unsafe { cc_local_offset(ms as f64) }) * 60
+    }
+}
+
+/// Local date and time of `ms` (milliseconds since the Unix epoch).
+fn local(ms: i64) -> Option<NaiveDateTime> {
+    let utc = DateTime::from_timestamp_millis(ms)?.naive_utc();
+    utc.checked_add_signed(TimeDelta::seconds(clock::offset_secs(&utc, ms)))
+}
+
 pub fn fmt_time(ms: i64) -> String {
-    Local.timestamp_millis_opt(ms).earliest().map(|t| t.format("%m/%d/%Y %I:%M:%S %p").to_string()).unwrap_or_default()
+    local(ms).map(|t| t.format("%m/%d/%Y %I:%M:%S %p").to_string()).unwrap_or_default()
 }
 
 pub fn now_ms() -> i64 {
-    Local::now().timestamp_millis()
+    clock::now_ms()
 }
 
 fn patch_time(ms: Option<i64>) -> String {
-    ms.and_then(|ms| Local.timestamp_millis_opt(ms).earliest())
-        .map(|t| t.format("%Y-%m-%d %H:%M:%S%.9f").to_string())
-        .unwrap_or_default()
+    ms.and_then(local).map(|t| t.format("%Y-%m-%d %H:%M:%S%.9f").to_string()).unwrap_or_default()
+}
+
+/// The contents of a file the caller supplied (`with_files`).
+pub struct SuppliedFile {
+    pub data: Vec<u8>,
+    pub modified: Option<i64>,
+}
+
+thread_local! {
+    /// While set, reports read files only from here, by the paths the request names.
+    static FILES: RefCell<Option<HashMap<String, Rc<SuppliedFile>>>> = const { RefCell::new(None) };
+}
+
+/// Makes reports from file contents the caller supplied, by path, instead of reading files: the WebAssembly
+/// engine has no file system. The empty path is an empty file (a missing side). Without the disk, folder
+/// reports show CRCs only of supplied files, no attributes, and link to no file reports.
+pub fn with_files<T>(files: HashMap<String, SuppliedFile>, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<HashMap<String, Rc<SuppliedFile>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            FILES.with(|c| *c.borrow_mut() = previous);
+        }
+    }
+    let mut files: HashMap<String, Rc<SuppliedFile>> = files.into_iter().map(|(path, file)| (path, Rc::new(file))).collect();
+    files.entry(String::new()).or_insert_with(|| Rc::new(SuppliedFile { data: vec![], modified: None }));
+    let _restore = Restore(FILES.with(|c| c.replace(Some(files))));
+    f()
+}
+
+fn supplying() -> bool {
+    FILES.with(|c| c.borrow().is_some())
+}
+
+/// The supplied file at `path`, or `None` when reports read files from disk.
+fn supplied(path: &str) -> Option<Result<Rc<SuppliedFile>, String>> {
+    FILES.with(|c| c.borrow().as_ref().map(|files| files.get(path).cloned().ok_or_else(|| format!("{path}: the file's contents weren't supplied"))))
+}
+
+/// A file's bytes, supplied or read from disk.
+enum Bytes {
+    Read(Vec<u8>),
+    Supplied(Rc<SuppliedFile>),
+}
+
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Bytes::Read(data) => data,
+            Bytes::Supplied(file) => &file.data,
+        }
+    }
+}
+
+fn read_bytes(path: &str) -> Result<Bytes, String> {
+    match supplied(path) {
+        Some(file) => file.map(Bytes::Supplied),
+        None => fs::read(path).map(Bytes::Read).map_err(|e| format!("{path}: {e}")),
+    }
+}
+
+fn load_text(path: &str) -> Result<fileio::TextFile, String> {
+    match supplied(path) {
+        Some(file) => file.map(|f| fileio::TextFile { modified: f.modified, ..fileio::text_from_bytes(path, &f.data) }),
+        None => fileio::load_text(path).map_err(|e| format!("{path}: {e}")),
+    }
+}
+
+/// One side of a picture comparison; an empty or missing file is an empty picture.
+fn load_picture_side(path: &str) -> Result<pix::Picture, String> {
+    match supplied(path) {
+        Some(file) => {
+            let file = file?;
+            if file.data.is_empty() { Ok(empty_picture()) } else { pix::load_picture_named(path, &file.data) }
+        }
+        None if fs::metadata(path).map(|m| m.len() == 0).unwrap_or(true) => Ok(empty_picture()),
+        None => pix::load_picture(path),
+    }
+}
+
+/// The file viewer of `path`'s report: "text" | "hex" | "table" | "picture".
+fn report_viewer(path: &str) -> String {
+    let kind = match supplied(path) {
+        Some(file) => fileio::kind_of(path, file.map(|f| f.data[..f.data.len().min(8192)].to_vec()).unwrap_or_default().as_slice()),
+        None => fileio::detect_kind(path),
+    };
+    match kind.as_str() {
+        "hex" | "table" | "picture" => kind,
+        _ => "text".into(),
+    }
+}
+
+/// The path standing in for a missing side: an empty file.
+fn empty_side() -> String {
+    if supplying() {
+        String::new()
+    } else {
+        empty_file().to_string_lossy().into_owned()
+    }
+}
+
+fn crc_of(path: &Path) -> Option<u32> {
+    match supplied(&path.to_string_lossy()) {
+        Some(file) => file.ok().map(|f| crc32fast::hash(&f.data)),
+        None => quick::crc32_file(path).ok(),
+    }
 }
 
 /// Arguments shared by all report commands.
@@ -50,6 +202,90 @@ pub struct ReportSpec {
 pub struct Output {
     pub content: String,
     pub files: Vec<(String, Vec<u8>)>,
+}
+
+/// What a report dialog reports on: an open file viewer, selected files of a folder comparison, or the folder
+/// comparison (the desktop's `make_report` command and the helper's `report.make`).
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Request {
+    /// The two files of an open file viewer (`kind`: text, hex, table, picture).
+    Pair {
+        kind: String,
+        left: String,
+        right: String,
+        #[serde(default)]
+        view: ViewState,
+    },
+    /// Selected files of a folder comparison; `forced` picks the viewer for all of them.
+    Files { files: Vec<(String, Option<String>, Option<String>)>, left_base: String, right_base: String, forced: Option<String> },
+    /// The folder comparison as shown, honouring its expanded folders.
+    Folder { root: Node, left_base: String, right_base: String, options: FolderOptions, expanded: Vec<String> },
+}
+
+/// The report dialog's choices.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogSpec {
+    pub layout: String,
+    pub options: Vec<String>,
+    pub title: Option<String>,
+    pub output_options: Vec<String>,
+    pub css: Option<String>,
+}
+
+impl DialogSpec {
+    pub fn into_spec(self) -> ReportSpec {
+        ReportSpec {
+            layout: self.layout,
+            options: self.options,
+            title: self.title.filter(|t| !t.trim().is_empty()),
+            output_to: String::new(),
+            output_options: self.output_options,
+            css: self.css,
+        }
+    }
+}
+
+/// Builds the report a dialog asks for.
+pub fn make(request: Request, spec: &ReportSpec) -> Result<Output, String> {
+    match request {
+        Request::Pair { kind, left, right, view } => with_view(view, || pair_report(&kind, &left, &right, spec)),
+        Request::Files { files, left_base, right_base, forced } => {
+            let items: Vec<FileItem> = files.into_iter().map(|(rel, l, r)| FileItem { rel, left: l.map(Into::into), right: r.map(Into::into) }).collect();
+            file_report(spec, &items, &left_base, &right_base, forced.as_deref())
+        }
+        Request::Folder { root, left_base, right_base, options, expanded } => {
+            let open: std::collections::HashSet<String> = expanded.into_iter().collect();
+            let is_open = move |rel: &str| open.contains(rel);
+            let cx = FolderCtx {
+                root: &root,
+                left_base: &left_base,
+                right_base: &right_base,
+                timesize: options.criteria == "timesize",
+                expanded: &is_open,
+                filters: folder_filter_lines(&options),
+            };
+            folder_report(spec, &cx)
+        }
+    }
+}
+
+/// The report with its attachments (pictures, style sheets) as data URLs, to show it without its files.
+pub fn inline_files(out: &Output) -> String {
+    use base64::Engine;
+    let mut html = out.content.clone();
+    for (name, data) in &out.files {
+        let mime = match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "css" => "text/css",
+            "html" | "htm" => "text/html",
+            _ => "application/octet-stream",
+        };
+        let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(data));
+        html = html.replace(&format!("\"{name}\""), &format!("\"{url}\""));
+    }
+    html
 }
 
 impl ReportSpec {
@@ -273,9 +509,9 @@ struct TextCmp {
 fn load_text_cmp(l: &str, r: &str) -> Result<TextCmp, String> {
     let load = |p: &str, lines: Option<Vec<String>>| -> Result<fileio::TextFile, String> {
         match lines {
-            None => fileio::load_text(p).map_err(|e| format!("{p}: {e}")),
+            None => load_text(p),
             Some(lines) => {
-                let mut f = fileio::load_text(p).unwrap_or_else(|_| fileio::TextFile {
+                let mut f = load_text(p).unwrap_or_else(|_| fileio::TextFile {
                     path: p.into(),
                     lines: vec![],
                     encoding: "utf-8".into(),
@@ -295,7 +531,7 @@ fn load_text_cmp(l: &str, r: &str) -> Result<TextCmp, String> {
     let left = load(l, view(|v| v.left.clone()))?;
     let right = load(r, view(|v| v.right.clone()))?;
     let rules = view(|v| v.rules.clone()).unwrap_or_default();
-    let rows = diff::diff_lines(&left.lines, &right.lines, &rules).rows;
+    let rows = diff::diff_lines(&left.lines, &right.lines, &rules)?.rows;
     Ok(TextCmp { left, right, rows })
 }
 
@@ -649,9 +885,13 @@ struct HexCmp {
 const HEX_CONTEXT: usize = 16;
 
 fn load_hex_cmp(l: &str, r: &str) -> Result<HexCmp, String> {
-    let a = fs::read(l).map_err(|e| format!("{l}: {e}"))?;
-    let b = fs::read(r).map_err(|e| format!("{r}: {e}"))?;
-    let al = hex::hex_align(l, r, hex::HexAlign::Complete).map_err(|e| e.to_string())?;
+    let a = read_bytes(l)?;
+    let b = read_bytes(r)?;
+    let al = if supplying() {
+        hex::align_data(&a, &b, hex::HexAlign::Complete)
+    } else {
+        hex::hex_align(l, r, hex::HexAlign::Complete).map_err(|e| e.to_string())?
+    };
     let (mut ia, mut ib) = (0usize, 0usize);
     let (mut pos, mut lo_at, mut ro_at) = (vec![], vec![], vec![]);
     for &(k, n) in &al.map {
@@ -827,6 +1067,10 @@ fn hex_body(h: &HexCmp, spec: &ReportSpec) -> Vec<String> {
 
 fn load_table_cmp(l: &str, r: &str) -> Result<table::TableResult, String> {
     let opts = view(|v| v.table.clone()).unwrap_or(table::TableOptions { header: false, keys: vec![], ..Default::default() });
+    if supplying() {
+        let (a, b) = (read_bytes(l)?, read_bytes(r)?);
+        return Ok(table::compare_table_data(l, &a, r, &b, &opts));
+    }
     table::compare_tables(l, r, &opts).map_err(|e| e.to_string())
 }
 
@@ -1058,8 +1302,7 @@ fn body(kind: &str, l: &str, r: &str, spec: &ReportSpec) -> Result<Vec<String>, 
         "hex" => hex_body(&load_hex_cmp(l, r)?, spec),
         "table" => table_body(&load_table_cmp(l, r)?, spec),
         "picture" => {
-            let load = |p: &str| if fs::metadata(p).map(|m| m.len() == 0).unwrap_or(true) { Ok(empty_picture()) } else { pix::load_picture(p) };
-            let (a, b) = (load(l)?, load(r)?);
+            let (a, b) = (load_picture_side(l)?, load_picture_side(r)?);
             let o = pix::PixOptions { ignore_unimportant: spec.iu(), ..Default::default() };
             let counts = pix::pix_stats(&a, &b, &o);
             pix_body(&PixCmp { counts }, spec)
@@ -1118,17 +1361,13 @@ pub fn empty_file() -> PathBuf {
 
 /// Reports every selected file, using `forced` or each file's associated viewer.
 pub fn file_report(spec: &ReportSpec, files: &[FileItem], left_base: &str, right_base: &str, forced: Option<&str>) -> Result<Output, String> {
-    let empty = empty_file();
-    let path_of = |p: &Option<PathBuf>| p.clone().unwrap_or_else(|| empty.clone()).to_string_lossy().into_owned();
+    let empty = empty_side();
+    let path_of = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| empty.clone());
     let kind_of = |f: &FileItem| -> String {
         if let Some(k) = forced {
             return k.to_string();
         }
-        let p = f.left.as_ref().or(f.right.as_ref()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        match fileio::detect_kind(&p).as_str() {
-            k @ ("hex" | "table" | "picture") => k.to_string(),
-            _ => "text".into(),
-        }
+        report_viewer(&f.left.as_ref().or(f.right.as_ref()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
     };
     if spec.html() {
         let items: Vec<(String, String, String, String)> = files.iter().map(|f| (kind_of(f), f.rel.clone(), path_of(&f.left), path_of(&f.right))).collect();
@@ -1425,11 +1664,11 @@ fn side_values(n: &Node, path: Option<&Path>, left: bool, cols: &[Col]) -> Optio
                     if n.dir {
                         if side_tree_files(n, left).1 > 0 { String::new() } else { "00000000".into() }
                     } else {
-                        path.and_then(|p| quick::crc32_file(p).ok()).map(|c| format!("{c:08X}")).unwrap_or_default()
+                        path.and_then(crc_of).map(|c| format!("{c:08X}")).unwrap_or_default()
                     }
                 }
                 Col::Modified => side.modified.map(fmt_time).unwrap_or_default(),
-                Col::Attributes => path.map(attributes).unwrap_or_default(),
+                Col::Attributes => path.filter(|_| !supplying()).map(attributes).unwrap_or_default(),
             })
             .collect(),
     )
@@ -1799,5 +2038,79 @@ mod tests {
         // The override applies only inside with_view.
         assert_eq!(pair_report("text", &ls, &rs, &spec).unwrap().content.contains("edited"), false);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn times_are_local_like_chrono() {
+        use chrono::{Local, TimeZone};
+        for ms in [0, -86_400_000, 1_700_000_000_123, 1_710_050_400_000, 1_730_613_600_000, 1_751_328_000_999] {
+            let t = Local.timestamp_millis_opt(ms).earliest().unwrap();
+            assert_eq!(fmt_time(ms), t.format("%m/%d/%Y %I:%M:%S %p").to_string(), "{ms}");
+            assert_eq!(patch_time(Some(ms)), t.format("%Y-%m-%d %H:%M:%S%.9f").to_string(), "{ms}");
+        }
+        assert_eq!(fmt_time(i64::MAX), "");
+    }
+
+    /// The report without its "Produced:" time, which can move on between two reports.
+    fn timeless(out: Result<Output, String>) -> String {
+        out.unwrap().content.lines().filter(|l| !l.starts_with("Produced:")).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn supplied_files_report_like_the_files_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = |c: u8| pix::encode_png(2, 2, &[[c, 0, 0, 255], [0, 0, 0, 255], [0, 0, 0, 255], [0, 0, 0, 255]].concat()).unwrap();
+        let contents: Vec<(&str, Vec<u8>)> = vec![
+            ("a.txt", b"one\ntwo\nthree\n".to_vec()),
+            ("b.txt", b"one\n2\nthree\nfour\n".to_vec()),
+            ("a.bin", vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+            ("b.bin", vec![0, 1, 9, 3, 4, 6, 7, 8, 9, 10]),
+            ("a.csv", b"k,v\n1,x\n2,y\n".to_vec()),
+            ("b.csv", b"k,v\n1,x\n2,z\n".to_vec()),
+            ("a.png", picture(255)),
+            ("b.png", picture(128)),
+        ];
+        let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        for (name, data) in &contents {
+            std::fs::write(dir.path().join(name), data).unwrap();
+        }
+        let files = || {
+            contents.iter().map(|(name, data)| {
+                let modified = fileio::modified_ms(&std::fs::metadata(dir.path().join(name)).unwrap());
+                (path(name), SuppliedFile { data: data.clone(), modified })
+            }).collect::<HashMap<_, _>>()
+        };
+        let spec = |layout: &str, options: &[&str]| ReportSpec { layout: layout.into(), options: options.iter().map(|o| o.to_string()).collect(), ..ReportSpec::default() };
+        let pair = |kind: &str, ext: &str| Request::Pair { kind: kind.into(), left: path(&format!("a.{ext}")), right: path(&format!("b.{ext}")), view: ViewState::default() };
+        for (kind, ext, spec) in [
+            ("text", "txt", spec("side-by-side", &["display-all"])),
+            ("text", "txt", spec("patch", &["patch-unified"])),
+            ("text", "txt", spec("statistics", &[])),
+            ("hex", "bin", spec("side-by-side", &["display-all"])),
+            ("table", "csv", spec("side-by-side", &["display-all"])),
+            ("picture", "png", spec("summary", &[])),
+        ] {
+            let disk = timeless(make(pair(kind, ext), &spec));
+            assert!(disk.len() > 40, "{kind}: {disk}");
+            assert_eq!(timeless(with_files(files(), || make(pair(kind, ext), &spec))), disk, "{kind} {}", spec.layout);
+        }
+        // Selected files of a folder comparison: each file's viewer, and a missing side.
+        let selected = || Request::Files {
+            files: vec![("a.txt".into(), Some(path("a.txt")), Some(path("b.txt"))), ("a.csv".into(), Some(path("a.csv")), None)],
+            left_base: dir.path().to_string_lossy().into_owned(),
+            right_base: dir.path().to_string_lossy().into_owned(),
+            forced: None,
+        };
+        let spec = spec("side-by-side", &["display-all"]);
+        let disk = timeless(make(selected(), &spec));
+        assert_eq!(timeless(with_files(files(), || make(selected(), &spec))), disk);
+        // Supplied contents are all there is: a file that wasn't supplied isn't read from disk.
+        let partial = |mut f: HashMap<String, SuppliedFile>| {
+            f.remove(&path("b.txt"));
+            f
+        };
+        let missing = with_files(partial(files()), || make(pair("text", "txt"), &spec)).unwrap_err();
+        assert!(missing.contains("weren't supplied"), "{missing}");
+        assert!(!supplying());
     }
 }

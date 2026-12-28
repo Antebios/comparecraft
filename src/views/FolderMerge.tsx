@@ -1,4 +1,4 @@
-import { ask } from "../host";
+import { ask, folderComparisonOnly, folderOps } from "../host";
 import { batch, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { api, errText, fmtSize, fmtTime, joinPath, type Action, type FolderMergeResult, type FolderOptions, type MergeItem, type MergeStatus, type Side } from "../api";
 import { Btn, PathBar } from "../components/common";
@@ -61,6 +61,8 @@ export default function FolderMerge(props: { tab: Tab; active: boolean }) {
   const [anchor, setAnchor] = createSignal<string | null>(null);
 
   const ready = () => !!left() && !!right();
+  // Embedded hosts allow merging only where they can write the output (not in Restricted Mode).
+  const canMerge = () => !folderComparisonOnly() || folderOps().merge;
   async function refresh() {
     if (!ready()) return setResult(null);
     setBusy(true);
@@ -208,10 +210,10 @@ export default function FolderMerge(props: { tab: Tab; active: boolean }) {
     { id: "swap", menu: "Session", group: "files", label: "Swap Sides", run: swap },
     { id: "reload", menu: "Session", group: "files", label: "Refresh", keys: "F5", run: refresh },
     { id: "compare-bases", menu: "Session", group: "using", label: "Compare Base Folders", enabled: ready, run: () => openTab({ kind: "folder", paths: [left(), right()] }) },
-    { id: "sync-bases", menu: "Session", group: "using", label: "Sync Base Folders", enabled: ready, run: () => openTab({ kind: "sync", paths: [left(), right()] }) },
-    { id: "merge", menu: "Actions", group: "merge", label: "Merge", keys: "Ctrl+M", enabled: () => !busy() && targets().length > 0, run: () => mergeItems(targets()) },
-    { id: "take-left", menu: "Actions", group: "merge", label: "Take Left", keys: "Ctrl+L", enabled: () => !busy() && selected().length > 0, run: () => mergeItems(selected(), "left") },
-    { id: "take-right", menu: "Actions", group: "merge", label: "Take Right", keys: "Ctrl+R", enabled: () => !busy() && selected().length > 0, run: () => mergeItems(selected(), "right") },
+    { id: "sync-bases", menu: "Session", group: "using", label: "Sync Base Folders", visible: () => !folderComparisonOnly() || folderOps().sync, enabled: ready, run: () => openTab({ kind: "sync", paths: [left(), right()] }) },
+    { id: "merge", menu: "Actions", group: "merge", label: "Merge", keys: "Ctrl+M", visible: canMerge, enabled: () => !busy() && targets().length > 0, run: () => mergeItems(targets()) },
+    { id: "take-left", menu: "Actions", group: "merge", label: "Take Left", keys: "Ctrl+L", visible: canMerge, enabled: () => !busy() && selected().length > 0, run: () => mergeItems(selected(), "left") },
+    { id: "take-right", menu: "Actions", group: "merge", label: "Take Right", keys: "Ctrl+R", visible: canMerge, enabled: () => !busy() && selected().length > 0, run: () => mergeItems(selected(), "right") },
     { id: "merge-files", menu: "Actions", group: "open", label: "Merge Files", keys: "Enter", enabled: () => !!one(), run: () => mergeFile(one()!) },
     { id: "compare-lr", menu: "Actions", group: "open", label: "Compare Left with Right", enabled: () => has("left") && has("right"), run: () => compareFile(one()!, "left", "right") },
     { id: "compare-lb", menu: "Actions", group: "open", label: "Compare Left with Base", enabled: () => has("left") && has("base"), run: () => compareFile(one()!, "left", "base") },
@@ -264,9 +266,11 @@ export default function FolderMerge(props: { tab: Tab; active: boolean }) {
           <Btn title="Same: show unchanged files" active={filter() === "same"} onClick={() => setFilterSaved("same")}>= Same</Btn>
         </div>
         <span class="sep" />
+        <Show when={canMerge()}>
         <Btn title="Merge: copy the changed version of the selected files (or all changes) to the output folder" kbd={displayKeys("Ctrl+M")} disabled={busy() || !targets().length} onClick={() => void mergeItems(targets())}>⇣ Merge</Btn>
         <Btn title="Take Left: copy the left version of the selected files to the output folder" kbd={displayKeys("Ctrl+L")} disabled={busy() || !selected().length} onClick={() => void mergeItems(selected(), "left")}>◧ Take Left</Btn>
         <Btn title="Take Right: copy the right version of the selected files to the output folder" kbd={displayKeys("Ctrl+R")} disabled={busy() || !selected().length} onClick={() => void mergeItems(selected(), "right")}>◨ Take Right</Btn>
+        </Show>
         <Btn title="Merge Files: open a Text Merge of the selected file" disabled={!one()} onClick={() => mergeFile(one()!)}>🔀 Merge Files</Btn>
         <span class="sep" />
         <Btn title="Next conflict" kbd={displayKeys("Alt+N")} onClick={() => gotoConflict(1)}>▼ Next Conflict</Btn>

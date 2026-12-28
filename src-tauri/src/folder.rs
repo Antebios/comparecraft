@@ -1,9 +1,13 @@
 //! Folder comparison and synchronization.
 
-use crate::fileio::{make_backup, modified_ms, BackupSpec};
+use crate::fileio::modified_ms;
+#[cfg(feature = "native")]
+use crate::fileio::{make_backup, BackupSpec};
 use crate::quick::{crc32_file, files_binary_equal, rules_verdict, BINARY_DIFFERENT, BINARY_SAME, RULES_SAME, SIMILAR};
 use crate::snapshot::{self, Snapshot};
+#[cfg(feature = "native")]
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+#[cfg(feature = "native")]
 use ignore::Match;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -369,8 +373,56 @@ enum Filter {
 
 const CONTENT_FILTER_LIMIT: u64 = 64 << 20;
 
+/// Without a .gitignore reader (WebAssembly), nothing is ignored; clients report the option unsupported.
+#[cfg(not(feature = "native"))]
+struct GitIgnores;
+
+#[cfg(not(feature = "native"))]
+impl GitIgnores {
+    fn new(_roots: &[&Loc]) -> GitIgnores {
+        GitIgnores
+    }
+
+    fn ignored(&self, _rel: &str, _is_dir: bool) -> bool {
+        false
+    }
+}
+
+thread_local! {
+    /// The time date filters measure from, when the caller sets it (WebAssembly has no clock).
+    static NOW: Cell<Option<i64>> = const { Cell::new(None) };
+    /// Content verdicts (`quick` codes) the caller computed for item pairs, by left item path.
+    static VERDICTS: RefCell<Option<HashMap<String, i32>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with date filters measured from `now` and with the given content verdicts.
+pub fn with_client_state<T>(now: Option<i64>, verdicts: Option<HashMap<String, i32>>, f: impl FnOnce() -> T) -> T {
+    let earlier = NOW.with(|n| n.replace(now));
+    let out = with_verdicts(verdicts, f);
+    NOW.with(|n| n.set(earlier));
+    out
+}
+
+/// Runs `f` with the given content verdicts (the clock stays as it is).
+pub fn with_verdicts<T>(verdicts: Option<HashMap<String, i32>>, f: impl FnOnce() -> T) -> T {
+    let earlier = VERDICTS.with(|v| v.replace(verdicts));
+    let out = f();
+    VERDICTS.with(|v| *v.borrow_mut() = earlier);
+    out
+}
+
 fn now_ms() -> i64 {
+    if let Some(now) = NOW.with(Cell::get) {
+        return now;
+    }
+    #[cfg(target_arch = "wasm32")]
+    return 0;
+    #[cfg(not(target_arch = "wasm32"))]
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn client_verdict(rel: &str) -> Option<i32> {
+    VERDICTS.with(|v| v.borrow().as_ref().and_then(|m| m.get(rel).copied()))
 }
 
 impl Filter {
@@ -418,11 +470,13 @@ impl Filter {
 
 /// .gitignore rules of the compared roots: each root's own files, those of its folders, and those
 /// of its ancestors up to the repository root (the first folder containing `.git`).
+#[cfg(feature = "native")]
 struct GitIgnores {
     roots: Vec<(PathBuf, Vec<PathBuf>)>,
     cache: RefCell<HashMap<PathBuf, Option<Arc<Gitignore>>>>,
 }
 
+#[cfg(feature = "native")]
 impl GitIgnores {
     fn new(roots: &[&Loc]) -> GitIgnores {
         let roots = roots
@@ -497,7 +551,7 @@ pub(crate) struct Ctx<'a> {
     pending: RefCell<Option<HashMap<String, (Meta, Meta)>>>,
     progress: Option<&'a dyn Fn(ComparisonProgress)>,
     discovered: Cell<usize>,
-    last_progress: Cell<Instant>,
+    last_progress: Cell<Option<Instant>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -505,7 +559,7 @@ impl<'a> Ctx<'a> {
         let now = now_ms();
         Ctx {
             o, masks: Masks::new(o), filters: o.other_filters.iter().filter_map(|f| Filter::compile(f, now)).collect(),
-            gitignore: None, pending: RefCell::new(None), progress: None, discovered: Cell::new(0), last_progress: Cell::new(Instant::now()),
+            gitignore: None, pending: RefCell::new(None), progress: None, discovered: Cell::new(0), last_progress: Cell::new(None),
         }
     }
 
@@ -520,8 +574,8 @@ impl<'a> Ctx<'a> {
 
     fn notify(&self, phase: &'static str, completed: usize, total: Option<usize>, force: bool) {
         if let Some(progress) = self.progress {
-            if force || self.last_progress.get().elapsed() >= Duration::from_millis(75) {
-                self.last_progress.set(Instant::now());
+            if force || self.last_progress.get().is_none_or(|t| t.elapsed() >= Duration::from_millis(75)) {
+                self.last_progress.set(Some(Instant::now()));
                 progress(ComparisonProgress { phase, completed, total, discovered: self.discovered.get() });
             }
         }
@@ -608,7 +662,13 @@ impl Loc {
         rel.split('/').filter(|s| !s.is_empty()).fold(self.clone(), |l, seg| l.join(seg))
     }
 
-    fn disk(&self) -> Option<&Path> {
+    /// The item at `rel` below this folder, without following links.
+    pub(crate) fn entry(&self, rel: &str) -> Option<Meta> {
+        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        self.join_rel(parent).entries(false).ok()?.into_iter().find(|(n, _)| n == name).map(|(_, m)| m)
+    }
+
+    pub(crate) fn disk(&self) -> Option<&Path> {
         match self {
             Loc::Disk(p) => Some(p),
             Loc::Snap(..) => None,
@@ -767,8 +827,13 @@ fn compare_files(lf: &Loc, rf: &Loc, lm: &Meta, rm: &Meta, l: &Side, r: &Side, o
     let binary = |eq: bool| if eq { (Status::Same, Some(Content::SameBinary)) } else { (Status::Diff, Some(Content::DifferentBinary)) };
     let (lp, rp) = match (lf.disk(), rf.disk()) {
         (Some(lp), Some(rp)) => (lp, rp),
-        // A snapshot side has no content: use CRCs when both are known, else size and time.
+        // A snapshot side has no content: use the client's verdict, CRCs when both are known, else size and time.
         _ => {
+            if let (Loc::Snap(_, rel), "crc" | "binary" | "rules") = (lf, o.criteria.as_str()) {
+                if let Some(v) = client_verdict(rel) {
+                    return Ok(verdict_status(v));
+                }
+            }
             let crc = |f: &Loc, m: &Meta| -> io::Result<Option<u32>> {
                 match (m.crc, f.disk()) {
                     (Some(c), _) => Ok(Some(c)),
@@ -810,6 +875,17 @@ fn compare_files(lf: &Loc, rf: &Loc, lm: &Meta, rm: &Meta, l: &Side, r: &Side, o
         }
         _ => (timesize(l, r, o), None),
     })
+}
+
+/// Status and content verdict of a `quick` comparison code.
+fn verdict_status(v: i32) -> (Status, Option<Content>) {
+    match v {
+        BINARY_SAME => (Status::Same, Some(Content::SameBinary)),
+        RULES_SAME => (Status::Same, Some(Content::Same)),
+        SIMILAR => (Status::Similar, Some(Content::Similar)),
+        BINARY_DIFFERENT => (Status::Diff, Some(Content::DifferentBinary)),
+        _ => (Status::Diff, Some(Content::Different)),
+    }
 }
 
 fn newer(l: &Side, r: &Side, o: &FolderOptions) -> Option<String> {
@@ -1219,11 +1295,35 @@ pub fn compare_folders_with_progress(left: &str, right: &str, o: &FolderOptions,
 }
 
 fn compare_folders_impl(left: &str, right: &str, o: &FolderOptions, progress: Option<&dyn Fn(ComparisonProgress)>) -> io::Result<FolderResult> {
-    let mut cx = Ctx::new(o);
-    cx.progress = progress;
-    cx.notify("scanning", 0, None, true);
+    if let Some(progress) = progress {
+        progress(ComparisonProgress { phase: "scanning", completed: 0, total: None, discovered: 0 });
+    }
     let lp = open_source(left)?.ok_or_else(|| io::Error::other(format!("Left folder not found: {left}")))?;
     let rp = open_source(right)?.ok_or_else(|| io::Error::other(format!("Right folder not found: {right}")))?;
+    compare_locs(&lp, &rp, left, right, o, progress)
+}
+
+/// Folder trees given by the client (in-memory snapshots: WebAssembly), compared like folders.
+pub fn compare_trees(left: snapshot::SnapshotFile, right: snapshot::SnapshotFile, o: &FolderOptions) -> io::Result<FolderResult> {
+    let (lp, rp) = (tree_loc(left), tree_loc(right));
+    compare_locs(&lp, &rp, "", "", o, None)
+}
+
+/// `compare_items` on folder trees given by the client.
+pub fn compare_tree_items(left: snapshot::SnapshotFile, right: snapshot::SnapshotFile, rels: &[String], o: &FolderOptions) -> Vec<Option<Node>> {
+    let (l, r) = (tree_loc(left), tree_loc(right));
+    let cx = Ctx::for_roots(o, &[&l, &r]);
+    rels.iter().map(|rel| item_node(&l, &r, rel, &cx)).collect()
+}
+
+pub(crate) fn tree_loc(file: snapshot::SnapshotFile) -> Loc {
+    Loc::Snap(Arc::new(Snapshot::from_file(file)), String::new())
+}
+
+pub(crate) fn compare_locs(lp: &Loc, rp: &Loc, left: &str, right: &str, o: &FolderOptions, progress: Option<&dyn Fn(ComparisonProgress)>) -> io::Result<FolderResult> {
+    let (lp, rp) = (lp.clone(), rp.clone());
+    let mut cx = Ctx::new(o);
+    cx.progress = progress;
     if o.respect_gitignore {
         cx.gitignore = Some(GitIgnores::new(&[&lp, &rp]));
     }
@@ -1390,6 +1490,7 @@ fn plan_node(n: &Node, lp: &Path, rp: &Path, mode: &str, out: &mut Vec<Action>) 
     }
 }
 
+#[cfg(feature = "native")]
 fn copy_file_preserving(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(p) = to.parent() {
         fs::create_dir_all(p)?;
@@ -1403,6 +1504,7 @@ fn copy_file_preserving(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "native")]
 pub fn copy_recursive(from: &Path, to: &Path) -> io::Result<()> {
     let m = fs::symlink_metadata(from)?;
     if m.is_dir() {
@@ -1429,6 +1531,7 @@ pub struct ActionResult {
 
 /// Runs file operations. With `backup`, an existing destination file replaced by a copy or move is
 /// first saved to its backup location.
+#[cfg(feature = "native")]
 pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>) -> Vec<ActionResult> {
     actions
         .iter()
@@ -1476,6 +1579,7 @@ pub fn execute(actions: &[Action], use_trash: bool, backup: Option<&BackupSpec>)
 
 /// Moves a file or folder, merging into an existing target folder and falling back to copy + delete
 /// across file systems.
+#[cfg(feature = "native")]
 fn move_item(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(p) = to.parent() {
         fs::create_dir_all(p)?;
@@ -1498,6 +1602,7 @@ fn move_item(from: &Path, to: &Path) -> io::Result<()> {
     remove(from, false)
 }
 
+#[cfg(feature = "native")]
 fn rename_item(from: &Path, to: &Path) -> io::Result<()> {
     // A case-only rename on a case-insensitive file system reports the target as existing.
     let same = |a: &Path, b: &Path| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
@@ -1507,11 +1612,13 @@ fn rename_item(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
+#[cfg(feature = "native")]
 fn set_mtime(p: &Path, ms: i64) -> io::Result<()> {
     let t = filetime::FileTime::from_unix_time(ms.div_euclid(1000), (ms.rem_euclid(1000) * 1_000_000) as u32);
     filetime::set_symlink_file_times(p, filetime::FileTime::from_last_access_time(&fs::symlink_metadata(p)?), t)
 }
 
+#[cfg(feature = "native")]
 fn touch_at(p: &Path, ms: i64, recursive: bool) -> io::Result<()> {
     if recursive && fs::symlink_metadata(p)?.is_dir() {
         for e in fs::read_dir(p)? {
@@ -1522,6 +1629,7 @@ fn touch_at(p: &Path, ms: i64, recursive: bool) -> io::Result<()> {
 }
 
 /// Copies the timestamp of `src` (and, recursively, of matching children) onto `dst`.
+#[cfg(feature = "native")]
 fn touch_from(src: &Path, dst: &Path, recursive: bool) -> io::Result<()> {
     if recursive && fs::symlink_metadata(dst)?.is_dir() && src.is_dir() {
         for e in fs::read_dir(dst)? {
@@ -1538,6 +1646,7 @@ fn touch_from(src: &Path, dst: &Path, recursive: bool) -> io::Result<()> {
 
 /// Sets the permission bits selected by `mask` to their value in `mode`. On Windows only the
 /// owner-write bit is meaningful and maps to the read-only attribute.
+#[cfg(feature = "native")]
 fn set_mode(p: &Path, mode: u32, mask: u32) -> io::Result<()> {
     let m = fs::metadata(p)?;
     let mut perms = m.permissions();
@@ -1582,6 +1691,7 @@ pub fn item_info(p: &Path) -> ItemInfo {
     }
 }
 
+#[cfg(feature = "native")]
 fn remove(p: &Path, use_trash: bool) -> io::Result<()> {
     if use_trash {
         if trash::delete(p).is_ok() {
@@ -1597,6 +1707,78 @@ fn remove(p: &Path, use_trash: bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The trees a client lists (WebAssembly) with its content verdicts compare exactly like the folders.
+    #[test]
+    fn listed_trees_compare_like_their_folders() {
+        use crate::protocol::{call_memory, TREE_ROOTS};
+        use serde_json::json;
+        let (_directory, left, right) = fixture();
+        let listing = |root: &str| serde_json::to_value(snapshot::build(root, false, true, None).unwrap()).unwrap();
+        let files = |root: &str| snapshot::build(root, false, true, None).unwrap().entries.into_iter().filter(|e| !e.dir).map(|e| e.rel).collect::<Vec<_>>();
+        // The client compares the contents of item pairs (here: every same-path pair): bytes for CRC and
+        // binary criteria, the rules verdict for rules-based ones.
+        let right_files = files(&right);
+        let verdicts_for = |criteria: &str| -> HashMap<String, i32> {
+            files(&left).into_iter().filter(|rel| right_files.contains(rel)).map(|rel| {
+                let read = |root: &str| fs::read(join_rel(root, &rel)).unwrap();
+                let (a, b) = (read(&left), read(&right));
+                let verdict = if criteria == "rules" { rules_verdict(&a, &b) } else if a == b { BINARY_SAME } else { BINARY_DIFFERENT };
+                (rel, verdict)
+            }).collect()
+        };
+        let verdicts = verdicts_for("rules");
+        let now = now_ms();
+        let strip = |mut v: serde_json::Value| {
+            // Root sides name the folders on disk and the trees' roots; everything below must match.
+            v["root"]["left"] = serde_json::Value::Null;
+            v["root"]["right"] = serde_json::Value::Null;
+            v
+        };
+        for criteria in ["timesize", "size", "crc", "binary", "rules"] {
+            let verdicts = verdicts_for(criteria);
+            for flatten in [false, true] {
+                let options = FolderOptions { criteria: criteria.into(), flatten, ..Default::default() };
+                let disk = strip(serde_json::to_value(compare_folders(&left, &right, &options).unwrap()).unwrap());
+                let tree = strip(call_memory("folder.compareTrees", json!({
+                    "left": listing(&left), "right": listing(&right), "options": options, "now": now, "verdicts": verdicts
+                }), &[], &[]).unwrap());
+                assert_eq!(tree, disk, "{criteria} flatten={flatten}");
+                let rels = vec!["sub/ws.txt".to_string(), "changed.txt".to_string(), "gone.txt".to_string()];
+                let items = call_memory("folder.compareTreeItems", json!({
+                    "left": listing(&left), "right": listing(&right), "rels": rels, "options": options, "now": now, "verdicts": verdicts
+                }), &[], &[]).unwrap();
+                assert_eq!(items, serde_json::to_value(compare_items(&left, &right, &rels, &options)).unwrap(), "{criteria} items");
+            }
+        }
+        // Rules-based verdicts rate a whitespace-only change as similar, as for folders on disk.
+        let rules = call_memory("folder.compareTrees", json!({
+            "left": listing(&left), "right": listing(&right), "options": { "criteria": "rules" }, "now": now, "verdicts": verdicts
+        }), &[], &[]).unwrap();
+        assert_eq!(rules["root"]["children"].as_array().unwrap().iter().find(|n| n["name"] == "sub").unwrap()["children"][1]["status"], json!("similar"));
+        // Sync plans name the two folders by placeholders the client replaces.
+        let plan = call_memory("folder.planSyncTree", json!({ "root": rules["root"], "mode": "mirror-right" }), &[], &[]).unwrap();
+        let expected = serde_json::to_value(plan_sync_folders(&left, &right, &FolderOptions { criteria: "rules".into(), ..Default::default() }, "mirror-right").unwrap()).unwrap();
+        let placed = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|a| (a["op"].clone(), a["rel"].clone())).collect::<Vec<_>>();
+        assert_eq!(placed(&plan), placed(&expected));
+        assert!(plan.as_array().unwrap().iter().all(|a| a["to"].as_str().unwrap().starts_with(TREE_ROOTS[1]) || a["to"].as_str().unwrap().starts_with(TREE_ROOTS[0])));
+        // Snapshots of a listed tree apply the masks like snapshots of the folder.
+        let options = FolderOptions { exclude: "*.txt".into(), ..Default::default() };
+        let snapshot = call_memory("folder.snapshotTree", json!({ "tree": listing(&left), "emptyDirs": true, "options": options, "now": now }), &[], &[]).unwrap();
+        assert_eq!(snapshot["snapshot"]["entries"], serde_json::to_value(snapshot::build(&left, false, true, Some(&options)).unwrap().entries).unwrap());
+        assert_eq!(snapshot["snapshot"]["created"], json!(now));
+        // Folder Merge of trees: the left folder as base gives the right side's changes. Each compared pair
+        // has its own verdicts (here: left with right, left with itself, right with left).
+        let same: HashMap<String, i32> = files(&left).into_iter().map(|rel| (rel, BINARY_SAME)).collect();
+        let merged = call_memory("folder.mergeTrees", json!({
+            "left": listing(&left), "right": listing(&right), "base": listing(&left), "output": listing(&left), "options": { "criteria": "binary" }, "now": now,
+            "verdicts": { "leftRight": verdicts_for("binary"), "leftBase": same, "rightBase": verdicts_for("binary") }
+        }), &[], &[]).unwrap();
+        let disk_merge = serde_json::to_value(crate::folder_merge::compare_merge(&left, &right, Some(&left), Some(&left), &FolderOptions { criteria: "binary".into(), ..Default::default() }).unwrap()).unwrap();
+        assert_eq!(merged["summary"], disk_merge["summary"]);
+        assert_eq!(merged["items"].as_array().unwrap().len(), disk_merge["items"].as_array().unwrap().len());
+        assert!(call_memory("folder.compareTrees", json!({ "left": listing(&left), "right": listing(&right) }), &[], &[]).is_err(), "now is required");
+    }
+
     #[test]
     fn progress_preserves_results_and_reports_completed_total() {
         let (_directory, left, right) = fixture();

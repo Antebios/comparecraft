@@ -21,7 +21,7 @@ const PAGES: { id: OptionsPage; label: string; keywords: string }[] = [
   { id: "archives", label: "Archive Types", keywords: "zip tar archive plugin" },
   { id: "shortcuts", label: "Toolbars, Shortcuts", keywords: "keyboard shortcut toolbar command key binding" },
   { id: "openwith", label: "Open With", keywords: "open with application program editor command" },
-  { id: "tweaks", label: "Tweaks", keywords: "hints escape esc column line spacing log messages most recently used mru name filter presets" },
+  { id: "tweaks", label: "Tweaks", keywords: "hints escape esc column line spacing log messages most recently used mru name filter presets text-rule profile library path" },
 ];
 
 const BACKUP_KINDS: [BackupKind, string][] = [
@@ -596,6 +596,25 @@ export default function OptionsDialog(props: { page?: OptionsPage; onClose: () =
                     )}
                   </>,
                 )}
+                <Show when={!isEmbedded()} fallback={group("Text-rule profiles", <p class="muted">Set the shared profile file in VS Code's user setting comparecraft.textRuleLibraryPath. Workspace settings are not used.</p>)}>
+                  {group(
+                    "Text-rule profiles",
+                    <>
+                      <p class="muted">Share named text-comparison rules with the VS Code extension. Empty uses the default CompareCraft configuration folder.</p>
+                      <label class="opt-row">
+                        <span class="opt-label">Library file:</span>
+                        <input
+                          type="text"
+                          value={draft.textRuleLibraryPath}
+                          placeholder="Default configuration folder"
+                          onChange={(event) => setDraft("textRuleLibraryPath", event.currentTarget.value)}
+                          style={{ flex: 1 }}
+                        />
+                      </label>
+                      <p class="muted small">For Windows and WSL, set each app's path to the same file using that OS's path syntax.</p>
+                    </>,
+                  )}
+                </Show>
                 {group(
                   "Metrics",
                   <>

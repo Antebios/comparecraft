@@ -8,6 +8,9 @@ Click **OK** to save your changes and close the dialog, **Apply** to save them a
 
 The **Tools** menu also contains the related commands [File Formats](#file-formats), [Profiles](#profiles), [Export Settings and Import Settings](#export-and-import-settings), [Restore Factory Defaults](#restore-factory-defaults) and [Save Snapshot](#save-snapshot), described at the end of this page.
 
+!!! note "In the VS Code extension"
+    The Options dialog belongs to the desktop app. The [VS Code extension](vscode-extension.md) follows VS Code's theme, editor font and word wrap, and has a few `comparecraft.*` settings of its own. See [What they keep separately](desktop-and-vscode.md#what-they-keep-separately).
+
 ## Startup
 
 ### Workspace
@@ -154,6 +157,8 @@ Choose how backup copies are named. For a file called `name.ext`, the choices ar
 - `name.bak.ext` (same folder)
 - **In this folder:** puts backups in a folder you choose. Type the path or click **Browse…**.
 
+In the VS Code extension, the `comparecraft.backups.enabled`, `comparecraft.backups.kind` and `comparecraft.backups.folder` settings back up the files that copies and moves replace, with the same names. VS Code's local history keeps the earlier versions of files you save.
+
 ## File Operations
 
 ### Confirmations
@@ -167,7 +172,9 @@ Each of these asks for confirmation before the operation is carried out. All are
 
 ### Delete
 
-**Use recycle bin (trash) by default** (on by default): deleted files go to the recycle bin (trash) so they can be restored. Turn it off to delete files permanently.
+**Use recycle bin (trash) by default** (on by default): deleted files go to the recycle bin (trash) so they can be restored. Turn it off to delete files permanently. An item that can't go to the recycle bin, for example on some network drives, is deleted permanently.
+
+In the VS Code extension, deleting uses the recycle bin of the computer where the files are, and CompareCraft asks before deleting an item permanently when there is no recycle bin for it. See [Where CompareCraft works](vscode-extension.md#where-comparecraft-works).
 
 ## Archive Types
 
@@ -214,6 +221,8 @@ In the command, use these placeholders:
 | `%F` | All selected files |
 
 For example: `code --diff %1 %2`.
+
+In the VS Code extension, add applications to the `comparecraft.externalTools` setting instead, with the same placeholders. See [Settings](vscode-extension.md#settings).
 
 ## Tweaks
 
@@ -263,7 +272,7 @@ Choose **Tools > Profiles…**:
 
 ## Export and Import Settings
 
-Use these commands to back up your settings or move them to another computer.
+Use these commands to back up your settings or move them to another computer. They don't include the VS Code extension's settings and sessions, which VS Code keeps (see [Settings and Data Locations](settings-and-data.md#vs-code-extension)).
 
 ### Export Settings
 
@@ -296,3 +305,5 @@ A snapshot is a file that records the contents of a folder: the names, sizes and
 5. Click **Save**.
 
 To compare with a snapshot, open a Folder Compare and enter the path of the `.ccsnap` file as one of the two folders.
+
+In the VS Code extension, choose **Session > Save Snapshot…** in a folder comparison, or run **CompareCraft: Save Folder Snapshot…**. The snapshot files are the same, so a snapshot saved in VS Code can be compared in the desktop app and the other way round.

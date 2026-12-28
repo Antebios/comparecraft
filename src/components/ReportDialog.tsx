@@ -1,20 +1,12 @@
-import { save as saveDialog, writeText, openPath } from "../host";
+import { isEmbedded, isTycho, save as saveDialog, writeText, openPath } from "../host";
 import { createSignal, For, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { api, type ReportRequest, type ReportSpec } from "../api";
 import { Modal } from "./common";
+import { reportCaptions as CAPTION } from "../embedded/report";
 
 /** Which report dialog: a file viewer's, a folder comparison's, or the generic one for mixed selected files. */
 export type ReportKind = "text" | "hex" | "table" | "picture" | "folder" | "files";
-
-const CAPTION: Record<ReportKind, string> = {
-  text: "Text Compare Report",
-  hex: "Hex Compare Report",
-  table: "Table Compare Report",
-  picture: "Picture Compare Report",
-  folder: "Folder Compare Report",
-  files: "File Compare Report",
-};
 
 const LAYOUTS: Record<ReportKind, [string, string][]> = {
   text: [["side-by-side", "Side-by-side"], ["summary", "Summary"], ["interleaved", "Interleaved"], ["patch", "Patch"], ["statistics", "Statistics"], ["xml", "XML Dump"]],
@@ -145,7 +137,10 @@ export function ReportDialog(props: {
   onClose: () => void;
 }) {
   const k = props.kind;
-  const [s, set] = createStore<State>(loadState(k, props.columns));
+  // VS Code can't print: embedded reports are HTML (to view in a browser and print there) or plain text.
+  const printing = !isEmbedded() && !isTycho();
+  const initial = loadState(k, props.columns);
+  const [s, set] = createStore<State>(!printing && initial.output === "printer" ? { ...initial, output: "html" } : initial);
   const [title, setTitle] = createSignal(props.title);
   const [msg, setMsg] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -161,7 +156,7 @@ export function ReportDialog(props: {
     setBusy(true);
     setMsg(`${what}…`);
     try {
-      localStorage.setItem(stateKey(k), JSON.stringify({ ...s, columns: k === "folder" ? s.columns : DEFAULTS.columns }));
+      if (!isTycho()) localStorage.setItem(stateKey(k), JSON.stringify({ ...s, columns: k === "folder" ? s.columns : DEFAULTS.columns }));
       await f();
     } catch (e) {
       setMsg(String(e));
@@ -177,6 +172,11 @@ export function ReportDialog(props: {
     });
   const saveAs = () =>
     run("Saving", async () => {
+      if (isTycho()) {
+        const result = await api.makeReport(props.request(), spec(), "file:");
+        setMsg(result ? "Report saved." : "Export cancelled.");
+        return;
+      }
       const filters = [{ name: ext() === "html" ? "HTML report" : "Report", extensions: [ext()] }, { name: "All files", extensions: ["*"] }];
       const p = await saveDialog({ title: "Save Report As", defaultPath: `report.${ext()}`, filters });
       if (!p) return setMsg("");
@@ -186,8 +186,9 @@ export function ReportDialog(props: {
   const browser = () =>
     run("Generating", async () => {
       const p = await api.makeReport(props.request(), spec(), "browser");
-      await openPath(p);
-      setMsg("Report opened in the browser.");
+      // Embedded hosts show the report themselves (a browser locally, a tab in remote windows).
+      if (p) await openPath(p);
+      setMsg(p ? "Report opened in the browser." : "Report opened.");
     });
   const printPreview = () =>
     run("Generating", async () => {
@@ -223,19 +224,24 @@ export function ReportDialog(props: {
   );
 
   return (
-    <Modal title={preview() == null ? CAPTION[k] : "Print Preview"} onClose={() => (preview() == null ? props.onClose() : setPreview(null))} wide>
+    <Modal title={preview() == null ? CAPTION[k] : isTycho() ? "Report Preview" : "Print Preview"} onClose={() => (preview() == null ? props.onClose() : setPreview(null))} wide>
       <Show when={preview() == null} fallback={
         <>
-          <iframe class="report-preview" srcdoc={preview() ?? ""} title="Print Preview" />
+          <Show when={!isTycho() || output() === "html"} fallback={<pre class="report-preview" style={{ overflow: "auto" }}>{preview()}</pre>}>
+            <iframe class="report-preview" sandbox={isTycho() ? "" : undefined} srcdoc={preview() ?? ""} title={isTycho() ? "Report Preview" : "Print Preview"} />
+          </Show>
           <div class="modal-actions">
             <span class="muted">{msg()}</span>
             <span class="spacer" />
-            <button class="tb-btn primary" disabled={busy()} onClick={print}>Print…</button>
+            <Show when={!isTycho()}><button class="tb-btn primary" disabled={busy()} onClick={print}>Print…</button></Show>
             <button class="tb-btn" onClick={() => setPreview(null)}>Close</button>
           </div>
         </>
       }>
       <div class="report-dlg op-form">
+        <Show when={isTycho()}>
+          <p>Preview and Save As reread both files from disk with the selected rules. Unsaved edits are not included. Use the simplified viewer for snapshot reports and printing.</p>
+        </Show>
         <div class="report-top">
           <fieldset class="report-layouts">
             <legend>Report layout:</legend>
@@ -294,7 +300,7 @@ export function ReportDialog(props: {
           <legend>Output options:</legend>
           <div class="report-out">
             <div class="report-out-kinds">
-              {radio("output", "printer", "Printer", plainOnly)}
+              <Show when={printing}>{radio("output", "printer", "Printer", plainOnly)}</Show>
               {radio("output", "html", "HTML report", plainOnly)}
               {radio("output", "plain", "Plain text", plainOnly)}
             </div>
@@ -315,10 +321,10 @@ export function ReportDialog(props: {
               <Show when={output() === "html"}>
                 {radio("htmlStyle", "color", "Use color stylesheet")}
                 {radio("htmlStyle", "mono", "Use monochrome stylesheet")}
-                <div class="op-row">
+                <Show when={!isTycho()}><div class="op-row">
                   {radio("htmlStyle", "custom", "Use custom stylesheet URL:")}
                   <input class="report-css" value={s.css} disabled={s.htmlStyle !== "custom"} onInput={(e) => set("css", e.currentTarget.value)} />
-                </div>
+                </div></Show>
                 {check("htmlWordWrap", "Allow word wrapping")}
                 <Show when={k === "folder"}>{check("fileLinks", "Include links to file reports")}</Show>
               </Show>
@@ -331,7 +337,10 @@ export function ReportDialog(props: {
                 <button class="tb-btn" disabled={busy()} onClick={printPreview}>Print Preview</button>
                 <button class="tb-btn primary" disabled={busy()} onClick={print}>Print…</button>
               </Show>
-              <Show when={output() === "html"}>
+              <Show when={isTycho()}>
+                <button class="tb-btn primary" disabled={busy()} onClick={printPreview}>Preview</button>
+              </Show>
+              <Show when={output() === "html" && !isTycho()}>
                 <button class="tb-btn primary" disabled={busy()} onClick={browser}>View in Browser</button>
               </Show>
               <Show when={output() !== "printer"}>

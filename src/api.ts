@@ -1,4 +1,6 @@
 import { invoke } from "./host";
+import type { DiffResult, HexAlign, HexAlignment, PixResult, TableResult } from "./embedded/model";
+export type { DiffResult, HexAlign, HexAlignment, Hunk, PicInfo, PixResult, Row, RowKind, TableResult, TableRow } from "./embedded/model";
 
 export type ViewKind = "home" | "text" | "folder" | "sync" | "fmerge" | "merge" | "hex" | "table" | "picture" | "edit" | "patch";
 
@@ -17,6 +19,8 @@ export interface LaunchSpec {
 }
 
 export interface PathInfo {
+  version?: string;
+  backup?: string;
   path: string;
   exists: boolean;
   isDir: boolean;
@@ -26,6 +30,7 @@ export interface PathInfo {
 }
 
 export interface TextFile {
+  version?: string;
   path: string;
   lines: string[];
   encoding: string;
@@ -55,12 +60,41 @@ export interface Rules {
   neverAlignDiffs?: boolean;
   /** Text treated as equivalent when aligning ("Replacement…"); such differences are unimportant. */
   replacements?: Replacement[];
+  /** Reusable comparison-only environment and section rules; original text is never changed. */
+  textRules?: TextRule[];
 }
 
 export interface Replacement {
   from: string;
   to: string;
   regex?: boolean;
+}
+
+export interface TextRuleBase {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+export type TextRule =
+  | (TextRuleBase & { type: "tokens"; values: string[]; mode: "wholeToken" | "substring"; ignoreCase: boolean })
+  | (TextRuleBase & { type: "regex"; pattern: string; ignoreCase: boolean })
+  | (TextRuleBase & { type: "lines"; pattern: string; ignoreCase: boolean })
+  | (TextRuleBase & { type: "blocks"; startPattern: string; endPattern: string; ignoreCase: boolean });
+
+export interface TextRuleProfile {
+  id: string;
+  name: string;
+  revision: number;
+  rules: TextRule[];
+}
+
+export interface TextRuleLibrary {
+  schemaVersion: number;
+  revision: number;
+  profiles: TextRuleProfile[];
+  /** False in VS Code hosts that use extension-local state instead of the native shared file. */
+  shared?: boolean;
 }
 
 export const defaultRules = (): Rules => ({
@@ -83,31 +117,6 @@ export const strictRules = (): Rules => ({
   ignoreBlankLines: false,
   algorithm: "patience",
 });
-
-export type RowKind = "same" | "unimportant" | "changed" | "left" | "right";
-export interface Row {
-  l?: number;
-  r?: number;
-  k: RowKind;
-  h?: number;
-  ls?: [number, number][];
-  rs?: [number, number][];
-}
-export interface Hunk {
-  start: number;
-  end: number;
-  important: boolean;
-  /** Marked "Ignored" by the user (frontend only); treated as unimportant. */
-  ignored?: boolean;
-}
-export interface DiffResult {
-  rows: Row[];
-  hunks: Hunk[];
-  important: number;
-  unimportant: number;
-  sameLines: number;
-  identical: boolean;
-}
 
 export type ChunkKind = "stable" | "left" | "right" | "both" | "conflict";
 export interface Chunk {
@@ -269,17 +278,6 @@ export interface ActionResult {
   error?: string;
 }
 
-export type HexAlign = "none" | "fast" | "complete";
-
-/** Aligned byte map. Kinds: 0 same, 1 left only, 2 right only, 3 different. */
-export interface HexAlignment {
-  leftSize: number;
-  rightSize: number;
-  align: HexAlign;
-  map: [number, number][];
-  counts: [number, number, number, number];
-}
-
 export type PixMode = "tolerance" | "range" | "blend";
 
 export interface PixOptions {
@@ -301,25 +299,6 @@ export interface PixOptions {
   autoScale: boolean;
 }
 
-export interface PicInfo {
-  width: number;
-  height: number;
-  format: string;
-  hasAlpha: boolean;
-}
-
-export interface PixResult {
-  left: PicInfo;
-  right: PicInfo;
-  width: number;
-  height: number;
-  counts: { same: number; unimportant: number; important: number; leftOrphan: number; rightOrphan: number };
-  /** PNG data URL of the rendered difference picture. */
-  image: string;
-  /** Transformed pictures (rotated/flipped/scaled), null when shown as loaded. */
-  sides: [string | null, string | null];
-}
-
 export interface TableOptions {
   delimiter: string;
   header: boolean;
@@ -335,23 +314,6 @@ export interface TableOptions {
   /** `numTolerance` is a percentage of the larger value. */
   numRelative: boolean;
 }
-export interface TableRow {
-  l?: number;
-  r?: number;
-  k: "same" | "changed" | "unimportant" | "left" | "right";
-  /** Columns that differ. */
-  cells?: number[];
-  /** Subset of `cells` whose differences are unimportant. */
-  minor?: number[];
-}
-export interface TableResult {
-  header: string[];
-  left: string[][];
-  right: string[][];
-  rows: TableRow[];
-  delimiter: string;
-  columns: number;
-}
 
 export interface Session {
   id: string;
@@ -363,15 +325,24 @@ export interface Session {
   saved: boolean;
   /** Locked sessions are not overwritten by Save Session. */
   locked?: boolean;
+  /** VS Code: the machine that saved a session of another machine ("SSH: build-box"), whose paths are its own. */
+  savedOn?: string;
 }
 
 export const api = {
   takeLaunchSpec: () => invoke<LaunchSpec | null>("take_launch_spec"),
   pathInfo: (path: string) => invoke<PathInfo>("path_info", { path }),
   loadText: (path: string) => invoke<TextFile>("load_text", { path }),
-  saveText: (f: { path: string; lines: string[]; encoding: string; bom: boolean; eol: string; finalNewline: boolean; backup: boolean; backupKind?: string; backupDir?: string | null }) =>
+  saveText: (f: { path: string; version?: string; lines: string[]; encoding: string; bom: boolean; eol: string; finalNewline: boolean; backup: boolean; backupKind?: string; backupDir?: string | null }) =>
     invoke<PathInfo>("save_text", f),
   diffTexts: (left: string[], right: string[], rules: Rules) => invoke<DiffResult>("diff_texts", { left, right, rules }),
+  validateTextRules: (rules: Rules) => invoke<void>("validate_text_rules", { rules }),
+  loadTextRuleProfiles: (path?: string) =>
+    invoke<TextRuleLibrary>("load_text_rule_profiles", { path: path || null }),
+  saveTextRuleProfile: (path: string | undefined, expectedRevision: number, profile: TextRuleProfile) =>
+    invoke<TextRuleLibrary>("save_text_rule_profile", { path: path || null, expectedRevision, profile }),
+  deleteTextRuleProfile: (path: string | undefined, expectedRevision: number, id: string) =>
+    invoke<TextRuleLibrary>("delete_text_rule_profile", { path: path || null, expectedRevision, id }),
   mergeTexts: (base: string[], left: string[], right: string[], rules: Rules) =>
     invoke<MergeResult>("merge_texts", { base, left, right, rules }),
   compareFolders: (left: string, right: string, options: FolderOptions, requestId?: string) =>
@@ -461,7 +432,19 @@ export interface ShellStatus {
   warnings?: string[];
 }
 
+/** URI strings ("vscode-vfs://github/owner/repo/a.ts") name resources of virtual workspaces in VS Code. A
+ * Windows drive ("C:") has a one-letter "scheme", so file-system paths never match. */
+const isUri = (p: string) => /^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(p);
+
 export function basename(p: string): string {
+  if (isUri(p)) {
+    const last = p.replace(/[?#].*$/, "").split("/").filter(Boolean).pop() ?? p;
+    try {
+      return decodeURIComponent(last);
+    } catch {
+      return last;
+    }
+  }
   const parts = p.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? p;
 }
@@ -477,6 +460,7 @@ export function dirname(p: string): string {
 
 export function joinPath(root: string, rel: string): string {
   if (!rel) return root;
+  if (isUri(root)) return `${root.replace(/\/+$/, "")}/${rel.split("/").map(encodeURIComponent).join("/")}`;
   const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
   return root.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
 }

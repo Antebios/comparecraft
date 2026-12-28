@@ -671,6 +671,9 @@ button.link {
 .tx {
   white-space: pre;
 }
+.no-line-numbers .ln {
+  display: none;
+}
 .trow.filler,
 .mcell.filler,
 .tcell.filler {
@@ -1615,6 +1618,10 @@ kbd {
 .op-opt {
   display: block;
 }
+.op-note {
+  color: var(--muted);
+  font-size: 12px;
+}
 .op-field {
   display: flex;
   flex-direction: column;
@@ -2220,6 +2227,13 @@ kbd {
   align-items: center;
   gap: 6px;
   flex-basis: 100%;
+}
+.profile-update {
+  flex-basis: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg2);
 }
 .rep-chip {
   display: inline-flex;

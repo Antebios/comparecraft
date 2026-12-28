@@ -16,10 +16,11 @@ import TableCompare from "../views/TableCompare";
 import TextCompare from "../views/TextCompare";
 import TextMerge from "../views/TextMerge";
 import FolderCompare from "../views/FolderCompare";
+import FolderMerge from "../views/FolderMerge";
 import { initFileDrop } from "../fileDrop";
 import { ReplaceHost } from "../views/folderOps";
 import { ModalHost } from "../views/sessionMenu";
-import { request, vscode, vscodeHost } from "./host";
+import { loadCapabilities, request, vscode, vscodeHost } from "./host";
 import "../styles.css";
 import "./vscode.css";
 
@@ -30,8 +31,11 @@ const FILE_VIEWS = ["hex", "table", "picture", "patch"] as const;
 type FileView = (typeof FILE_VIEWS)[number];
 const isFileView = (kind: unknown): kind is FileView => FILE_VIEWS.includes(kind as FileView);
 
+/** Folder views: a comparison, a sync that opens the Folder Sync dialog, and Folder Merge. */
+const isFolderKind = (kind: unknown): kind is "folder" | "sync" | "fmerge" => kind === "folder" || kind === "sync" || kind === "fmerge";
+
 export interface EmbeddedSpec {
-  kind?: "text" | "merge" | "folder" | FileView;
+  kind?: "text" | "merge" | "folder" | "sync" | "fmerge" | FileView;
   paths: string[];
   titles?: (string | null)[];
   readOnly?: boolean[];
@@ -124,7 +128,7 @@ function Embedded(props: { id: string }) {
     for (const t of state.tabs.filter((t) => t.id !== primaryId())) {
       if (transfers.has(t.id)) continue;
       transfers.add(t.id);
-      const origin = tab()?.kind === "folder" && !!t.onComparison;
+      const origin = isFolderKind(tab()?.kind) && !!t.onComparison;
       const callback = t.onComparison;
       const paths = [...t.paths];
       const spec = JSON.parse(JSON.stringify({
@@ -159,7 +163,7 @@ function Embedded(props: { id: string }) {
   // Read-only views persist their files and view options so a window reload restores them.
   createEffect(() => {
     const t = tab();
-    if (!t || (!isFileView(t.kind) && t.kind !== "folder")) return;
+    if (!t || (!isFileView(t.kind) && !isFolderKind(t.kind))) return;
     vscodeHost.emit?.("text-state", {
       kind: t.kind,
       paths: [...t.paths],
@@ -174,7 +178,9 @@ function Embedded(props: { id: string }) {
   });
   const view = (t: Tab) => {
     switch (t.kind) {
-      case "folder": return <FolderCompare tab={t} active />;
+      case "folder":
+      case "sync": return <FolderCompare tab={t} active />;
+      case "fmerge": return <FolderMerge tab={t} active />;
       case "merge": return <TextMerge tab={t} active />;
       case "hex": return <HexCompare tab={t} active />;
       case "table": return <TableCompare tab={t} active />;
@@ -186,6 +192,11 @@ function Embedded(props: { id: string }) {
   return (
     <div class="app embedded" classList={{ "no-toolbar": !settings.showToolbar }}>
       <MenuBar scope={primaryId()} />
+      <Show when={vscodeHost.capabilities?.().restricted}>
+        <div class="filterbar restricted-note" role="note">
+          Restricted Mode: this comparison is read-only. Trust the workspace to save changes.
+        </div>
+      </Show>
       <Show when={error()}><div class="error" role="alert">{error()}</div></Show>
       <div class="content">
         <Show when={tab()} keyed>
@@ -210,7 +221,7 @@ async function start() {
     const spec = await request<EmbeddedSpec>("init");
     // Persist immediately so a reload before the first edit can still restore the panel.
     vscode.setState(spec);
-    await loadSettings();
+    await Promise.all([loadSettings(), loadCapabilities()]);
     // Settings broadcasts update shared libraries/defaults, not the panel's tab options.
     let reloading = false;
     let reloadAgain = false;
@@ -227,9 +238,9 @@ async function start() {
       })().catch((e) => console.error("Settings reload failed", e));
     });
     const options = { ...(spec.options ?? {}) };
-    if (spec.restore && spec.kind !== "folder") options.restore = spec.restore;
+    if (spec.restore && !isFolderKind(spec.kind)) options.restore = spec.restore;
     const merge = spec.kind === "merge";
-    const kind = merge ? "merge" : spec.kind === "folder" ? "folder" : isFileView(spec.kind) ? spec.kind : "text";
+    const kind = merge ? "merge" : isFolderKind(spec.kind) ? spec.kind : isFileView(spec.kind) ? spec.kind : "text";
     const id = openTab({
       kind,
       paths: spec.paths,

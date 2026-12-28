@@ -8,6 +8,10 @@ use std::sync::OnceLock;
 
 use crate::align;
 
+fn default_enabled() -> bool {
+    true
+}
+
 /// A "replacement" rule: text on either side that matches `from` is treated
 /// as `to` when lines are aligned, so such differences become unimportant.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -16,6 +20,59 @@ pub struct Replacement {
     pub from: String,
     pub to: String,
     pub regex: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TokenMatchMode {
+    #[default]
+    WholeToken,
+    Substring,
+}
+
+/// A reusable comparison-only rule. These rules never rewrite source files.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum TextRule {
+    Tokens {
+        id: String,
+        name: String,
+        #[serde(default = "default_enabled")]
+        enabled: bool,
+        values: Vec<String>,
+        #[serde(default)]
+        mode: TokenMatchMode,
+        #[serde(default)]
+        ignore_case: bool,
+    },
+    Regex {
+        id: String,
+        name: String,
+        #[serde(default = "default_enabled")]
+        enabled: bool,
+        pattern: String,
+        #[serde(default)]
+        ignore_case: bool,
+    },
+    Lines {
+        id: String,
+        name: String,
+        #[serde(default = "default_enabled")]
+        enabled: bool,
+        pattern: String,
+        #[serde(default)]
+        ignore_case: bool,
+    },
+    Blocks {
+        id: String,
+        name: String,
+        #[serde(default = "default_enabled")]
+        enabled: bool,
+        start_pattern: String,
+        end_pattern: String,
+        #[serde(default)]
+        ignore_case: bool,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -35,6 +92,7 @@ pub struct Rules {
     /// Never pair differing lines; show them as orphans instead.
     pub never_align_diffs: bool,
     pub replacements: Vec<Replacement>,
+    pub text_rules: Vec<TextRule>,
     #[serde(skip)]
     pub(crate) compiled: OnceLock<Vec<(regex::Regex, String)>>,
 }
@@ -52,9 +110,263 @@ impl Default for Rules {
             use_closeness: true,
             never_align_diffs: false,
             replacements: Vec::new(),
+            text_rules: Vec::new(),
             compiled: OnceLock::new(),
         }
     }
+}
+
+const MAX_TEXT_RULES: usize = 256;
+const MAX_RULE_PATTERN_BYTES: usize = 4096;
+const MAX_TOKEN_VALUES: usize = 128;
+const REGEX_SIZE_LIMIT: usize = 10 * 1024 * 1024;
+
+#[derive(Clone)]
+enum CompiledKind {
+    Tokens(Vec<(regex::Regex, TokenMatchMode)>),
+    Regex(regex::Regex),
+    Lines(regex::Regex),
+    Blocks { start: regex::Regex, end: regex::Regex },
+}
+
+#[derive(Clone)]
+struct CompiledRule {
+    name: String,
+    kind: CompiledKind,
+}
+
+fn compile_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, String> {
+    regex::RegexBuilder::new(pattern)
+        .case_insensitive(ignore_case)
+        .size_limit(REGEX_SIZE_LIMIT)
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+fn compile_text_rules(rules: &Rules) -> Result<Vec<CompiledRule>, String> {
+    if rules.text_rules.len() > MAX_TEXT_RULES {
+        return Err(format!("There are {} text rules; the limit is {MAX_TEXT_RULES}.", rules.text_rules.len()));
+    }
+
+    let mut compiled = Vec::new();
+    let mut ids = std::collections::HashSet::new();
+    for rule in &rules.text_rules {
+        let (id, name) = match rule {
+            TextRule::Tokens { id, name, .. } | TextRule::Regex { id, name, .. }
+            | TextRule::Lines { id, name, .. } | TextRule::Blocks { id, name, .. } => (id, name),
+        };
+        if id.is_empty() || id.len() > 128 || !ids.insert(id) {
+            return Err("Text rules need unique non-empty IDs of at most 128 bytes.".into());
+        }
+        if name.trim().is_empty() || name.len() > 128 {
+            return Err("Text rules need non-empty names of at most 128 bytes.".into());
+        }
+        let result = match rule {
+            TextRule::Tokens { name, enabled, values, mode, ignore_case, .. } if *enabled => {
+                if values.is_empty() || values.len() > MAX_TOKEN_VALUES {
+                    return Err(format!("Rule \"{name}\" needs 1 to {MAX_TOKEN_VALUES} token values."));
+                }
+                let mut patterns = Vec::new();
+                for value in values {
+                    if value.is_empty() {
+                        return Err(format!("Rule \"{name}\" contains an empty token."));
+                    }
+                    if value.len() > MAX_RULE_PATTERN_BYTES {
+                        return Err(format!("A token in rule \"{name}\" exceeds {MAX_RULE_PATTERN_BYTES} bytes."));
+                    }
+                        patterns.push((compile_regex(&regex::escape(value), *ignore_case).map_err(|e| format!("Rule \"{name}\": {e}"))?, *mode));
+                }
+                Some(CompiledKind::Tokens(patterns))
+            }
+            TextRule::Regex { name, enabled, pattern, ignore_case, .. } if *enabled => {
+                if pattern.is_empty() || pattern.len() > MAX_RULE_PATTERN_BYTES {
+                    return Err(format!("Rule \"{name}\" must have a pattern of at most {MAX_RULE_PATTERN_BYTES} bytes."));
+                }
+                Some(CompiledKind::Regex(compile_regex(pattern, *ignore_case).map_err(|e| format!("Rule \"{name}\": {e}"))?))
+            }
+            TextRule::Lines { name, enabled, pattern, ignore_case, .. } if *enabled => {
+                if pattern.is_empty() || pattern.len() > MAX_RULE_PATTERN_BYTES {
+                    return Err(format!("Rule \"{name}\" must have a pattern of at most {MAX_RULE_PATTERN_BYTES} bytes."));
+                }
+                Some(CompiledKind::Lines(compile_regex(pattern, *ignore_case).map_err(|e| format!("Rule \"{name}\": {e}"))?))
+            }
+            TextRule::Blocks { name, enabled, start_pattern, end_pattern, ignore_case, .. } if *enabled => {
+                if start_pattern.is_empty() || end_pattern.is_empty()
+                    || start_pattern.len() > MAX_RULE_PATTERN_BYTES || end_pattern.len() > MAX_RULE_PATTERN_BYTES
+                {
+                    return Err(format!("Rule \"{name}\" needs start and end patterns of at most {MAX_RULE_PATTERN_BYTES} bytes."));
+                }
+                let start = compile_regex(start_pattern, *ignore_case).map_err(|e| format!("Rule \"{name}\" start marker: {e}"))?;
+                let end = compile_regex(end_pattern, *ignore_case).map_err(|e| format!("Rule \"{name}\" end marker: {e}"))?;
+                Some(CompiledKind::Blocks { start, end })
+            }
+            _ => None,
+        };
+        if let Some(kind) = result {
+            let name = match rule {
+                TextRule::Tokens { name, .. } | TextRule::Regex { name, .. }
+                | TextRule::Lines { name, .. } | TextRule::Blocks { name, .. } => name.clone(),
+            };
+            compiled.push(CompiledRule { name, kind });
+        }
+    }
+
+    for replacement in rules.replacements.iter().filter(|replacement| replacement.regex && !replacement.from.is_empty()) {
+        compile_regex(&replacement.from, rules.ignore_case)
+            .map_err(|error| format!("Invalid replacement pattern “{}”: {error}", replacement.from))?;
+    }
+    Ok(compiled)
+}
+
+/// Validates every active custom rule and legacy regex replacement using Rust's regex syntax.
+pub fn validate_rules(rules: &Rules) -> Result<(), String> {
+    compile_text_rules(rules).map(|_| ())
+}
+
+fn is_token_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn token_ranges(text: &str, pattern: &regex::Regex, mode: TokenMatchMode) -> Vec<(usize, usize)> {
+    pattern
+        .find_iter(text)
+        .filter(|m| {
+            mode == TokenMatchMode::Substring
+                || (text[..m.start()].chars().next_back().map_or(true, |c| !is_token_char(c))
+                && text[m.end()..].chars().next().map_or(true, |c| !is_token_char(c)))
+        })
+        .map(|m| (m.start(), m.end()))
+        .collect()
+}
+
+fn transformed_line(line: &str, rules: &Rules, compiled: &[CompiledRule]) -> String {
+    let mut base = rules.apply_replacements(line);
+    let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+    for (rule_index, rule) in compiled.iter().enumerate() {
+        match &rule.kind {
+            CompiledKind::Tokens(patterns) => {
+                for (pattern, mode) in patterns {
+                    spans.extend(token_ranges(&base, pattern, *mode).into_iter().map(|(start, end)| (start, end, rule_index)));
+                }
+            }
+            CompiledKind::Regex(pattern) => {
+                spans.extend(pattern.find_iter(&base).map(|m| (m.start(), m.end(), rule_index)));
+            }
+            CompiledKind::Lines(_) | CompiledKind::Blocks { .. } => {}
+        }
+    }
+    spans.sort_by_key(|(start, end, rule)| (*start, *rule, std::cmp::Reverse(*end)));
+
+    let mut out = String::with_capacity(base.len());
+    let mut cursor = 0;
+    for (start, end, rule) in spans {
+        if start < cursor || start == end {
+            continue;
+        }
+        push_escaped_nuls(&mut out, &base[cursor..start]);
+        out.push_str(&format!("\0CC_RULE:{rule}\0"));
+        cursor = end;
+    }
+    push_escaped_nuls(&mut out, &base[cursor..]);
+    base.clear();
+    out
+}
+
+fn push_escaped_nuls(out: &mut String, text: &str) {
+    for c in text.chars() {
+        out.push(c);
+        if c == '\0' {
+            out.push('\0');
+        }
+    }
+}
+
+#[derive(Clone)]
+struct VirtualLine {
+    text: String,
+    compare: String,
+    start: usize,
+    end: usize,
+    ignored: bool,
+}
+
+fn exclusion_owners(lines: &[String], side: &str, compiled: &[CompiledRule]) -> Result<Vec<Vec<usize>>, String> {
+    let mut owners = vec![Vec::new(); lines.len()];
+    for (rule_index, rule) in compiled.iter().enumerate() {
+        match &rule.kind {
+            CompiledKind::Lines(pattern) => {
+                for (line_index, line) in lines.iter().enumerate() {
+                    if pattern.is_match(line) {
+                        owners[line_index].push(rule_index);
+                    }
+                }
+            }
+            CompiledKind::Blocks { start, end } => {
+                let mut open: Option<usize> = None;
+                for (line_index, line) in lines.iter().enumerate() {
+                    let is_start = start.is_match(line);
+                    let is_end = end.is_match(line);
+                    match open {
+                        None if is_start && is_end => owners[line_index].push(rule_index),
+                        None if is_start => open = Some(line_index),
+                        Some(_first) if is_start => {
+                                            return Err(format!("Rule \"{}\" has a nested start marker at line {} before its end marker.", rule.name, line_index + 1));
+                        }
+                        Some(first) if is_end => {
+                            for owner in owners.iter_mut().take(line_index + 1).skip(first) {
+                                owner.push(rule_index);
+                            }
+                            open = None;
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(first) = open {
+                    return Err(format!("Rule \"{}\" has an unmatched start marker on the {side} input at line {}.", rule.name, first + 1));
+                }
+            }
+            CompiledKind::Tokens(_) | CompiledKind::Regex(_) => {}
+        }
+    }
+    for (line_index, line_owners) in owners.iter_mut().enumerate() {
+        line_owners.sort_unstable();
+        line_owners.dedup();
+        if line_owners.len() > 1 {
+            return Err(format!("Multiple line or block rules overlap at line {}.", line_index + 1));
+        }
+    }
+    Ok(owners)
+}
+
+fn virtual_lines(lines: &[String], owners: &[Vec<usize>], rules: &Rules, compiled: &[CompiledRule]) -> Vec<VirtualLine> {
+    let mut result = Vec::with_capacity(lines.len());
+    let mut occurrences: HashMap<Vec<usize>, usize> = HashMap::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if owners[index].is_empty() {
+            let line = &lines[index];
+            result.push(VirtualLine {
+                text: line.clone(),
+                compare: transformed_line(line, rules, compiled),
+                start: index,
+                end: index + 1,
+                ignored: false,
+            });
+            index += 1;
+            continue;
+        }
+
+        let key = owners[index].clone();
+        let start = index;
+        while index < lines.len() && owners[index] == key {
+            index += 1;
+        }
+        let occurrence = occurrences.entry(key.clone()).or_default();
+        let marker = format!("\0CC_IGNORED:{key:?}:{}\0", *occurrence);
+        *occurrence += 1;
+        result.push(VirtualLine { text: marker.clone(), compare: marker, start, end: index, ignored: true });
+    }
+    result
 }
 
 impl Rules {
@@ -335,25 +647,34 @@ fn push_range(v: &mut Vec<[u32; 2]>, a: u32, b: u32) {
 
 struct LineInfo {
     key: String,
+    align_key: String,
     text: String,
     sig: bool,
 }
 
-fn line_infos(lines: &[String], rules: &Rules) -> Vec<LineInfo> {
-    lines
-        .iter()
-        .map(|l| {
-            let (key, text) = important_text(l, rules);
-            LineInfo { sig: !key.is_empty(), key, text }
-        })
-        .collect()
+fn line_infos(lines: &[VirtualLine], original: &[String], rules: &Rules) -> Vec<LineInfo> {
+    lines.iter().map(|line| {
+        if line.ignored {
+            return LineInfo { key: String::new(), align_key: line.text.clone(), text: String::new(), sig: true };
+        }
+        let source = &original[line.start];
+        let (key, text) = important_text(source, rules);
+        let align_key = important_text(&line.compare, rules).0;
+        LineInfo { sig: !key.is_empty(), key, align_key, text }
+    }).collect()
 }
 
 /// Aligns two texts line by line and classifies each row.
-pub fn align_lines(left: &[String], right: &[String], rules: &Rules) -> Vec<(Option<usize>, Option<usize>)> {
-    let li = line_infos(left, rules);
-    let ri = line_infos(right, rules);
-    align_infos(left, right, &li, &ri, rules)
+pub fn align_lines(left: &[String], right: &[String], rules: &Rules) -> Result<Vec<(Option<usize>, Option<usize>)>, String> {
+    let compiled = compile_text_rules(rules)?;
+    let left_owners = exclusion_owners(left, "left", &compiled)?;
+    let right_owners = exclusion_owners(right, "right", &compiled)?;
+    let left_virtual = virtual_lines(left, &left_owners, rules, &compiled);
+    let right_virtual = virtual_lines(right, &right_owners, rules, &compiled);
+    let li = line_infos(&left_virtual, left, rules);
+    let ri = line_infos(&right_virtual, right, rules);
+    Ok(align_infos(&left_virtual.iter().map(|l| l.text.clone()).collect::<Vec<_>>(),
+        &right_virtual.iter().map(|l| l.text.clone()).collect::<Vec<_>>(), &li, &ri, rules))
 }
 
 fn align_infos(
@@ -363,9 +684,7 @@ fn align_infos(
     ri: &[LineInfo],
     rules: &Rules,
 ) -> Vec<(Option<usize>, Option<usize>)> {
-    // Lines match when their important text is equal; lines without any
-    // important text match on their full text.
-    let has_reps = !rules.replacers().is_empty();
+    // Lines without important text match on their full text.
     let mut ids: HashMap<String, u32> = HashMap::new();
     ids.insert(String::new(), align::EMPTY_HASH);
     let mut side = |lines: &[String], infos: &[LineInfo]| {
@@ -375,10 +694,8 @@ fn align_infos(
         for (line, info) in lines.iter().zip(infos) {
             let key = if !info.sig {
                 line.clone()
-            } else if has_reps {
-                important_text(&rules.apply_replacements(line), rules).0
             } else {
-                info.key.clone()
+                info.align_key.clone()
             };
             let n = ids.len() as u32 - 1;
             hash.push(*ids.entry(key).or_insert(n));
@@ -398,50 +715,47 @@ fn align_infos(
     align::align(&a, &b, &rules.align_options())
 }
 
-pub fn diff_lines(left: &[String], right: &[String], rules: &Rules) -> DiffResult {
-    let li = line_infos(left, rules);
-    let ri = line_infos(right, rules);
-    let pairs = align_infos(left, right, &li, &ri, rules);
+pub fn diff_lines(left: &[String], right: &[String], rules: &Rules) -> Result<DiffResult, String> {
+    let compiled = compile_text_rules(rules)?;
+    let left_owners = exclusion_owners(left, "left", &compiled)?;
+    let right_owners = exclusion_owners(right, "right", &compiled)?;
+    let left_virtual = virtual_lines(left, &left_owners, rules, &compiled);
+    let right_virtual = virtual_lines(right, &right_owners, rules, &compiled);
+    let left_text: Vec<String> = left_virtual.iter().map(|line| line.text.clone()).collect();
+    let right_text: Vec<String> = right_virtual.iter().map(|line| line.text.clone()).collect();
+    let li = line_infos(&left_virtual, left, rules);
+    let ri = line_infos(&right_virtual, right, rules);
+    let pairs = align_infos(&left_text, &right_text, &li, &ri, rules);
     let oas = !rules.ignore_blank_lines;
-    let has_reps = !rules.replacers().is_empty();
 
     let mut rows: Vec<Row> = Vec::with_capacity(pairs.len());
     for (l, r) in pairs {
-        let kind = match (l, r) {
-            (Some(a), Some(b)) => {
-                if left[a] == right[b] {
-                    Kind::Same
-                } else if li[a].key == ri[b].key
-                    || (has_reps
-                        && important_text(&rules.apply_replacements(&left[a]), rules).0
-                            == important_text(&rules.apply_replacements(&right[b]), rules).0)
-                {
-                    Kind::Unimportant
-                } else {
-                    Kind::Changed
-                }
-            }
-            (Some(a), None) => {
-                if li[a].sig || oas {
-                    Kind::Left
-                } else {
-                    Kind::Unimportant
-                }
-            }
-            (None, Some(b)) => {
-                if ri[b].sig || oas {
-                    Kind::Right
-                } else {
-                    Kind::Unimportant
-                }
-            }
-            _ => continue,
-        };
-        let (ls, rs) = match (l, r, kind) {
-            (Some(a), Some(b), Kind::Changed | Kind::Unimportant) => intraline(&left[a], &right[b], rules),
-            _ => (vec![], vec![]),
-        };
-        rows.push(Row { l: l.map(|v| v as u32), r: r.map(|v| v as u32), k: kind, h: None, ls, rs });
+        let left_line = l.map(|index| &left_virtual[index]);
+        let right_line = r.map(|index| &right_virtual[index]);
+        let expanded = left_line.map_or(1, |line| line.end - line.start)
+            .max(right_line.map_or(1, |line| line.end - line.start));
+        for offset in 0..expanded {
+            let left_index = left_line.and_then(|line| (line.start + offset < line.end).then_some(line.start + offset));
+            let right_index = right_line.and_then(|line| (line.start + offset < line.end).then_some(line.start + offset));
+            let is_ignored = left_line.is_some_and(|line| line.ignored) || right_line.is_some_and(|line| line.ignored);
+            let kind = match (left_index, right_index) {
+                (Some(a), Some(b)) if left[a] == right[b] => Kind::Same,
+                (Some(_), Some(_)) if is_ignored || li[l.unwrap()].align_key == ri[r.unwrap()].align_key
+                    || li[l.unwrap()].key == ri[r.unwrap()].key => Kind::Unimportant,
+                (Some(_), Some(_)) => Kind::Changed,
+                (Some(_), None) if is_ignored => Kind::Unimportant,
+                (None, Some(_)) if is_ignored => Kind::Unimportant,
+                (Some(_), None) if li[l.unwrap()].sig || oas => Kind::Left,
+                (None, Some(_)) if ri[r.unwrap()].sig || oas => Kind::Right,
+                (Some(_), None) | (None, Some(_)) => Kind::Unimportant,
+                (None, None) => continue,
+            };
+            let (ls, rs) = match (left_index, right_index, kind) {
+                (Some(a), Some(b), Kind::Changed | Kind::Unimportant) => intraline(&left[a], &right[b], rules),
+                _ => (vec![], vec![]),
+            };
+            rows.push(Row { l: left_index.map(|v| v as u32), r: right_index.map(|v| v as u32), k: kind, h: None, ls, rs });
+        }
     }
 
     // Group contiguous non-same rows into hunks.
@@ -468,7 +782,7 @@ pub fn diff_lines(left: &[String], right: &[String], rules: &Rules) -> DiffResul
     }
     let important = hunks.iter().filter(|h| h.important).count() as u32;
     let unimportant = hunks.len() as u32 - important;
-    DiffResult { identical: hunks.is_empty(), rows, hunks, important, unimportant, same_lines }
+    Ok(DiffResult { identical: hunks.is_empty(), rows, hunks, important, unimportant, same_lines })
 }
 
 #[cfg(test)]
@@ -481,14 +795,14 @@ mod tests {
 
     #[test]
     fn identical_inputs() {
-        let r = diff_lines(&v(&["a", "b"]), &v(&["a", "b"]), &Rules::default());
+        let r = diff_lines(&v(&["a", "b"]), &v(&["a", "b"]), &Rules::default()).unwrap();
         assert!(r.identical);
         assert_eq!(r.rows.len(), 2);
     }
 
     #[test]
     fn classifies_changes() {
-        let r = diff_lines(&v(&["a", "b", "c"]), &v(&["a", "B x", "c", "d"]), &Rules::default());
+        let r = diff_lines(&v(&["a", "b", "c"]), &v(&["a", "B x", "c", "d"]), &Rules::default()).unwrap();
         let kinds: Vec<Kind> = r.rows.iter().map(|r| r.k).collect();
         assert_eq!(kinds, vec![Kind::Same, Kind::Changed, Kind::Same, Kind::Right]);
         assert_eq!(r.important, 2);
@@ -496,7 +810,7 @@ mod tests {
 
     #[test]
     fn whitespace_is_unimportant() {
-        let r = diff_lines(&v(&["int  x;", "y"]), &v(&["  int x; ", "y"]), &Rules::default());
+        let r = diff_lines(&v(&["int  x;", "y"]), &v(&["  int x; ", "y"]), &Rules::default()).unwrap();
         assert_eq!(r.rows[0].k, Kind::Unimportant);
         assert_eq!(r.important, 0);
         assert_eq!(r.unimportant, 1);
@@ -504,11 +818,11 @@ mod tests {
 
     #[test]
     fn blank_lines_unimportant() {
-        let r = diff_lines(&v(&["a", "b"]), &v(&["a", "", "b"]), &Rules::default());
+        let r = diff_lines(&v(&["a", "b"]), &v(&["a", "", "b"]), &Rules::default()).unwrap();
         let kinds: Vec<Kind> = r.rows.iter().map(|r| r.k).collect();
         assert_eq!(kinds, vec![Kind::Same, Kind::Unimportant, Kind::Same]);
         let strict = Rules { ignore_blank_lines: false, ..Rules::default() };
-        let r = diff_lines(&v(&["a", "b"]), &v(&["a", "", "b"]), &strict);
+        let r = diff_lines(&v(&["a", "b"]), &v(&["a", "", "b"]), &strict).unwrap();
         assert_eq!(r.rows[1].k, Kind::Right);
         assert_eq!(r.important, 1);
     }
@@ -519,7 +833,7 @@ mod tests {
             &v(&["start", "let alpha = 1;", "end"]),
             &v(&["start", "// new comment", "let alpha = 2;", "end"]),
             &Rules::default(),
-        );
+        ).unwrap();
         let kinds: Vec<Kind> = r.rows.iter().map(|r| r.k).collect();
         assert_eq!(kinds, vec![Kind::Same, Kind::Right, Kind::Changed, Kind::Same]);
     }
@@ -540,11 +854,105 @@ mod tests {
             ],
             ..Rules::default()
         };
-        let r = diff_lines(&v(&["the colour", "api v1"]), &v(&["the color", "api v2"]), &rules);
+        let r = diff_lines(&v(&["the colour", "api v1"]), &v(&["the color", "api v2"]), &rules).unwrap();
         let kinds: Vec<Kind> = r.rows.iter().map(|r| r.k).collect();
         assert_eq!(kinds, vec![Kind::Unimportant, Kind::Unimportant]);
         assert_eq!(r.important, 0);
-        let plain = diff_lines(&v(&["the colour"]), &v(&["the color"]), &Rules::default());
+        let plain = diff_lines(&v(&["the colour"]), &v(&["the color"]), &Rules::default()).unwrap();
         assert_eq!(plain.important, 1);
+    }
+
+    fn text_rule(rule: TextRule) -> Rules {
+        Rules { text_rules: vec![rule], ..Rules::default() }
+    }
+
+    #[test]
+    fn equivalent_tokens_are_case_sensitive_whole_tokens_by_default() {
+        let rules = text_rule(TextRule::Tokens {
+            id: "environment".into(),
+            name: "Environment".into(),
+            enabled: true,
+            values: vec!["DEV".into(), "QAT01".into()],
+            mode: TokenMatchMode::WholeToken,
+            ignore_case: false,
+        });
+        let same = diff_lines(&v(&["env=DEV host=api"]), &v(&["env=QAT01 host=api"]), &rules).unwrap();
+        assert_eq!(same.rows[0].k, Kind::Unimportant);
+        let case_diff = diff_lines(&v(&["env=dev"]), &v(&["env=QAT01"]), &rules).unwrap();
+        assert_eq!(case_diff.rows[0].k, Kind::Changed);
+        let substring = diff_lines(&v(&["xDEV"]), &v(&["xQAT01"]), &rules).unwrap();
+        assert_eq!(substring.rows[0].k, Kind::Changed);
+    }
+
+    #[test]
+    fn regex_spans_do_not_hide_other_text_on_the_line() {
+        let rules = text_rule(TextRule::Regex {
+            id: "ip".into(),
+            name: "IP addresses".into(),
+            enabled: true,
+            pattern: r"\d{1,3}(?:\.\d{1,3}){3}".into(),
+            ignore_case: false,
+        });
+        let ip_only = diff_lines(&v(&["server 10.1.0.1"]), &v(&["server 10.2.0.2"]), &rules).unwrap();
+        assert_eq!(ip_only.rows[0].k, Kind::Unimportant);
+        let mixed = diff_lines(&v(&["server 10.1.0.1; mode=old"]), &v(&["server 10.2.0.2; mode=new"]), &rules).unwrap();
+        assert_eq!(mixed.rows[0].k, Kind::Changed);
+    }
+
+    #[test]
+    fn whole_line_rules_ignore_one_sided_lines_without_losing_source_indices() {
+        let rules = text_rule(TextRule::Lines {
+            id: "generated".into(),
+            name: "Generated lines".into(),
+            enabled: true,
+            pattern: r"^# generated".into(),
+            ignore_case: false,
+        });
+        let result = diff_lines(&v(&["before", "# generated by left", "after"]), &v(&["before", "after"]), &rules).unwrap();
+        assert!(result.rows.iter().any(|row| row.l == Some(1) && row.r.is_none() && row.k == Kind::Unimportant));
+        assert!(result.rows.iter().any(|row| row.l == Some(2) && row.r == Some(1) && row.k == Kind::Same));
+        assert_eq!(result.important, 0);
+        assert!(!result.identical);
+    }
+
+    #[test]
+    fn inclusive_blocks_with_different_lengths_do_not_hide_later_changes() {
+        let rules = text_rule(TextRule::Blocks {
+            id: "generated".into(),
+            name: "Generated section".into(),
+            enabled: true,
+            start_pattern: r"^# generated".into(),
+            end_pattern: r"^# end".into(),
+            ignore_case: false,
+        });
+        let result = diff_lines(
+            &v(&["before", "# generated", "old", "# end", "setting=old"]),
+            &v(&["before", "# generated", "one", "two", "# end", "setting=new"]),
+            &rules,
+        ).unwrap();
+        assert!(result.rows.iter().filter(|row| (1..=3).contains(&row.l.unwrap_or(u32::MAX))).all(|row| row.k != Kind::Changed));
+        assert!(result.rows.iter().any(|row| row.l == Some(4) && row.r == Some(5) && row.k == Kind::Changed));
+        assert_eq!(result.important, 1);
+    }
+
+    #[test]
+    fn malformed_regex_and_unmatched_block_markers_are_errors() {
+        let invalid = text_rule(TextRule::Regex {
+            id: "bad".into(),
+            name: "Bad pattern".into(),
+            enabled: true,
+            pattern: "(?=unsupported)".into(),
+            ignore_case: false,
+        });
+        assert!(diff_lines(&v(&["a"]), &v(&["b"]), &invalid).unwrap_err().contains("Bad pattern"));
+        let block = text_rule(TextRule::Blocks {
+            id: "block".into(),
+            name: "Section".into(),
+            enabled: true,
+            start_pattern: "^BEGIN$".into(),
+            end_pattern: "^END$".into(),
+            ignore_case: false,
+        });
+        assert!(diff_lines(&v(&["BEGIN", "x"]), &v(&[""]), &block).unwrap_err().contains("left input at line 1"));
     }
 }

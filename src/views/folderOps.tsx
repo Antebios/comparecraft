@@ -4,7 +4,7 @@
  * side choices, an "Action:" description and Start/Cancel buttons); see
  * docs/REVERSE_ENGINEERING.md §9.
  */
-import { open as openDialog } from "../host";
+import { folderOps, open as openDialog } from "../host";
 import { setSetting, settings } from "../settings";
 import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { errText, fmtSize, fmtTime } from "../api";
@@ -80,6 +80,15 @@ function OpShell(props: {
   );
 }
 
+/** Shown where copies can't keep modification times (VS Code virtual workspaces and the browser). */
+function TimesNote() {
+  return (
+    <Show when={!folderOps().times}>
+      <div class="op-note">Modification times aren't kept here: copied items get the current time.</div>
+    </Show>
+  );
+}
+
 /* ---------- Copy / Move to Side ---------- */
 
 export function SideDialog(props: {
@@ -114,26 +123,29 @@ export function SideDialog(props: {
         <label><input type="radio" name="dir" checked={to() === "right"} disabled={!hasAny(props.counts.left)} onChange={() => setTo("right")} /> Left to right →</label>
         <label><input type="radio" name="dir" checked={to() === "left"} disabled={!hasAny(props.counts.right)} onChange={() => setTo("left")} /> ← Right to left</label>
       </div>
+      <TimesNote />
     </OpShell>
   );
 }
 
 /* ---------- Delete ---------- */
 
-export function DeleteDialog(props: { counts: Counts; permanent: boolean; onStart: (sides: SideName[], useTrash: boolean) => void; onClose: () => void }) {
+/** `trash: false`: these folders have no recycle bin, so the dialog deletes permanently. */
+export function DeleteDialog(props: { counts: Counts; permanent: boolean; trash?: boolean; onStart: (sides: SideName[], useTrash: boolean) => void; onClose: () => void }) {
   const [l, setL] = createSignal(hasAny(props.counts.left));
   const [r, setR] = createSignal(hasAny(props.counts.right));
-  const [trash, setTrash] = createSignal(!props.permanent && settings.useTrash);
+  const canTrash = props.trash !== false;
+  const [trash, setTrash] = createSignal(!props.permanent && canTrash && settings.useTrash);
   const sides = () => [...(l() ? ["left" as const] : []), ...(r() ? ["right" as const] : [])];
   return (
     <OpShell
       title={props.permanent ? "Delete Permanently" : "Delete"}
       counts={props.counts}
-      action={`Delete selected ${kinds(props.counts, sides())}.`}
+      action={`Delete selected ${kinds(props.counts, sides())}${canTrash ? "" : " permanently"}.`}
       startLabel="Delete"
       canStart={sides().length > 0}
       onStart={() => {
-        if (!props.permanent) setSetting("useTrash", trash());
+        if (!props.permanent && canTrash) setSetting("useTrash", trash());
         props.onStart(sides(), trash());
       }}
       onClose={props.onClose}
@@ -142,7 +154,10 @@ export function DeleteDialog(props: { counts: Counts; permanent: boolean; onStar
         <label><input type="checkbox" checked={l()} disabled={!hasAny(props.counts.left)} onChange={(e) => setL(e.currentTarget.checked)} /> Left side</label>
         <label><input type="checkbox" checked={r()} disabled={!hasAny(props.counts.right)} onChange={(e) => setR(e.currentTarget.checked)} /> Right side</label>
       </div>
-      <label class="op-opt"><input type="checkbox" checked={trash()} disabled={props.permanent} onChange={(e) => setTrash(e.currentTarget.checked)} /> Use recycle bin if possible</label>
+      <label class="op-opt"><input type="checkbox" checked={trash()} disabled={props.permanent || !canTrash} onChange={(e) => setTrash(e.currentTarget.checked)} /> Use recycle bin if possible</label>
+      <Show when={!canTrash}>
+        <div class="op-note">These folders have no recycle bin: deleted items can't be restored.</div>
+      </Show>
     </OpShell>
   );
 }
@@ -432,6 +447,7 @@ export function FolderDialog(props: {
       <label class="op-opt"><input type="radio" name="struct" checked={structure() === "relative"} onChange={() => setStructure("relative")} /> Keep relative folder structure</label>
       <label class="op-opt"><input type="radio" name="struct" checked={structure() === "base"} onChange={() => setStructure("base")} /> Keep base folder structure</label>
       <label class="op-opt"><input type="radio" name="struct" checked={structure() === "flat"} onChange={() => setStructure("flat")} /> Don't keep folder structure</label>
+      <TimesNote />
     </OpShell>
   );
 }

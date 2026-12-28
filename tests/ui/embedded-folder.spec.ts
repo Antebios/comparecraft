@@ -5,7 +5,11 @@ const harness = (page: Page) => page.evaluate(() => (window as unknown as { harn
 test.setTimeout(60_000);
 
 /** Mock only the platform transport: this exercises the actual bundled shared folder frontend. */
-async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[] } = {}) {
+type FolderOps = { change: boolean; trash: boolean; times: boolean; attributes: boolean; windows: boolean; sync: boolean; merge: boolean; snapshots: boolean };
+type Capabilities = { desktop: boolean; revealInOS: boolean; restricted: boolean; reports?: boolean; folderOps?: Partial<FolderOps>; tools?: string[]; openInOS?: boolean };
+/** A local or remote disk. */
+const DISK: Omit<FolderOps, "sync" | "merge" | "snapshots"> = { change: true, trash: true, times: true, attributes: true, windows: false };
+async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: boolean; earlyReceipt?: boolean; locked?: boolean; editorFont?: string; folders?: boolean; unsupported?: string[]; capabilities?: Capabilities; merge?: boolean; sessions?: unknown[] } = {}) {
   await page.addInitScript((config) => {
     const w = window as unknown as {
       acquireVsCodeApi: () => unknown;
@@ -30,19 +34,42 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
         w.harness.calls.push({ method: m.method, params: m.params });
         let result: unknown = null;
         let error: string | undefined;
-        if (m.method === "init") result = {
-          kind: "folder", paths: ["/left", "/right"], sessionId: "restored-id", sessionName: "Saved Folder",
-          locked: !!config.locked, options: { folder: { criteria: "timesize" } },
-        };
+        if (m.method === "init") result = config.merge
+          ? { kind: "fmerge", paths: ["/left", "/right", "/base", "/left"], options: {} }
+          : {
+            kind: "folder", paths: ["/left", "/right"], sessionId: "restored-id", sessionName: "Saved Folder",
+            locked: !!config.locked, options: { folder: { criteria: "timesize" } },
+          };
+        if (m.method === "ask") result = true;
+        if (m.method === "save") result = "/out/left.ccsnap";
         if (m.method === "invoke") {
           const cmd = m.params?.cmd;
           const args = (m.params?.args ?? {}) as Record<string, unknown>;
           if (cmd === "load_settings") result = { editorFont: config.editorFont ?? "", openWith: [{ name: "Dangerous external", command: "external %F" }] };
-          if (cmd === "list_sessions") result = [];
+          if (cmd === "list_sessions") result = config.sessions ?? [];
           if (cmd === "find_session") result = { id: "saved-id", name: "Saved Folder", kind: "folder", paths: ["/left", "/right"], options: {}, saved: true, locked: !!config.locked };
           if (cmd === "save_session" && config.failSave && (args.session as { saved: boolean }).saved) error = "Storage unavailable";
           // Paths with an extension are files; others are folders.
           if (cmd === "path_info") result = { path: args.path, exists: true, isDir: !/\.\w+$/.test(String(args.path)), size: 5, modified: 1000, kind: "text" };
+          // Right-side files are newer, as in the comparison below.
+          if (cmd === "item_info") result = (args.paths as string[]).map((p) => ({ exists: true, dir: false, size: 5, modified: p.startsWith("/right") ? 2000 : 1000, mode: 0o644 }));
+          if (cmd === "execute_actions") result = (args.actions as { rel: string; op: string }[]).map((a) => ({ rel: a.rel, op: a.op, ok: true }));
+          if (cmd === "save_snapshot") result = 3;
+          if (cmd === "make_report") result = args.target === "browser" ? "" : "<html><body>report</body></html>";
+          if (cmd === "compare_folder_merge") {
+            const side = (size: number, modified: number) => ({ name: "x", size, modified });
+            result = {
+              items: [
+                { rel: "a.txt", name: "a.txt", status: "right", left: side(3, 1000), right: side(5, 2000), base: side(3, 1000), output: side(3, 1000) },
+                { rel: "c.txt", name: "c.txt", status: "conflict", left: side(4, 1500), right: side(6, 2000), base: side(3, 1000), output: side(4, 1500) },
+              ],
+              summary: { same: 0, left: 0, right: 1, both: 0, conflict: 1 },
+            };
+          }
+          if (cmd === "plan_sync") result = [
+            { op: "copy", from: "/left/pair.txt", to: "/right/pair.txt", rel: "pair.txt", dir: false, size: 5 },
+            ...(String(args.mode).startsWith("mirror") ? [{ op: "delete", to: "/right/extra.txt", rel: "extra.txt", dir: false, size: 3 }] : []),
+          ];
           const file = (rel: string, status: string, right = 2000) => ({
             name: rel.split("/").pop(), rel, dir: false, status, ...(status === "diff" ? { newer: "right" } : {}),
             left: { name: rel.split("/").pop(), size: 5, modified: 1000 },
@@ -62,6 +89,7 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
           };
         }
         if (m.method === "folderSupport") result = { unsupported: config.unsupported ?? [] };
+        if (m.method === "capabilities") result = config.capabilities ?? { desktop: true, revealInOS: true, restricted: false };
         if (m.method === "dropPaths") result = (m.params?.uris as string[]).map((uri) => decodeURIComponent(new URL(uri).pathname));
         if (m.method === "openTab") {
           if (config.failOpen) error = "Child panel unavailable";
@@ -78,7 +106,7 @@ async function openFolder(page: Page, config: { failOpen?: boolean; failSave?: b
     });
   }, config);
   await page.goto("/tests/ui/embedded.html");
-  await expect(page.locator(".frow").first()).toBeVisible();
+  await expect(page.locator(config.merge ? ".fm-row:not(.fm-head)" : ".frow").first()).toBeVisible();
 }
 
 test("embedded font inheritance overrides desktop font settings without enumerating fonts", async ({ page }) => {
@@ -128,7 +156,8 @@ test("embedded drops take VS Code URIs, refuse files on a folder view and explai
   await expect.poll(messages).toContainEqual(expect.stringMatching(/Hold Shift and drag files from the VS Code Explorer/));
 });
 
-test("embedded folder hides deferred commands, nested external apps, shortcuts and snapshot settings", async ({ page }) => {
+test("embedded folder hides deferred commands, nested external apps and shortcuts", async ({ page }) => {
+  // A host that doesn't allow file operations (an older extension, or Restricted Mode).
   await openFolder(page);
   await expect(page.getByText("Folder comparison reads saved files on disk.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Copy|Delete|Synchronize/ })).toHaveCount(0);
@@ -136,7 +165,12 @@ test("embedded folder hides deferred commands, nested external apps, shortcuts a
   await expect(page.locator(".ctx-menu").getByText(/Copy to|Move to|Delete|Rename|Attributes|Touch|New Folder|Report|Synchronize/)).toHaveCount(0);
   await page.locator(".ctx-menu").getByText("Open With", { exact: true }).hover();
   await expect(page.getByText("Text Compare", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Dangerous external|Associated Application|File Manager|Folder Sync/)).toHaveCount(0);
+  // External tools are the host's (VS Code settings), never the webview's settings. Where this computer's
+  // applications can't open files, VS Code's editor does.
+  await expect(page.getByText(/Dangerous external|Associated Application|Folder Sync/)).toHaveCount(0);
+  await expect(page.getByText("VS Code Editor", { exact: true })).toBeVisible();
+  // Revealing is VS Code's (Explorer view or the system file manager), never an external program of the webview.
+  await expect(page.getByText("Show in File Manager", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await page.locator(".frow").click();
@@ -144,8 +178,221 @@ test("embedded folder hides deferred commands, nested external apps, shortcuts a
   expect((await harness(page)).calls.filter((c) => c.method === "invoke").some((c) => /execute|sync|spawn|report/.test(String(c.params?.cmd)))).toBe(false);
   await page.getByRole("button", { name: "Session", exact: true }).click();
   await expect(page.getByText(/Merge Base Folders|Sync Base Folders|Folder Compare Report/)).toHaveCount(0);
+  await expect(page.getByText("Save Snapshot…", { exact: true })).toHaveCount(0);
   await page.getByText("Session Settings…", { exact: true }).click();
-  await expect(page.getByText(/snapshot file/)).toHaveCount(0);
+  // Snapshot files stand in for folders here too.
+  await expect(page.getByText("A snapshot file (.ccsnap) can be used in place of a folder.")).toBeVisible();
+});
+
+test("Open With runs the host's external tools and default application with the selected files", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: true, revealInOS: true, restricted: false, tools: ["Meld", "Kaleidoscope"], openInOS: true } });
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  const openWith = async () => {
+    await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+    await page.locator(".ctx-menu").getByText("Open With", { exact: true }).hover();
+  };
+  await openWith();
+  await expect(page.getByText("Kaleidoscope", { exact: true })).toBeVisible();
+  await expect(page.getByText("Dangerous external", { exact: true })).toHaveCount(0);
+  await page.getByText("Meld", { exact: true }).click();
+  // As on the desktop: %1/%2 are the pair, %F the items on the side clicked.
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "runTool")?.params).toEqual({
+    index: 0, name: "Meld", left: "/left/pair.txt", right: "/right/pair.txt", files: ["/left/pair.txt"],
+  });
+  await openWith();
+  await page.getByText("Associated Application", { exact: true }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "openPath")?.params).toEqual({ path: "/left/pair.txt" });
+  expect((await harness(page)).calls.some((c) => c.params?.cmd === "spawn_command")).toBe(false);
+});
+
+test("file operations work like the desktop app where the host allows them", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: DISK } });
+  await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /Delete/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /Sync/ })).toHaveCount(0);
+  // Right-click the left side: the row popup copies its items to the right.
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  const menu = page.locator(".ctx-menu");
+  for (const label of ["Copy to Right", "Move to Right", "Copy to Folder…", "Move to Folder…", "Delete…", "Rename…", "Attributes…", "Touch…", "New Folder…"])
+    await expect(menu.getByText(label, { exact: true })).toBeVisible();
+  await expect(menu.getByText(/Synchronize/)).toHaveCount(0);
+  await menu.getByText("Copy to Right", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Copy to Side");
+  await expect(page.locator(".modal")).not.toContainText("Modification times aren't kept");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  // The right file is newer, so replacing it needs confirmation.
+  await expect(page.locator(".modal")).toContainText("Confirm File Replace");
+  await page.getByRole("button", { name: "Yes", exact: true }).click();
+  const executed = async () => (await harness(page)).calls.filter((c) => c.params?.cmd === "execute_actions").map((c) => c.params?.args);
+  await expect.poll(async () => (await executed())[0]).toMatchObject({
+    actions: [{ op: "copy", from: "/left/pair.txt", to: "/right/pair.txt", rel: "pair.txt" }], backup: null,
+  });
+  await expect.poll(async () => (await harness(page)).calls.filter((c) => c.params?.cmd === "compare_folders").length).toBe(2);
+  // Ctrl+R belongs to the panel here (VS Code would open Open Recent) and asks before copying.
+  await row.click({ position: { x: 10, y: box.height / 2 } });
+  await page.keyboard.press("Control+r");
+  await expect(page.locator(".modal")).toContainText("Copy to Side");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await harness(page)).forwarded).not.toContain("Ctrl+r");
+  expect(await executed()).toHaveLength(1);
+  // Delete goes to the recycle bin by default, as on the desktop.
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".modal")).toContainText("Delete selected files.");
+  await expect(page.getByRole("checkbox", { name: "Use recycle bin if possible" })).toBeChecked();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.poll(async () => (await executed())[1]).toMatchObject({ actions: [{ op: "delete", to: "/left/pair.txt" }], useTrash: true });
+  // Attributes are those of the extension host's machine (a Windows host shows the read-only attribute).
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  await menu.getByText("Attributes…", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Permissions (octal)");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
+    data: { type: "event", event: "host-capabilities", payload: { desktop: false, revealInOS: false, restricted: false, folderOps: { change: true, trash: true, times: true, attributes: true, windows: true } } },
+  })));
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  await menu.getByText("Attributes…", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Read-only");
+  await expect(page.locator(".modal")).not.toContainText("Permissions (octal)");
+});
+
+test("folders without a recycle bin or modification times say so and offer only what the host can do", async ({ page }) => {
+  // A virtual workspace or VS Code for the Web: VS Code's file system API only.
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { change: true } } });
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  const menu = page.locator(".ctx-menu");
+  await expect(menu.getByText("Copy to Right", { exact: true })).toBeVisible();
+  await expect(menu.getByText("Rename…", { exact: true })).toBeVisible();
+  await expect(menu.getByText(/Attributes|Touch/)).toHaveCount(0);
+  await menu.getByText("Copy to Right", { exact: true }).click();
+  await expect(page.locator(".modal")).toContainText("Modification times aren't kept here");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await row.click({ position: { x: 10, y: box.height / 2 } });
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".modal")).toContainText("Delete selected files permanently.");
+  await expect(page.locator(".modal")).toContainText("deleted items can't be restored");
+  const trash = page.getByRole("checkbox", { name: "Use recycle bin if possible" });
+  await expect(trash).not.toBeChecked();
+  await expect(trash).toBeDisabled();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args)
+    .toMatchObject({ actions: [{ op: "delete", to: "/left/pair.txt" }], useTrash: false });
+  await page.keyboard.press("F2");
+  await expect(page.locator(".modal")).toContainText("Rename");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await harness(page)).calls.filter((c) => c.params?.cmd === "execute_actions")).toHaveLength(1);
+});
+
+test("Folder Sync plans in the host and runs the plan as file operations where the host allows it", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { ...DISK, sync: true } } });
+  const row = page.locator(".frow").first();
+  const box = (await row.boundingBox())!;
+  await row.click({ button: "right", position: { x: 10, y: box.height / 2 } });
+  await page.locator(".ctx-menu").getByText("Synchronize", { exact: true }).hover();
+  await expect(page.getByText("Mirror to Right…", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "⇆ Sync…" }).click();
+  const modal = page.locator(".modal");
+  await expect(modal).toContainText("Folder Sync");
+  await expect(modal.locator(".sync-plan tbody tr")).toHaveCount(1);
+  await modal.getByText("Mirror to Right →").click();
+  // Started with a row selected, the plan covers the selection until that is unchecked (as on the desktop).
+  await expect(modal.locator(".sync-plan tbody tr")).toHaveCount(1);
+  await page.getByRole("checkbox", { name: "Selected items only" }).uncheck();
+  await expect(modal.locator(".sync-plan tbody tr")).toHaveCount(2);
+  await expect(modal).not.toContainText("can't be restored");
+  await expect(page.getByRole("checkbox", { name: "Delete to trash" })).toBeChecked();
+  await page.getByRole("button", { name: "Start Sync" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({
+    actions: [{ op: "copy", to: "/right/pair.txt" }, { op: "delete", to: "/right/extra.txt" }], useTrash: true,
+  });
+  const plans = (await harness(page)).calls.filter((c) => c.params?.cmd === "plan_sync").map((c) => (c.params?.args as { mode: string }).mode);
+  expect(plans).toEqual(["update-right", "mirror-right"]);
+});
+
+test("Folder Sync without a recycle bin or kept times says so", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { change: true, sync: true } } });
+  await page.getByRole("button", { name: "⇆ Sync…" }).click();
+  const modal = page.locator(".modal");
+  await modal.getByText("Mirror to Right →").click();
+  await expect(modal).toContainText("deleted items can't be restored");
+  await expect(modal).toContainText("Modification times aren't kept here");
+  const trash = page.getByRole("checkbox", { name: "Delete to trash" });
+  await expect(trash).not.toBeChecked();
+  await expect(trash).toBeDisabled();
+  await page.getByRole("button", { name: "Start Sync" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({ useTrash: false });
+});
+
+test("Folder Merge copies the changed versions into the output where the host allows it", async ({ page }) => {
+  await openFolder(page, { merge: true, capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { ...DISK, sync: true, merge: true } } });
+  expect((await harness(page)).calls.find((c) => c.params?.cmd === "compare_folder_merge")?.params?.args).toMatchObject({ left: "/left", right: "/right", base: "/base", output: "/left" });
+  await page.getByRole("button", { name: "⇣ Merge" }).click();
+  // The conflict is skipped; the right change is copied into the output (the left folder).
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "execute_actions")?.params?.args).toMatchObject({
+    actions: [{ op: "copy", from: "/right/a.txt", to: "/left/a.txt", rel: "a.txt" }],
+  });
+  expect((await harness(page)).calls.some((c) => c.method === "ask")).toBe(true);
+  // Merge Files opens a text merge of the three versions into the output file.
+  await page.locator(".fm-row", { hasText: "c.txt" }).click();
+  await page.getByRole("button", { name: "🔀 Merge Files" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "openTab")?.params).toMatchObject({
+    kind: "merge", paths: ["/left/c.txt", "/right/c.txt", "/base/c.txt", "/left/c.txt"],
+  });
+});
+
+test("the Sessions menu lists this machine's sessions first and labels other machines' sessions", async ({ page }) => {
+  const session = (id: string, name: string, savedOn?: string) =>
+    ({ id, name, kind: "fmerge", paths: ["/left", "/right", "/base", "/left"], options: {}, modified: 1, saved: true, ...(savedOn ? { savedOn } : {}) });
+  await openFolder(page, { merge: true, sessions: [session("1", "Alpha", "SSH: build-box"), session("2", "Gamma"), session("3", "Beta"), session("4", "Delta", "WSL: Ubuntu")] });
+  await page.getByRole("button", { name: /Sessions/ }).click();
+  await expect(page.locator(".ctx-menu .mi-label")).toHaveText(["Beta", "Gamma", "Alpha (SSH: build-box)", "Delta (WSL: Ubuntu)"]);
+  await expect(page.locator(".ctx-menu .menu-sep")).toHaveCount(1);
+});
+
+test("Folder Merge only compares where the host can't write (Restricted Mode)", async ({ page }) => {
+  await openFolder(page, { merge: true, capabilities: { desktop: false, revealInOS: false, restricted: true } });
+  await expect(page.getByRole("button", { name: /Merge$|Take Left|Take Right/ })).toHaveCount(0);
+  await page.locator(".fm-row", { hasText: "a.txt" }).click();
+  for (const key of ["Control+m", "Control+l", "Control+r"]) await page.keyboard.press(key);
+  expect((await harness(page)).calls.some((c) => c.params?.cmd === "execute_actions")).toBe(false);
+  await page.locator(".fm-row", { hasText: "a.txt" }).click({ button: "right" });
+  await expect(page.locator(".ctx-menu").getByText(/^(Merge|Take Left|Take Right)$/)).toHaveCount(0);
+});
+
+test("folder reports are made by the host, which also shows them; VS Code has no printer output", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, reports: true } });
+  await page.getByRole("button", { name: "Session", exact: true }).click();
+  await page.getByText("Folder Compare Report…", { exact: true }).click();
+  const modal = page.locator(".modal");
+  await expect(modal).toContainText("Folder Compare Report");
+  await expect(modal.getByText("Printer", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "View in Browser" }).click();
+  await expect(modal).toContainText("Report opened.");
+  const calls = (await harness(page)).calls;
+  expect(calls.find((c) => c.params?.cmd === "make_report")?.params?.args).toMatchObject({ request: { type: "folder", leftBase: "/left", rightBase: "/right" }, target: "browser" });
+  expect(calls.some((c) => c.method === "openPath")).toBe(false);
+  await page.getByRole("button", { name: "Copy to Clipboard" }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.method === "clipboard.write")?.params?.text).toBe("<html><body>report</body></html>");
+});
+
+test("Save Snapshot saves a base folder's listing through the host", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: false, folderOps: { ...DISK, snapshots: true } } });
+  await page.getByRole("button", { name: "Session", exact: true }).click();
+  await page.getByText("Save Snapshot…", { exact: true }).click();
+  const modal = page.locator(".modal");
+  await expect(modal).toContainText("Left base folder");
+  await modal.getByText("CRCs (allows content comparison against the snapshot)").click();
+  await modal.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(async () => (await harness(page)).calls.find((c) => c.params?.cmd === "save_snapshot")?.params?.args).toMatchObject({
+    dir: "/left", out: "/out/left.ccsnap", crc: true, emptyDirs: true,
+  });
+  await expect(page.locator(".modal")).toHaveCount(0);
 });
 
 test("folder reload state preserves identity/options/lock and desktop launch is explicit", async ({ page }) => {
@@ -163,6 +410,25 @@ test("folder reload state preserves identity/options/lock and desktop launch is 
   await page.getByText("Session Settings…", { exact: true }).click();
   await expect(page.getByRole("option", { name: "Also update saved session" })).toHaveCount(0);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Open in Desktop App" }).click();
+  expect((await harness(page)).calls.some((c) => c.method === "desktopFolder")).toBe(true);
+});
+
+test("Restricted Mode is noted and the desktop app and copying are only offered once the host allows them", async ({ page }) => {
+  await openFolder(page, { capabilities: { desktop: false, revealInOS: false, restricted: true } });
+  await expect(page.getByRole("note").filter({ hasText: "Restricted Mode" })).toContainText("Trust the workspace to save changes");
+  await expect(page.getByRole("button", { name: "Open in Desktop App" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Session", exact: true }).click();
+  await expect(page.getByText("Session Settings…", { exact: true })).toBeVisible();
+  await expect(page.getByText("Open Folder Comparison in Desktop App")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Trusting the workspace updates open panels.
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
+    data: { type: "event", event: "host-capabilities", payload: { desktop: true, revealInOS: true, restricted: false, folderOps: { change: true, trash: true, times: true, attributes: true, windows: false } } },
+  })));
+  await expect(page.getByText("Restricted Mode")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(2);
   await page.getByRole("button", { name: "Open in Desktop App" }).click();
   expect((await harness(page)).calls.some((c) => c.method === "desktopFolder")).toBe(true);
 });
@@ -234,7 +500,7 @@ test("settings broadcasts reload the shared library without overwriting folder s
 test("chords the panel handles never reach VS Code's keybindings; other chords still do", async ({ page }) => {
   await openFolder(page);
   await page.locator(".frow").first().click();
-  // F5 refreshes and Ctrl+N/Ctrl+P find differences. Folder copy (Ctrl+R) isn't offered in VS Code, so
+  // F5 refreshes and Ctrl+N/Ctrl+P find differences. This host doesn't allow folder copy (Ctrl+R), so
   // Ctrl+R stays Open Recent, and Shift+Ctrl+P always opens the Command Palette.
   for (const chord of ["F5", "Control+n", "Control+p", "Control+r", "Control+k", "Control+Shift+p"]) await page.keyboard.press(chord);
   const forwarded = (await harness(page)).forwarded.filter((k) => !/(Control|Shift)$/.test(k));

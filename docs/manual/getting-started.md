@@ -1,6 +1,8 @@
 # Getting Started
 
-This page shows how to install CompareCraft, start your first comparisons and find your way around the window.
+This page shows how to install the CompareCraft desktop app, start your first comparisons and find your way around the window.
+
+To use CompareCraft inside VS Code, install the [VS Code extension](vscode-extension.md#install) instead of the desktop app, or as well as it. [Desktop App and VS Code](desktop-and-vscode.md) explains what each one offers.
 
 ## Install CompareCraft
 

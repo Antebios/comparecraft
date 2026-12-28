@@ -283,7 +283,7 @@ fn stamp() -> String {
             break next;
         }
     };
-    Local.timestamp_millis_opt(ms).earliest().map(|t| t.format("%Y-%m-%d_%H-%M-%S-%3f").to_string()).unwrap_or_default()
+    local(ms).map(|t| t.format("%Y-%m-%d_%H-%M-%S-%3f").to_string()).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -840,8 +840,7 @@ fn pair_blocks(doc: &mut Doc, kind: &str, l: &str, r: &str, spec: &ReportSpec) -
             vec![Block::Table("fc", table_html(&load_table_cmp(l, r)?, spec))]
         }
         "picture" => {
-            let load = |p: &str| if fs::metadata(p).map(|m| m.len() == 0).unwrap_or(true) { Ok(empty_picture()) } else { pix::load_picture(p) };
-            let (a, b) = (load(l)?, load(r)?);
+            let (a, b) = (load_picture_side(l)?, load_picture_side(r)?);
             let o = pix::PixOptions { ignore_unimportant: spec.iu(), ..Default::default() };
             let (w, h, rgba) = pix::render(&a, &b, &o);
             let name = format!("BcImages/Pix{}.png", stamp());
@@ -983,14 +982,11 @@ fn col_align(c: Col) -> &'static str {
 }
 
 fn link_report(spec: &ReportSpec, v: &Vis, doc: &mut Doc) -> Option<String> {
-    let empty = empty_file().to_string_lossy().into_owned();
+    let empty = empty_side();
     let l = v.lpath.as_ref().map(|p| p.to_string_lossy().into_owned());
     let r = v.rpath.as_ref().map(|p| p.to_string_lossy().into_owned());
     let any = l.as_ref().or(r.as_ref())?.clone();
-    let kind = match fileio::detect_kind(&any).as_str() {
-        k @ ("hex" | "table" | "picture") => k.to_string(),
-        _ => "text".into(),
-    };
+    let kind = report_viewer(&any);
     let files = match (&l, &r) {
         (Some(a), Some(b)) => files_line(a, b),
         _ => format!("File: {any}"),

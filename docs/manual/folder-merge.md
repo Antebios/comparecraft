@@ -10,6 +10,7 @@ Folder Merge combines the changes made to two copies of a folder tree. You give 
 - In Folder Compare or Folder Sync, choose **Session > Merge Base Folders**. The two base folders become the left and right folders, and the left folder is the output.
 - In Text Merge, choose **Session > Merge Parent Folders** to merge the folders that contain the merged files.
 - From a terminal, give three or four folders: `comparecraft left right base [output]`, or use `-fv=foldermerge`. See [Command Line](command-line.md).
+- In the [VS Code extension](vscode-extension.md), select two folders in the Explorer and run **CompareCraft: Merge Folders...**; choose the base folder in the tab. The left folder is the output, as with **Merge Base Folders**.
 
 ## The window
 

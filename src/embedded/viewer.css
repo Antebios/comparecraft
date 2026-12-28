@@ -1,0 +1,151 @@
+.cc-workbench-tabs {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  gap: 4px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.cc-workbench-tabs button {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: inherit;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.cc-workbench-tabs button:is(:hover, [aria-selected=true]) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-bottom-color: var(--theme-accent, currentColor);
+}
+.cc-workbench-tabs span {
+  max-width: 24ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cc-workbench-tabs small { opacity: .8; }
+.cc-text-view {
+  --cc-border: color-mix(in srgb, currentColor 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+}
+.cc-text-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--cc-border);
+}
+.cc-text-tools button {
+  border: 1px solid var(--cc-border);
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  padding: 3px 8px;
+}
+.cc-text-tools button:not([aria-disabled="true"]):hover { background: var(--cc-border); cursor: pointer; }
+.cc-text-tools button[aria-disabled="true"] { opacity: .55; }
+.cc-text-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }
+.cc-text-pane { display: flex; flex-direction: column; min-height: 0; }
+.cc-text-pane + .cc-text-pane { border-left: 1px solid var(--cc-border); }
+.cc-text-label, .cc-text-meta { padding: 3px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.cc-text-label { font-weight: 600; direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.cc-text-meta { font-size: 12px; min-height: 1.5em; opacity: .8; }
+.cc-text-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: scroll;
+  border-top: 1px solid var(--cc-border);
+  font-family: var(--cc-font, monospace);
+  user-select: text;
+  tab-size: 4;
+}
+.cc-text-scroll > div { box-sizing: border-box; min-width: 100%; width: max-content; }
+.cc-text-row { white-space: pre; height: var(--cc-row-height); line-height: var(--cc-row-height); }
+.cc-text-row[data-kind="changed"], .cc-text-row[data-kind="left"] { --cc-change: #e45a54; }
+.cc-text-row[data-kind="right"] { --cc-change: #28a66a; }
+.cc-text-row[data-kind="unimportant"] { --cc-change: #5094e9; }
+.cc-text-row[data-kind]:not([data-kind="same"]) { background: color-mix(in srgb, var(--cc-change) 14%, transparent); }
+.cc-text-row.cc-current { box-shadow: inset 3px 0 var(--cc-change); }
+.cc-number { display: inline-block; width: 8ch; padding-right: 1ch; text-align: right; user-select: none; opacity: .75; }
+.cc-highlight { background: color-mix(in srgb, var(--cc-change) 30%, transparent); text-decoration: underline; }
+.cc-hex-row { --cc-change: #e45a54; }
+.cc-hex-row .hside { display: flex; gap: 1.5ch; padding: 0 1ch; }
+.cc-hex-row .hoff { opacity: .7; }
+.cc-hex-row .hbytes .hb { margin-right: .65ch; }
+.cc-hex-row .hdiff, .cc-hex-row .horph {
+  text-decoration: underline;
+  background: color-mix(in srgb, var(--cc-change) 28%, transparent);
+}
+.cc-hex-row .horph { --cc-change: #409de8; text-decoration-style: double; }
+.cc-hex-row .hmiss { background: repeating-linear-gradient(135deg, var(--cc-border) 0 2px, transparent 2px 5px); }
+.cc-table-header, .cc-table-row { display: flex; align-items: stretch; line-height: var(--cc-row-height); }
+.cc-table-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--cc-header, Canvas);
+  border-bottom: 1px solid var(--cc-border);
+}
+.cc-table-header button, .cc-table-row .tcell {
+  flex: none;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  border: none;
+  border-inline-start: 1px solid var(--cc-border);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cc-table-header button { background: transparent; cursor: pointer; }
+.cc-table-header button:focus-visible { outline-offset: -2px; }
+.cc-table-header button[aria-pressed="true"], .cc-table-row .tkey { font-weight: 700; }
+.cc-table-header button[aria-pressed="true"] { box-shadow: inset 0 -2px currentColor; }
+.cc-table-row .tchanged, .cc-table-header .cc-header-change {
+  background: color-mix(in srgb, #e45a54 30%, transparent);
+  text-decoration: underline;
+}
+.cc-table-row .tminor { background: color-mix(in srgb, #5094e9 28%, transparent); text-decoration: underline dotted; }
+.cc-table-row .filler { background: repeating-linear-gradient(135deg, var(--cc-border) 0 2px, transparent 2px 5px); }
+.cc-pictures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+  padding: 8px;
+}
+.cc-pictures figure { display: flex; flex-direction: column; margin: 0; min-height: 0; }
+.cc-pictures figure:last-child { grid-column: 1 / -1; }
+.cc-pictures img {
+  flex: 1; min-height: 0; width: 100%; object-fit: contain;
+  background: repeating-conic-gradient(var(--cc-border) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+.cc-patch { display: flex; flex: 1; min-height: 0; }
+.cc-patch-files { width: min(30%, 320px); overflow: auto; border-right: 1px solid var(--cc-border); }
+.cc-patch-files button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px;
+  text-align: left; white-space: nowrap; background: transparent; border: none; color: inherit; cursor: pointer;
+}
+.cc-patch-files button span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.cc-patch-files button[aria-current="true"] { background: var(--cc-border); font-weight: 600; }
+.cc-patch-body { flex: 1; overflow: auto; white-space: pre; user-select: text; font: 13px/1.5 var(--cc-font, monospace); }
+.cc-patch-body > div { padding: 0 8px; min-width: 100%; width: max-content; box-sizing: border-box; }
+.cc-patch-body .pl-add { background: color-mix(in srgb, #28a66a 24%, transparent); }
+.cc-patch-body .pl-del { background: color-mix(in srgb, #e45a54 24%, transparent); }
+.cc-patch-body .pl-file { font-weight: 700; }
+.cc-patch-body .pl-hunk { background: color-mix(in srgb, #5094e9 24%, transparent); }

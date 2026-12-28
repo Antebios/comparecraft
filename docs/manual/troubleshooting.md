@@ -111,11 +111,14 @@ Shortcuts belong to a view, and many commands are only available when something 
 
 The following are not implemented yet:
 
-- folder merge and three-way folder compare
-- source-control integration
+- source-control integration in the desktop app (the [VS Code extension](vscode-extension.md#compare-git-versions-and-resolve-conflicts) compares Git versions and resolves conflicts)
 - media, registry and version-information compare; picture metadata compare
 - archives as folders; FTP/SFTP and cloud locations
 
+## Problems with the VS Code extension
+
+See [Troubleshooting](vscode-extension.md#troubleshooting) on the VS Code extension page. Run **CompareCraft: Check Embedded Backend** from the Command Palette to see which comparison engine the extension uses, and open **View > Output** and choose **CompareCraft** for its messages.
+
 ## Report a problem
 
-Report bugs and suggest features in the [CompareCraft issue tracker](https://github.com/Antebios/comparecraft/issues). Include your operating system, the CompareCraft version (**Help > About CompareCraft**) and the steps to reproduce the problem.
+Report bugs and suggest features in the [CompareCraft issue tracker](https://github.com/Antebios/comparecraft/issues). Include your operating system, the CompareCraft version (**Help > About CompareCraft**; for the VS Code extension, its version in the Extensions view and your VS Code version) and the steps to reproduce the problem.

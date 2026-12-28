@@ -8,7 +8,7 @@
 
 <p align="center">
   <b>A fast, open-source desktop tool for comparing text, folders, tables, binaries and images, built with Tauri 2, SolidJS and Rust.</b><br>
-  Native on Linux, Windows and macOS. Scriptable from the command line. Works as your git diff and merge tool.
+  Native on Linux, Windows and macOS, and inside VS Code. Scriptable from the command line. Works as your git diff and merge tool.
 </p>
 
 <p align="center">
@@ -23,6 +23,7 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
+  <a href="#vs-code-extension">VS Code</a> ·
   <a href="#download">Download</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="#command-line">Command line</a> ·
@@ -42,20 +43,99 @@
 
 ## Features
 
+### Embedded read-only viewer
+
+The experimental `@comparecraft/embedded` Solid package renders text,
+hex, table and picture comparisons and unified patches from in-memory
+results. It does not start
+CompareCraft, connect to VS Code, or read or write files. The embedding
+application supplies the data and owns the surrounding controls.
+
+After installing the root dependencies, run `npm --prefix embedded run build`
+to build the local package or `npm pack ./embedded` to produce an archive.
+Run `npm --prefix embedded test` for the isolated browser check. The host
+must provide SolidJS 1.9 and a container with a defined height. Import
+`TextComparisonView` from `@comparecraft/embedded` and pass `left`, `right`
+and `diff` as shown in [the two-instance fixture](tests/ui/viewer.tsx).
+Version 0.2.0 also accepts `onReady(capture)` and `initialViewport` for
+moving a read-only comparison between windows. Call `capture()` before
+unmounting and pass its `TextViewport` to the new instance with the same
+result. The viewport contains the difference index and scroll offsets, not
+file contents or paths.
+Version 0.3.0 adds `HexComparisonView`. Supply `left` and `right` with
+`label` and `bytes` (`Uint8Array`) plus an `alignment` from the same
+snapshot. It shares the desktop byte and offset renderer, windowed
+navigation and viewport handoff. The host chooses the alignment strategy.
+Version 0.4.0 adds `TableComparisonView`. Supply `data` (`TableResult`),
+`leftLabel`, `rightLabel`, `rightHeader`, `rightDelimiter` and the current
+zero-based `keys`. The host recomputes on `onKeysChange`. The component
+shares the desktop table cells and counts without file or clipboard access.
+Version 0.5.0 adds `PictureComparisonView` (two labels, dimensions,
+pixel counts and three bounded PNG previews) and `PatchViewer` (one
+label and decoded lines, with optional viewport handoff). Patch paths
+are display text only. The host decodes all pictures and owns the limits.
+Version 0.6.0 adds `WorkbenchTabs`, `SessionList` and `comparisonTitle`.
+The host supplies display labels, selection and session actions. The package
+does not open files, import desktop state or store session history.
+Version 0.7.0 adds `comparisonReport(input, details)` for existing text,
+hex, table, picture and patch results. It returns plain text or `null`
+above 512 KiB. The host handles escaping for HTML, printing and saving.
+Version 0.8.0 additionally builds `desktop.js` and `desktop.css` for
+Tycho's isolated docked editor. This is the actual desktop `App` with a
+private message-port host, session-only state and local file tools.
+Tycho owns native pickers, guarded saves and rendering disk reports.
+The standalone application and VS Code entry points remain separate.
+Version 0.9.0 keeps that document alive while switching back to Files.
+The host waits for `ready` and sends `openComparison` messages on the
+private port; tab IDs and the active ID are returned without edit buffers.
+Version 0.9.1 enables close-on-last-tab for Tycho only. Closing the last
+comparison asks Tycho to remove the workspace, not to quit the file manager.
+Version 0.10.0 supports Tycho's unsaved changes checklist. The desktop
+host enumerates dirty sides and merge outputs, runs selected save commands
+sequentially and reports what remains. No edit buffers are sent for review.
+Version 0.11.0 keeps failed text loads inside the desktop editor, with
+Retry, Tycho's Comparison settings and a byte check for the selected pair.
+
+### Releasing the embedded UI
+
+The [embedded workflow](.github/workflows/embedded.yml) tests the desktop,
+webview and shared package. A manual run or pull request only produces a
+test artifact. To release, the owner pushes a dedicated `embedded-vX.Y.Z`
+tag at a commit **containing the workflow**. Use the exact stable version
+from [embedded/package.json](embedded/package.json); this version is
+independent of the desktop and VS Code `v*` releases. Do not reuse a tag.
+
+The workflow stamps the checked-out SHA as `comparecraftRevision` in the
+packed manifest and publishes `comparecraft-embedded-X.Y.Z.tgz` as a GitHub
+Release asset, not to npm. The release is not marked as the latest desktop
+release. Keep `tychoContract` at 1 for compatible host messages and increase
+it for breaking changes. Consumers must pin the engine to the stamped SHA.
+Tycho checks the asset digest, contract, types and license before accepting
+the package. Bump the embedded version for engine-only changes too.
+
 ### VS Code extension
 
 Use the [CompareCraft VS Code extension](extensions/vscode/README.md) to open file,
 folder, unsaved-text, clipboard and Git comparisons (including merge/rebase
 conflict resolution and optional `git mergetool`/`difftool` setup) inside VS Code
-or the installed desktop app. Local embedded folder panels are comparison-only;
-they include content comparison presets, dot-name sorting, named sessions and
-editable file drill-down, with folder results based on saved disk contents.
-See the [folder roadmap](docs/vscode-extension/folder-comparison-roadmap.md) for
-full local and remote workflow phases.
+or the installed desktop app. Folder panels in VS Code offer the desktop app's
+folder operations (copy, move, delete, rename, Folder Sync, Folder Merge, reports,
+snapshots and external tools) along with content comparison presets, named
+sessions and editable file drill-down. The extension works locally, in remote
+windows (SSH, WSL, Dev Containers), in virtual workspaces and in VS Code for the
+Web; see [Where CompareCraft works](extensions/vscode/README.md#where-comparecraft-works).
 
-![Folder comparison inside VS Code with expanded trees, content presets and a saved-disk notice](extensions/vscode/media/screenshots/04-folder-comparison.png)
+The extension doesn't need the desktop app: its platform packages include
+CompareCraft's comparison helper, and elsewhere it compares with CompareCraft's
+WebAssembly engine. Both use the same engine, report formats and `.ccsnap` snapshot
+files and are released together, while each keeps its own settings and sessions. When
+both are installed, the extension can open comparisons in the desktop app and set it up
+as Git's merge and diff tool for the terminal. See
+[Desktop App and VS Code](docs/manual/desktop-and-vscode.md).
 
-*Local folder comparison in a VS Code tab. Use the desktop app for folder operations.*
+![Folder comparison in VS Code with the row menu of a left-only file open, offering Copy to Right, Move to Right, Copy to Folder, Delete, Rename, Attributes, Touch and other file operations, and Copy and Delete buttons on the toolbar](extensions/vscode/media/screenshots/10-folder-file-operations.png)
+
+*Folder comparison in a VS Code tab, with the desktop app's file operations.*
 
 CompareCraft opens the right view for whatever you give it: two files, two folders, three files to merge, or a saved session.
 
@@ -206,6 +286,12 @@ dark and auto themes are included.
 Installers for Linux (`.deb`, `.rpm`, AppImage), Windows (`.msi`, NSIS `.exe`) and macOS (`.dmg`, Apple Silicon
 and Intel) are published on the [releases page](https://github.com/Antebios/comparecraft/releases).
 
+Install the VS Code extension from VS Code's Extensions view (search for **CompareCraft**) or its
+[Marketplace page](https://marketplace.visualstudio.com/items?itemName=MacrossPlusInc.comparecraft); VS Code picks the
+package for your platform, or for the remote computer in a remote window. The releases page also has the VSIX files:
+`comparecraft-<version>-<platform>.vsix` for Windows, macOS and Linux (x64 and Arm64) and `comparecraft-<version>.vsix`
+for other platforms. See [Install](docs/manual/vscode-extension.md#install).
+
 **Arch / Omarchy:** build and install the package from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
 (see [below](#linux-packages)). On Omarchy, CompareCraft then appears in the app launcher (Super+Space).
 
@@ -273,6 +359,10 @@ Installers go to `src-tauri/target/release/bundle/`. The bare binaries are `src-
 
 ### Linux packages
 
+The `.deb`, `.rpm` and AppImage bundles include `comparecraft`, `ccomp` and `comparecraft-backend`
+in `usr/bin` inside each package. After `npm run app:build:linux`, run `bash tests/linux-bundles.sh`
+with `bsdtar` installed to verify all three executables and smoke-test the console and backend.
+
 - **Arch / Omarchy:**
 
   ```sh
@@ -302,8 +392,10 @@ not changed. Other builds show the checked-in version with `-dev` (for example `
 
 Tags must be `vN.N.N` or a pre-release such as `v1.2.3-beta.1`. For a pre-release, the MSI and macOS bundle
 versions use `1.2.3` (Windows and macOS only accept numbers there), and no `.rpm` is built because RPM versions
-cannot contain `-`. Pre-release tags also build and test the VS Code extension, but only `vN.N.N` tags publish it
-to the Marketplace, which doesn't accept pre-release versions.
+cannot contain `-`. The VS Code extension gets the same version. Creating a GitHub release builds and tests it and
+attaches its VSIX packages and helper-only Linux archives to the release; only `vN.N.N` releases also publish it to
+the Visual Studio Marketplace and Open VSX, which don't accept pre-release versions. See the extension's
+[development guide](extensions/vscode/DEVELOPMENT.md#publish-to-the-visual-studio-marketplace).
 
 ## Command line
 
@@ -533,7 +625,8 @@ git config --global mergetool.comparecraft.cmd 'ccomp "$LOCAL" "$REMOTE" "$BASE"
 git config --global mergetool.comparecraft.trustExitCode true
 ```
 
-Then use `git difftool` and `git mergetool` as usual.
+Then use `git difftool` and `git mergetool` as usual. In VS Code, **CompareCraft: Configure as Git Merge/Diff Tool…**
+writes this configuration for you (for one repository or globally), and **Remove Git Tool Configuration…** undoes it.
 
 ## Keyboard shortcuts
 
@@ -581,7 +674,8 @@ Sessions are stored in `sessions.json` and options in `settings.json` in:
 - macOS: `~/Library/Application Support/comparecraft/`
 - Windows: `%APPDATA%\comparecraft\`
 
-Set `COMPARECRAFT_CONFIG_DIR` to use a different folder.
+Set `COMPARECRAFT_CONFIG_DIR` to use a different folder. The VS Code extension keeps its own settings and sessions
+in VS Code; see [Settings and Data Locations](docs/manual/settings-and-data.md#vs-code-extension).
 
 ## Project layout
 
@@ -607,10 +701,17 @@ src-tauri/src/
   cli.rs             argument parsing, automerge
   script.rs          @script runner: commands, selection, file operations, logging
   report.rs          folder, file, text, hex, table and picture reports (text, HTML, XML), used by scripts and the GUI
-  lib.rs             Tauri commands, single-instance forwarding
+  lib.rs             engine modules, enabled by Cargo features (desktop, native, folders, reports)
+  desktop.rs         Tauri commands, single-instance forwarding, GUI entry
   main.rs            application entry point (comparecraft)
   console.rs         console version (ccomp): headless requests in the console, waits for GUI windows
+  backend.rs         comparecraft-backend: read-only helper for the VS Code extension (backend_main.rs)
+  protocol.rs        requests shared by the helper and the WebAssembly engine
+  wasm.rs            WebAssembly engine for the VS Code extension without the helper
 src/help/            in-app help: renders and searches docs/manual
+src/webview/         the shared views in a VS Code tab
+extensions/vscode/   VS Code extension (README, DEVELOPMENT guide, tests)
+docs/vscode-extension/  extension design notes, helper protocol and handoffs
 docs/manual/         user manual (Markdown) and its images, also used by this README
 mkdocs.yml           manual website configuration and navigation
 packaging/           Arch PKGBUILD, Linux .desktop file
@@ -627,8 +728,7 @@ covered by `scripts/parity.sh`.
 
 Not implemented yet:
 
-- folder merge and three-way folder compare
-- source-control integration
+- source-control integration in the desktop app (the VS Code extension compares Git versions and resolves conflicts)
 - media, registry and version-information compare; picture metadata compare
 - archives as folders; FTP/SFTP and cloud locations
 

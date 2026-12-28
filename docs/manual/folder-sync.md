@@ -10,6 +10,7 @@ There are several ways to open the **Folder Sync** dialog:
 - In a Folder Compare, choose **Actions > Synchronize** and then a sync mode. The dialog opens with that mode selected.
 - On the Home view, click the **Folder Sync** card, or choose **Session > New Folder Sync**. This opens a folder comparison with the Folder Sync dialog on top.
 - In a Folder Compare, right-click a folder that exists on both sides and choose **Open With > Folder Sync** to sync that pair of subfolders in a new tab.
+- In the [VS Code extension](vscode-extension.md), select two folders in the Explorer and run **CompareCraft: Synchronize Folders...**. The sync runs where VS Code's files are, also in remote windows and VS Code for the Web; **Delete to trash** uses the recycle bin or trash there, or asks before deleting permanently.
 
 !!! tip "Compare first"
     The easiest way to sync is to open a Folder Compare of the two folders, look at the differences, and then click **⇆ Sync…**. If you close the Folder Sync dialog, you can always open it again with **⇆ Sync…**.

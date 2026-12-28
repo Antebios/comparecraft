@@ -1,2 +1,4 @@
 # Test fixtures are compared byte for byte.
 src-tauri/tests/fixtures/** -text
+# Shell scripts must keep LF line endings, also in Windows checkouts used from WSL.
+extensions/vscode/scripts/*.sh text eol=lf

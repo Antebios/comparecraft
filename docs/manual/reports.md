@@ -41,6 +41,8 @@ File Compare Report uses the viewer-specific dialog when all selected files are 
 
 For HTML and plain text, click **Copy to Clipboard** or **Save As…**. **Report title:** sets the title on the first line of the report; it starts as the tab title.
 
+In the [VS Code extension](vscode-extension.md), the report dialog has no **Printer** output. **View in Browser** opens the report in your browser when VS Code runs on your computer; in remote windows and VS Code for the Web it opens a VS Code tab, where **CompareCraft: Save Report As...** saves it. Without CompareCraft's helper (VS Code for the Web, platforms without the helper), folder reports leave out links to file reports, CRCs and attributes.
+
 The report shows the comparison as it is on screen:
 
 - Folder reports include the files of expanded folders only, and use the current comparison criteria and filters.

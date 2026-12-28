@@ -1,0 +1,20 @@
+{
+  "name": "@comparecraft/embedded",
+  "version": "0.11.0",
+  "tychoContract": 1,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": ["dist", "index.js"],
+  "peerDependencies": { "solid-js": "^1.9.0" },
+  "scripts": {
+    "build": "cd .. && vite build --config vite.embedded.config.ts && tsc -p embedded/tsconfig.json && vite build --config vite.tycho.config.ts",
+    "test": "cd .. && npm run test:ui -- tests/ui/embedded-viewer.spec.ts tests/ui/embedded-reports.spec.ts",
+    "prepack": "npm run build"
+  }
+}

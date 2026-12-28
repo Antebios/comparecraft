@@ -3,7 +3,7 @@
  * Name Filters, Other Filters and Misc, with a "Use for this view only /
  * Also update session defaults / Also update saved session" choice.
  */
-import { folderComparisonOnly, open as openDialog, unsupportedFolderOptions } from "../host";
+import { open as openDialog, unsupportedFolderOptions } from "../host";
 import { createResource, createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
 import { errText, fmtSize, type FolderOptions, type OtherFilter } from "../api";
@@ -192,9 +192,7 @@ export default function FolderSettingsDialog(props: {
                   <input type="text" style={{ flex: 1 }} value={paths()[1]} onInput={(e) => setPaths([paths()[0], e.currentTarget.value])} />
                   <button onClick={() => void browse(1)}>Browse…</button>
                 </div>
-                <Show when={!folderComparisonOnly()}>
-                  <p class="muted small">A snapshot file (.ccsnap) can be used in place of a folder.</p>
-                </Show>
+                <p class="muted small">A snapshot file (.ccsnap) can be used in place of a folder.</p>
               </>,
             )}
             {group("Description",

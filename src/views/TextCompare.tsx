@@ -1,4 +1,4 @@
-import { ask, emit, isEmbedded, listen, open as openDialog, save as saveDialog, readText, writeText } from "../host";
+import { ask, emit, host, isEmbedded, isTycho, listen, open as openDialog, save as saveDialog, readText, writeText } from "../host";
 import { settings } from "../settings";
 import { batch, createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show } from "solid-js";
 import { api, basename, defaultRules, errText, fmtSize, fmtTime, type DiffResult, type Row, type Rules, type TextFile } from "../api";
@@ -7,7 +7,7 @@ import { fixedLayout, layoutRange, PROBE, rowLayout, useWrapMetrics, wrapper } f
 import { mapOffset, ordered, type TextPos, type TextSel } from "../textSelection";
 import { dropTarget, sideDrop } from "../fileDrop";
 import { showContextMenu } from "../components/ContextMenu";
-import { externalCommands, shellWords } from "../components/external";
+import { externalCommands, openWithTools, type OpenWithTool } from "../components/external";
 import FindBar from "../components/FindBar";
 import { promptText } from "../components/Prompt";
 import { displayKeys, registerCommands, type Command, type MenuRef } from "../commands";
@@ -32,6 +32,7 @@ const splitLines = (t: string) => {
 };
 
 async function clipRead(): Promise<string> {
+  if (isTycho()) return readText();
   try {
     return await readText();
   } catch {
@@ -39,6 +40,7 @@ async function clipRead(): Promise<string> {
   }
 }
 async function clipWrite(t: string) {
+  if (isTycho()) return writeText(t);
   try {
     await writeText(t);
   } catch {
@@ -62,7 +64,7 @@ function normCuts(cs: Cut[], nl: number, nr: number): Cut[] {
 /** Compares each manually aligned segment separately and joins the results. */
 async function diffSegments(l: string[], r: string[], rules: Rules, cs: Cut[]): Promise<DiffResult> {
   const pts = normCuts(cs, l.length, r.length);
-  if (!pts.length) return api.diffTexts(l, r, rules);
+  if (!pts.length || rules.textRules?.some((rule) => rule.enabled && rule.type === "blocks")) return api.diffTexts(l, r, rules);
   const b = [{ l: 0, r: 0 }, ...pts, { l: l.length, r: r.length }];
   const parts = await Promise.all(b.slice(1).map((e, i) => api.diffTexts(l.slice(b[i].l, e.l), r.slice(b[i].r, e.r), rules)));
   const out: DiffResult = { rows: [], hunks: [], important: 0, unimportant: 0, sameLines: 0, identical: true };
@@ -116,7 +118,10 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const [R, setR] = createSignal<string[]>([]);
   const [dirty, setDirty] = createSignal<[boolean, boolean]>([false, false]);
   const [errors, setErrors] = createSignal<[string, string]>(["", ""]);
+  const [comparisonError, setComparisonError] = createSignal("");
+  const [byteCheck, setByteCheck] = createSignal("");
   const [rules, setRules] = createSignal<Rules>({ ...defaultRules(), ...((tab().options.rules as Rules) ?? {}) });
+  const [ruleProfile, setRuleProfile] = createSignal<{ id: string; revision: number } | null>((tab().options.textRuleProfile as { id: string; revision: number } | undefined) ?? null);
   const [ignoreUnimportant, setIgnoreUnimportant] = createSignal((tab().options.ignoreUnimportant as boolean) ?? false);
   const [result, setResult] = createSignal<DiffResult | null>(null);
   const [filter, setFilter] = createSignal<Filter>("all");
@@ -159,6 +164,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   const vp = useViewport(() => paneL);
   const wordWrap = () => (tab().options.wordWrap as boolean | undefined) ?? settings.textWordWrap;
   const toggleWordWrap = () => updateTab(tab().id, { options: { ...tab().options, wordWrap: !wordWrap() } });
+  const lineNumbers = () => tab().options.lineNumbers !== false;
+  const toggleLineNumbers = () => updateTab(tab().id, { options: { ...tab().options, lineNumbers: !lineNumbers() } });
   const metrics = [useWrapMetrics(() => rulerL), useWrapMetrics(() => rulerR)];
   const wrapOf = (s: Side) =>
     createMemo(() => {
@@ -220,6 +227,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   let goFirst = settings.nextDiffLoadFirst;
   function recompute(immediate = false) {
     clearTimeout(timer);
+    setComparisonError("");
+    setByteCheck("");
     const t = ++token;
     const run = async () => {
       const [l, r] = [L(), R()];
@@ -241,6 +250,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         const res = applyIgnored(await diffSegments(l, r, rules(), cuts()), l, r);
         if (t === token) {
           setResult(res);
+          setMessage(rules().textRules?.some((rule) => rule.enabled && rule.type === "blocks") && cuts().length
+            ? "Manual alignment cuts are bypassed while block rules are active."
+            : "");
           publish(textStatus(res));
           if (goFirst && res.hunks.length) {
             goFirst = false;
@@ -249,6 +261,10 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         }
       } catch (e) {
         if (t === token) {
+          if (isTycho()) {
+            setResult(null);
+            setComparisonError(errText(e));
+          }
           setMessage(errText(e));
           publish({ status: "error", error: errText(e) });
         }
@@ -342,8 +358,17 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     updateTab(tab().id, { options: { ...tab().options, rules: r } });
     recompute();
   }, { defer: true }));
+  createEffect(on(ruleProfile, (profile) => {
+    const options = { ...tab().options };
+    if (profile) options.textRuleProfile = profile;
+    else delete options.textRuleProfile;
+    updateTab(tab().id, { options });
+  }, { defer: true }));
   createEffect(on(ignoreUnimportant, (v) => updateTab(tab().id, { options: { ...tab().options, ignoreUnimportant: v } }), { defer: true }));
-  createEffect(() => updateTab(tab().id, { dirty: dirty()[0] || dirty()[1] }));
+  createEffect(() => {
+    const pendingEdit = isTycho() && (editAll() !== null || !!editing());
+    updateTab(tab().id, { dirty: dirty()[0] || dirty()[1] || pendingEdit, pendingEdit });
+  });
 
   // Effective kind of a row given the "ignore unimportant" toggle.
   const kindOf = (row: Row) => (ignoreUnimportant() && row.k === "unimportant" ? "same" : row.k);
@@ -806,8 +831,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     const m = meta()[s];
     const savedLines = lines(s);
     try {
-      await api.saveText({
+      const saved = await api.saveText({
         path,
+        ...(m?.version && m.path === path ? { version: m.version } : {}),
         lines: savedLines,
         encoding: m?.encoding ?? "UTF-8",
         bom: m?.bom ?? false,
@@ -817,11 +843,18 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         backupKind: settings.backupKind,
         backupDir: settings.backupDir || null,
       });
+      if (saved?.version) {
+        const next = [...meta()] as [TextFile | null, TextFile | null];
+        next[s] = { encoding: "UTF-8", bom: false, eol: "LF", finalNewline: true,
+          size: 0, modified: null, binary: false, readOnly: false, ...m,
+          lines: savedLines, path, version: saved.version };
+        setMeta(next);
+      }
       const d = [...dirty()] as [boolean, boolean];
       d[s] = lines(s) !== savedLines;
       setDirty(d);
       newBase(s);
-      setMessage(`Saved ${path}`);
+      setMessage(`Saved ${path}${saved?.backup ? ` · Backup: ${saved.backup}` : ""}`);
       if (path === tab().paths[s]) recompute(true);
       return true;
     } catch (e) {
@@ -859,6 +892,19 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     if ((dirty()[0] || dirty()[1]) && !(await ask("Reload from disk and discard unsaved changes?", { kind: "warning" }))) return;
     await Promise.all([loadSide(0, tab().paths[0] ?? ""), loadSide(1, tab().paths[1] ?? "")]);
     recompute(true);
+  }
+
+  async function checkDiskBytes() {
+    const compare = host().compareDiskBytes;
+    if (!compare) return;
+    const version = token;
+    setByteCheck("Checking file bytes…");
+    try {
+      const result = await compare(tab().paths[0], tab().paths[1]);
+      if (version === token) setByteCheck(result);
+    } catch (error) {
+      if (version === token) setByteCheck(errText(error));
+    }
   }
 
   function swap() {
@@ -1150,12 +1196,9 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
   }
 
   /** User-defined Open With applications (%1 / %2 = left / right file, %F = both). */
-  function runOpenWith(command: string) {
+  function runOpenWith(tool: OpenWithTool) {
     const [p1, p2] = [tab().paths[0] ?? "", tab().paths[1] ?? ""];
-    const files = [p1, p2].filter(Boolean);
-    const words = shellWords(command).flatMap((w) => (w === "%F" ? files : [w.replaceAll("%1", p1).replaceAll("%2", p2).replaceAll("%F", files.join(" "))]));
-    if (!words.length) return;
-    api.spawnCommand(words[0], words.slice(1)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
+    tool.run(p1, p2, [p1, p2].filter(Boolean)).catch((e) => setMessage(`Open With failed: ${errText(e)}`));
   }
 
   const sidePath = () => tab().paths[selSide()] || undefined;
@@ -1205,8 +1248,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
       id: "open-with", menu: "File", group: "open", label: "Open With",
       submenu: () => [
         "open-default", "reveal", "-", "ow-edit", "ow-patch",
-        ...(settings.openWith.length ? ["-" as const] : []),
-        ...settings.openWith.map((a, i): Command => ({ id: `ow-user-${i}`, menu: "File", label: a.name, run: () => runOpenWith(a.command) })),
+        ...(openWithTools().length ? ["-" as const] : []),
+        ...openWithTools().map((t, i): Command => ({ id: `ow-user-${i}`, menu: "File", label: t.name, run: () => runOpenWith(t) })),
       ],
       run: () => {},
     },
@@ -1262,6 +1305,7 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     filterCmd("context", "Show Context"),
     filterCmd("same", "Show Same"),
     { id: "word-wrap", menu: "View", group: "wrap", label: "Word Wrap", keys: "Alt+Z", checked: wordWrap, run: toggleWordWrap },
+    { id: "line-numbers", menu: "View", group: "wrap", label: "Line Numbers", checked: lineNumbers, run: toggleLineNumbers },
     { id: "ignore-unimp", menu: "View", group: "rules", label: "Ignore Unimportant Differences", checked: ignoreUnimportant, run: () => setIgnoreUnimportant(!ignoreUnimportant()) },
   ]);
   const k = (id: string) => {
@@ -1398,14 +1442,14 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
     return (
       <div
         class="tpane"
-        classList={{ wrapped: wordWrap() }}
+        classList={{ wrapped: wordWrap(), "no-line-numbers": !lineNumbers() }}
         id={`text-pane-${tab().id}-${s}`}
         ref={(el) => (s === 0 ? (paneL = el) : (paneR = el))}
         onScroll={(e) => onScroll(e.currentTarget, s === 0 ? paneR : paneL)}
       >
         <div
           class="tpane-inner"
-          style={{ height: `${layout().total * editorRowHeight()}px`, width: wordWrap() ? "100%" : `calc(${(s === 0 ? maxL() : maxR()) + 2}ch + 82px)` }}
+          style={{ height: `${layout().total * editorRowHeight()}px`, width: wordWrap() ? "100%" : `calc(${(s === 0 ? maxL() : maxR()) + 2}ch + ${lineNumbers() ? 82 : 24}px)` }}
         >
           <div class="wrap-ruler" aria-hidden="true" ref={(el) => (s === 0 ? (rulerL = el) : (rulerR = el))}>
             <span class="gut" />
@@ -1597,11 +1641,30 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         />
       </Show>
       <Show when={showRules()}>
-        <RulesPanel rules={rules()} onChange={setRules}>
+        <RulesPanel
+          rules={rules()}
+          onChange={setRules}
+          validate={api.validateTextRules}
+          profilePath={settings.textRuleLibraryPath}
+          profileRef={ruleProfile()}
+          onProfileChange={setRuleProfile}
+        >
           <label>
             <input type="checkbox" checked={backup()} onChange={(e) => setBackup(e.currentTarget.checked)} /> Create backup on save
           </label>
         </RulesPanel>
+      </Show>
+      <Show when={isTycho() && (errors().some(Boolean) || comparisonError())}>
+        <div role="alert" class="banner err">
+          <For each={errors()}>{(error, i) => error && <div>{i() ? "Right" : "Left"}: {error}</div>}</For>
+          <Show when={comparisonError()}><div>{comparisonError()}</div></Show>
+          <button class="tb-btn" onClick={() => host().comparisonSettings?.().catch(e => setMessage(errText(e)))}>Comparison settings</button>{" "}
+          <button class="tb-btn" onClick={reload}>Retry</button>{" "}
+          <Show when={tab().paths[0] && tab().paths[1]}>
+            <button class="tb-btn" title="Compare the saved file bytes without loading them into the editor"
+              onClick={checkDiskBytes}>Quick Compare</button>{" "}{byteCheck()}
+          </Show>
+        </div>
       </Show>
       <Show when={isBinary()}>
         <div class="banner">
@@ -1679,6 +1742,8 @@ export default function TextCompare(props: { tab: Tab; active: boolean }) {
         {(r) => (
           <ReplacementDialog
             initial={r()}
+            rules={rules()}
+            validate={api.validateTextRules}
             onClose={() => setReplacing(null)}
             onOk={(rep) => {
               setReplacing(null);

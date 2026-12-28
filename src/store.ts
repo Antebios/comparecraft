@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
+import { comparisonTitle } from "./embedded/workbench";
 import { createStore, produce } from "solid-js/store";
-import { getCurrentWindow, message } from "./host";
+import { getCurrentWindow, isTycho, message } from "./host";
 import { api, basename, type LaunchSpec, type Session, type ViewKind } from "./api";
 import { setSetting, settings, type WorkspaceTab } from "./settings";
 import type { ComparisonListener, ComparisonStatus } from "./comparisonStatus";
@@ -17,6 +18,8 @@ export interface Tab {
   /** The named session is locked against Save Session. */
   locked?: boolean;
   dirty: boolean;
+  /** A modal or inline draft not yet applied to the buffer. */
+  pendingEdit?: boolean;
   output?: string | null;
   saveTarget?: string | null;
   noBackups?: boolean;
@@ -49,13 +52,14 @@ export const KIND_LABEL: Record<ViewKind, string> = {
 
 export function tabTitle(t: Tab): string {
   if (t.sessionName) return t.sessionName;
-  const names = t.paths.slice(0, t.kind === "merge" ? 2 : 2).filter(Boolean).map(basename);
-  if (names.length === 0) return KIND_LABEL[t.kind];
-  if (names.length === 2 && names[0] === names[1]) return names[0];
-  return names.join(" ↔ ");
+  return comparisonTitle(t.paths.slice(0, 2).filter(Boolean).map(basename), KIND_LABEL[t.kind]);
 }
 
 export function openTab(init: Partial<Tab> & { kind: ViewKind }): string {
+  if (isTycho() && (state.tabs.length >= 12 || ["folder", "sync", "fmerge"].includes(init.kind))) {
+    void message("Tycho supports up to 12 local file tabs. Folder actions remain in the file manager.");
+    return "";
+  }
   const tab: Tab = {
     id: uid(),
     paths: [],

@@ -1,4 +1,5 @@
-import { ask } from "../host";
+import { ask, isTycho, message } from "../host";
+import { SessionList } from "../embedded/workbench";
 import { createResource, createSignal, For, Show } from "solid-js";
 import { api, fmtTime, type Session, type ViewKind } from "../api";
 import { PathBar } from "../components/common";
@@ -38,7 +39,11 @@ export default function Home() {
         if (!(different && settings.quickCompareOpenIfDiff)) return;
       }
     }
-    await openAuto([a(), b()]);
+    try {
+      await openAuto([a(), b()]);
+    } catch (error) {
+      await message(String(error), { kind: "error" });
+    }
   }
   const [sessions, { refetch }] = createResource(sessionsVersion, () => api.listSessions());
   const saved = () => (sessions() ?? []).filter((s) => s.saved);
@@ -52,9 +57,7 @@ export default function Home() {
   }
 
   const list = (items: Session[], empty: string) => (
-    <Show when={items.length} fallback={<div class="muted small">{empty}</div>}>
-      <ul class="session-list">
-        <For each={items}>
+    <SessionList items={items} empty={empty}>
           {(s) => (
             <li onDblClick={() => openSession(s)} title={s.paths.filter(Boolean).join("\n")}>
               <span class="s-kind">{KIND_LABEL[s.kind] ?? s.kind}</span>
@@ -63,9 +66,7 @@ export default function Home() {
               <button class="icon-btn" title="Delete session" onClick={() => remove(s)}>✕</button>
             </li>
           )}
-        </For>
-      </ul>
-    </Show>
+    </SessionList>
   );
 
   /** One dropped item fills the next empty Quick compare box (or starts a new pair); more open a comparison. */
@@ -88,7 +89,7 @@ export default function Home() {
       <div class="home-col">
         <h2>New session</h2>
         <div class="new-grid">
-          <For each={NEW_KINDS}>
+          <For each={isTycho() ? NEW_KINDS.filter(item => !["sync", "folder", "fmerge"].includes(item.kind)) : NEW_KINDS}>
             {(k) => (
               <button class="new-card" title={k.help} onClick={() => openTab({ kind: k.kind })}>
                 <span class="new-icon">{k.icon}</span>
@@ -110,7 +111,8 @@ export default function Home() {
               {qcResult()} <button class="link-btn" onClick={() => void openAuto([a(), b()])}>Open view</button>
             </div>
           </Show>
-          <div class="muted small">The viewer is chosen automatically from the file type (folder, text, table, image or binary). Type a path and press Enter, use ‘…’ to browse, or drag files or folders here: one fills the next box, two open the comparison at once.</div>
+          <div class="muted small">{isTycho() ? "Use … to choose local files. Switching to Files keeps these tabs open. Closing CompareCraft ends temporary sessions. Use Tycho’s simplified viewer for persistent workspaces." :
+            "The viewer is chosen automatically from the file type (folder, text, table, image or binary). Type a path and press Enter, use ‘…’ to browse, or drag files or folders here: one fills the next box, two open the comparison at once."}</div>
         </div>
       </div>
       <div class="home-col">

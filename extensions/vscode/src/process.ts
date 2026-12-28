@@ -1,25 +1,24 @@
 import { spawn } from "node:child_process";
-import type { ComparisonRequest } from "./contracts";
 
-// Titles are single argv elements, but control characters would corrupt window titles.
-const cleanTitle = (title: string) => title.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+export { comparisonArguments, DESKTOP_VIEWS, desktopViewArguments } from "./desktopArgs";
 
-export function comparisonArguments(request: ComparisonRequest): string[] {
-  const options: string[] = request.solo ? ["-solo"] : [];
-  request.sides.forEach((side, index) => {
-    if (side.title && cleanTitle(side.title)) options.push(`-title${index + 1}=${cleanTitle(side.title)}`);
-    if (side.readOnly) options.push(`-ro${index + 1}`);
+/**
+ * Starts an external tool (Open With) without a shell, like the desktop app. It runs on after the extension host
+ * exits; only failures to start are reported.
+ */
+export function startTool(program: string, args: readonly string[], cwd: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, [...args], { shell: false, detached: true, stdio: "ignore", cwd });
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+    child.once("error", error => {
+      // Node refuses batch files without a shell (CVE-2024-27980).
+      const batch = process.platform === "win32" && /\.(cmd|bat)$/i.test(program) ? " Batch files (.cmd, .bat) need a shell, which external tools don't use; name a program (.exe) instead." : "";
+      reject(new Error(`Could not start ${program}: ${error.message}.${batch}`));
+    });
   });
-  return [...options, "--", ...request.sides.map(side => side.path)];
-}
-
-/** Desktop `-fv` viewer types the extension can request. */
-export const DESKTOP_VIEWS = ["text", "merge", "edit", "patch", "hex", "table", "picture", "folder", "fmerge", "sync"] as const;
-
-/** Opens `paths` in a specific desktop view; unknown kinds let the desktop pick by file type. */
-export function desktopViewArguments(kind: string, paths: readonly string[]): string[] {
-  const viewer = (DESKTOP_VIEWS as readonly string[]).includes(kind) ? [`-fv=${kind}`] : [];
-  return [...viewer, ...comparisonArguments({ sides: paths.map(item => ({ path: item })), solo: false })];
 }
 
 /** Starts the desktop app and resolves with its process ID once spawned. */

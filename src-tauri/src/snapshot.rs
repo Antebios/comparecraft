@@ -1,7 +1,7 @@
 //! Folder snapshots: a JSON record of a folder tree (names, sizes, times and optionally CRCs) that
 //! can be compared against like a read-only folder.
 
-use crate::folder::{walk, Ctx, FolderOptions, Loc, Meta};
+use crate::folder::{self, walk, Ctx, FolderOptions, Loc, Meta};
 use crate::quick::crc32_file;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -104,22 +104,47 @@ pub fn load(p: &Path) -> io::Result<Snapshot> {
     Ok(Snapshot::from_file(f))
 }
 
-/// Writes a snapshot of `dir` to `out` and returns the number of entries. With `options`, its masks
-/// and filters select the items; folders without files are omitted unless `empty_dirs`.
+/// Writes a snapshot of `dir` to `out` and returns the number of entries (see `build`).
 pub fn save_snapshot(dir: &str, out: &str, crc: bool, empty_dirs: bool, options: Option<&FolderOptions>) -> io::Result<usize> {
+    let file = build(dir, crc, empty_dirs, options)?;
+    let count = file.entries.len();
+    let out = Path::new(out);
+    if let Some(p) = out.parent() {
+        if !p.as_os_str().is_empty() {
+            fs::create_dir_all(p)?;
+        }
+    }
+    fs::write(out, serde_json::to_vec_pretty(&file)?)?;
+    Ok(count)
+}
+
+/// A snapshot of `dir`. With `options`, its masks and filters select the items; folders without files
+/// are omitted unless `empty_dirs`.
+pub fn build(dir: &str, crc: bool, empty_dirs: bool, options: Option<&FolderOptions>) -> io::Result<SnapshotFile> {
     let root = PathBuf::from(dir);
     if !root.is_dir() {
         return Err(io::Error::other(format!("Folder not found: {dir}")));
     }
+    let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    build_loc(&Loc::Disk(root), dir, crc, empty_dirs, options, created)
+}
+
+/// A snapshot of a folder tree given by the client (WebAssembly) with the masks and filters of `options`
+/// applied; CRCs are those the tree has.
+pub fn build_tree(tree: SnapshotFile, crc: bool, empty_dirs: bool, options: Option<&FolderOptions>, created: i64) -> io::Result<SnapshotFile> {
+    let root = tree.root.clone();
+    build_loc(&folder::tree_loc(tree), &root, crc, empty_dirs, options, created)
+}
+
+fn build_loc(loc: &Loc, dir: &str, crc: bool, empty_dirs: bool, options: Option<&FolderOptions>, created: i64) -> io::Result<SnapshotFile> {
     let defaults = FolderOptions::default();
-    let loc = Loc::Disk(root.clone());
-    let cx = Ctx::for_roots(options.unwrap_or(&defaults), &[&loc]);
+    let cx = Ctx::for_roots(options.unwrap_or(&defaults), &[loc]);
     let mut items = vec![];
-    walk(&loc, "", &cx, &mut items)?;
+    walk(loc, "", &cx, &mut items)?;
     let mut entries: Vec<SnapEntry> = items
         .into_iter()
         .map(|(rel, m)| SnapEntry {
-            crc: if crc && !m.is_dir { crc32_file(&crate::folder::join_rel(dir, &rel)).ok() } else { None },
+            crc: if crc && !m.is_dir { m.crc.or_else(|| loc.disk().and_then(|_| crc32_file(&folder::join_rel(dir, &rel)).ok())) } else { None },
             rel,
             dir: m.is_dir,
             size: m.len,
@@ -137,15 +162,5 @@ pub fn save_snapshot(dir: &str, out: &str, crc: bool, empty_dirs: bool, options:
             .collect();
         entries.retain(|e| !e.dir || with_files.contains(&e.rel));
     }
-    let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    let count = entries.len();
-    let file = SnapshotFile { format: FORMAT.into(), version: 1, root: dir.to_string(), created, entries };
-    let out = Path::new(out);
-    if let Some(p) = out.parent() {
-        if !p.as_os_str().is_empty() {
-            fs::create_dir_all(p)?;
-        }
-    }
-    fs::write(out, serde_json::to_vec_pretty(&file)?)?;
-    Ok(count)
+    Ok(SnapshotFile { format: FORMAT.into(), version: 1, root: dir.to_string(), created, entries })
 }

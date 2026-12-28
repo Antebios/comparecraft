@@ -26,31 +26,36 @@ The counter includes one-sided files; folders themselves are not counted. It mea
 
 ### In the VS Code extension
 
-Use **CompareCraft: Compare Folder With...** or select two local folders and
+Use **CompareCraft: Compare Folder With...** or select two folders and
 choose **Compare Selected in VS Code**. Embedded folder panels reuse the tree,
-filters, presets, refresh and file drill-down, but do not provide folder
-copy/move/delete/rename/touch, synchronization, folder merge, snapshots or reports.
-Use **Open Folder Comparison in Desktop App** for full folder operations.
+filters, presets, refresh and file drill-down, and offer the file operations,
+[Folder Sync](folder-sync.md), [Folder Merge](folder-merge.md), snapshots and
+[reports](reports.md) described on these pages, in every environment VS Code
+runs in (see the [extension page](vscode-extension.md#where-comparecraft-works)).
+Deleted items go to the recycle bin or trash where there is one; otherwise
+CompareCraft asks before deleting permanently.
 
 Folder gutter results reflect saved disk contents, not unsaved editor buffers.
 Child text comparisons remain editable; saving or reloading can re-evaluate the
 originating disk pair. Presets and named folder sessions are stored separately
 from desktop settings. Use **CompareCraft: Open Saved Folder Session...** to
-reopen a named extension session. Remote SSH, WSL and Dev Containers are not
-supported. See the [extension guide](https://github.com/Antebios/comparecraft/blob/main/extensions/vscode/README.md) for
+reopen a named extension session. In Remote - SSH, WSL and Dev Containers windows,
+folders are compared and changed on the remote computer. See the [extension guide](https://github.com/Antebios/comparecraft/blob/main/extensions/vscode/README.md) for
 helper requirements and limitations.
 
 Embedded comparisons show an indeterminate progress indicator. The desktop
 progress strip also provides the scanning and completed/total file counts
 described above. Folder colors, [moved and renamed files](#moved-and-renamed-files)
 and [.gitignore files](filters.md#gitignore-files) work as in the desktop app.
-With a desktop app from 0.5.0 or earlier installed, the extension's
-**Respect .gitignore files** and **Detect moved and renamed files** options are
-disabled until you update CompareCraft.
+The extension's **Respect .gitignore files** and **Detect moved and renamed
+files** options are disabled when it uses an older helper (from a desktop app
+from 0.5.0 or earlier, or one set in `comparecraft.backendPath`) and when it
+compares with its WebAssembly engine (VS Code for the Web, platforms without
+the helper). See [The comparison helper](desktop-and-vscode.md#the-comparison-helper).
 
 ![Folder comparison in VS Code showing folders colored by their contents on each side, a moved file and a notice that comparisons read saved files on disk](images/vscode-folder-compare.png)
 
-*The comparison-only VS Code panel provides a desktop handoff for folder operations.*
+*The VS Code panel offers the desktop app's folder operations.*
 
 !!! tip "Snapshots"
     You can enter a snapshot file (`.ccsnap`) instead of a folder on either side. This compares a folder with the state it had when the snapshot was saved. See [Save Snapshot](options.md#save-snapshot).
@@ -276,6 +281,8 @@ To undo the pairing, select the aligned row and choose **Unalign**. All pairings
 - To copy or move items to another folder, choose **Copy to Folder…** or **Move to Folder…**.
 
 The **Copy to Side** and **Move to Side** dialogs show what is selected and let you choose the direction: **Left to right →** or **← Right to left**. Click **Start** to run the operation. In the Copy dialog, **Don't show again** skips the dialog the next time. Moving does not move folders that contain hidden items.
+
+A VS Code folder panel copies and moves items the same way. It doesn't change an item that has unsaved changes in an editor until you save or revert them, and a folder outside the compared ones is used only after you choose it in VS Code's folder dialog or confirm it.
 
 The **Copy to Folder** and **Move to Folder** dialogs ask:
 
