@@ -92,7 +92,7 @@ jobs:
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf rpm build-essential pkg-config libthunarx-3-dev libfontconfig1-dev libfreetype6-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf rpm libarchive-tools build-essential pkg-config libthunarx-3-dev libfontconfig1-dev libfreetype6-dev
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
@@ -119,6 +119,9 @@ jobs:
           releaseName: "CompareCraft ${{ github.ref_name }}"
           releaseDraft: true
           args: ${{ matrix.args }} ${{ steps.version.outputs.config }}
+      - name: Verify Linux installer executables
+        if: runner.os == 'Linux'
+        run: bash tests/linux-bundles.sh
       - name: Package and upload Windows portable ZIP
         if: matrix.platform == 'windows-latest'
         shell: pwsh

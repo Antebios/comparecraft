@@ -18,8 +18,9 @@ with the protocol implementation in a Tauri-free module `src-tauri/src/backend.r
 
 - No engine files move, so desktop behavior and existing tests cannot regress
   from extraction churn (a [decisions.md](decisions.md) constraint).
-- Tauri bundles every Cargo `[[bin]]` next to the main executable, exactly as it
-  already ships `ccomp`, so installers carry the helper with no new bundle config.
+- Tauri checks Cargo `required-features` when selecting binaries to bundle.
+  The Linux configuration explicitly enables `native` so Tauri includes `ccomp`
+  and `comparecraft-backend` even though `desktop` already enables it in Cargo.
   Hand-maintained packaging (portable ZIP, Arch `PKGBUILD`, macOS signing hook)
   lists binaries explicitly and is updated.
 - Like `ccomp`, the helper links the library that also contains the Tauri entry
@@ -49,6 +50,7 @@ Linux), built by `extensions/vscode/scripts/stage-helper.cjs`.
 | Windows | `%LOCALAPPDATA%\CompareCraft\comparecraft-backend.exe` (per-user NSIS), or the Program Files install folder |
 | macOS | `CompareCraft.app/Contents/MacOS/comparecraft-backend` |
 | Linux deb/rpm/Arch | `/usr/bin/comparecraft-backend` |
+| Linux AppImage | `usr/bin/comparecraft-backend` inside the image |
 | VS Code platform package | `<extension>/bin/comparecraft-backend` (`.exe` on Windows) |
 
 The extension uses `comparecraft.backendPath` (machine scope, global value only),

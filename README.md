@@ -359,6 +359,10 @@ Installers go to `src-tauri/target/release/bundle/`. The bare binaries are `src-
 
 ### Linux packages
 
+The `.deb`, `.rpm` and AppImage bundles include `comparecraft`, `ccomp` and `comparecraft-backend`
+in `usr/bin` inside each package. After `npm run app:build:linux`, run `bash tests/linux-bundles.sh`
+with `bsdtar` installed to verify all three executables and smoke-test the console and backend.
+
 - **Arch / Omarchy:**
 
   ```sh
