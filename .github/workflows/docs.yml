@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths: ["docs/manual/**", "mkdocs.yml", "docs/requirements.txt", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/manual/**", "mkdocs.yml", "docs/requirements.txt"]
+    paths: ["docs/manual/**", "mkdocs.yml", "docs/requirements.txt", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
