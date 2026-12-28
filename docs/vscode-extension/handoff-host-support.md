@@ -278,9 +278,9 @@ manual evidence. Redact hostnames and private paths.
 - **WebAssembly calls are synchronous** in the extension host: a 64 MiB input
   blocks it while comparing. The helper is used whenever it is installed and the
   files are on disk.
-- **Release workflow trigger (pre-existing):** `release: created` doesn't fire for
-  releases created with `GITHUB_TOKEN` (for example by the desktop build's
-  `tauri-action` draft); create the release directly as DEVELOPMENT.md says.
+- **Release workflow trigger:** `release: published` doesn't fire for releases
+  published with `GITHUB_TOKEN`; publish the desktop build's `tauri-action` draft
+  yourself (web UI or your own `gh` login).
 
 ## Manual checklists
 

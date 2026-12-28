@@ -8,7 +8,7 @@ name: vscode-extension
 # hosted runner exists (Linux x64, Windows x64, macOS arm64), including Restricted Mode; the universal
 # package is tested without a helper, and the browser entry in VS Code for the Web.
 #
-# Only release creation publishes, after all checks pass, the exact files that were tested: to the VS Code
+# Only publishing a release publishes, after all checks pass, the exact files that were tested: to the VS Code
 # Marketplace, and to Open VSX (VSCodium, code-server, Gitpod and others) when its token is set. Pre-release
 # tags (vN.N.N-pre) are tested and packaged but not published: the Marketplace doesn't accept pre-release
 # version numbers. Every release (pre-releases included) gets the tested VSIX files and helper-only Linux
@@ -35,7 +35,8 @@ on:
       - ".github/workflows/vscode-extension.yml"
   workflow_dispatch:
   release:
-    types: [created]
+    # Not "created", which doesn't fire when a draft release is published.
+    types: [published]
 
 permissions:
   contents: read
@@ -325,7 +326,7 @@ jobs:
   publish:
     name: Publish to VS Code Marketplace
     needs: [version, package, test]
-    if: github.event_name == 'release' && github.event.action == 'created' && needs.version.outputs.prerelease != 'true'
+    if: github.event_name == 'release' && needs.version.outputs.prerelease != 'true'
     runs-on: ubuntu-22.04
     environment: vscode-marketplace
     concurrency:
@@ -362,7 +363,7 @@ jobs:
   publish-open-vsx:
     name: Publish to Open VSX
     needs: [version, package, test]
-    if: github.event_name == 'release' && github.event.action == 'created' && needs.version.outputs.prerelease != 'true'
+    if: github.event_name == 'release' && needs.version.outputs.prerelease != 'true'
     runs-on: ubuntu-22.04
     environment: open-vsx
     concurrency:
@@ -390,7 +391,7 @@ jobs:
   release-assets:
     name: Attach VSIX packages and Linux helpers to the release
     needs: [version, package, test]
-    if: github.event_name == 'release' && github.event.action == 'created'
+    if: github.event_name == 'release'
     runs-on: ubuntu-22.04
     permissions:
       contents: write

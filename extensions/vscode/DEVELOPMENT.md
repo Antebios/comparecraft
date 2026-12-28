@@ -359,11 +359,11 @@ without holding up publishing. Arm64 Linux and Windows, Intel macOS and Alpine
 packages are built and their helpers checked, but not host-tested. Relevant
 pushes to `main`, pull requests, and manual dispatch run all these checks without
 publishing, using the checked-in extension version. When a GitHub release is
-created, the workflow uses the release's tagged source. The tag must use `vN.N.N`
+published, the workflow uses the release's tagged source. The tag must use `vN.N.N`
 or `vN.N.N-pre` (for example, `v1.2.3` or `v1.2.3-beta.1`, checked by
 `scripts/version.mjs`); CI sets the extension manifest and lockfile version to
 the tag's version before testing and packaging, without committing those changes.
-Only release creation publishes the tested packages, after every test job passes:
+Only publishing a release publishes the tested packages, after every test job passes:
 to the Visual Studio Marketplace, and to Open VSX when its token is set.
 Pre-release tags are tested and packaged but not published, because the
 Marketplace doesn't accept pre-release version numbers. Every release, pre-releases
@@ -446,10 +446,10 @@ resetting the view during capture. Validate with the root `npm run docs:build`,
 2. Move the [CHANGELOG](CHANGELOG.md) **Unreleased** entries under the new version,
   merge the release changes into **main** and tag the release commit with a new
   version such as `v1.2.3`. Do not reuse a published version.
-3. Create a GitHub release for that tag directly, without saving a draft first.
-  The `release.created` event starts the workflow; draft releases do not trigger
-  that event. CI derives version `1.2.3` from `v1.2.3`, so no manual manifest or
-  lockfile version update is required.
+3. Publish the GitHub release for that tag, either directly or from the draft
+  that the desktop build creates. The `release.published` event starts the
+  workflow; saving a draft does not. CI derives version `1.2.3` from `v1.2.3`,
+  so no manual manifest or lockfile version update is required.
 4. Wait for the Linux, Windows, and macOS tests, then approve the
   **vscode-marketplace** deployment if required. The publish job downloads the
   tested platform and universal packages and publishes them together

@@ -99,19 +99,18 @@ Retry, Tycho's Comparison settings and a byte check for the selected pair.
 ### Releasing the embedded UI
 
 The [embedded workflow](.github/workflows/embedded.yml) tests the desktop,
-webview and shared package. A manual run or pull request only produces a
-test artifact. To release, the owner pushes a dedicated `embedded-vX.Y.Z`
-tag at a commit **containing the workflow**. Use the exact stable version
-from [embedded/package.json](embedded/package.json); this version is
-independent of the desktop and VS Code `v*` releases. Do not reuse a tag.
+webview and shared package. A push to `main`, a pull request or a manual
+run only produces a test artifact. To release, publish a GitHub release
+tagged `vX.Y.Z` or `vX.Y.Z-pre`, at a commit **containing this workflow**.
 
-The workflow stamps the checked-out SHA as `comparecraftRevision` in the
-packed manifest and publishes `comparecraft-embedded-X.Y.Z.tgz` as a GitHub
-Release asset, not to npm. The release is not marked as the latest desktop
-release. Keep `tychoContract` at 1 for compatible host messages and increase
-it for breaking changes. Consumers must pin the engine to the stamped SHA.
-Tycho checks the asset digest, contract, types and license before accepting
-the package. Bump the embedded version for engine-only changes too.
+The workflow stamps the tag's version and the checked-out SHA (as
+`comparecraftRevision`) in the packed manifest and attaches
+`comparecraft-embedded-X.Y.Z.tgz` to that release; it is not published to
+npm. The version in [embedded/package.json](embedded/package.json) only
+names test artifacts. Keep `tychoContract` at 1 for compatible host messages
+and increase it for breaking changes. Consumers must pin the engine to the
+stamped SHA. Tycho checks the asset digest, contract, types and license
+before accepting the package.
 
 ### VS Code extension
 

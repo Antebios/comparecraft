@@ -3,8 +3,11 @@ name: CompareCraft embedded
 on:
   pull_request:
   push:
-    tags: ['embedded-v*']
+    branches: [main]
   workflow_dispatch:
+  release:
+    # Not "created", which doesn't fire when a draft release is published.
+    types: [published]
 
 permissions:
   contents: read
@@ -38,12 +41,16 @@ jobs:
       - run: npm --prefix embedded test
       - name: Stamp, pack and inspect the embedded contract
         id: package
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          version=$(node -p 'require("./embedded/package.json").version')
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "embedded-v$version" ]]; then
-            echo "::error::Tag must match embedded/package.json version $version"
-            exit 1
+          # A release tag (vN.N.N or vN.N.N-pre) is the version; other runs keep the package.json version.
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            version=$(node scripts/version.mjs --check "$RELEASE_TAG")
+            npm --prefix embedded pkg set version="$version"
+            export COMPARECRAFT_VERSION="$version"
+          else
+            version=$(node -p 'require("./embedded/package.json").version')
           fi
           npm --prefix embedded pkg set comparecraftRevision="$(git rev-parse HEAD)"
           npm pack ./embedded
@@ -62,7 +69,7 @@ jobs:
 
   release:
     needs: package
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/embedded-v')
+    if: github.event_name == 'release'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -70,11 +77,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: comparecraft-embedded
-      - name: Publish only the tested package without changing the desktop latest release
+      - name: Attach the tested package to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
           VERSION: ${{ needs.package.outputs.version }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" "comparecraft-embedded-$VERSION.tgz" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
-            --title "CompareCraft embedded $VERSION" --notes "Embedded UI and engine revision: $GITHUB_SHA"
+        run: gh release upload "$TAG" "comparecraft-embedded-$VERSION.tgz" --clobber --repo "$GITHUB_REPOSITORY"
