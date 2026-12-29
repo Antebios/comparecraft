@@ -1,9 +1,10 @@
 name: docs
 
+# The published site follows the latest release. Pull requests only check the build;
+# run by hand to publish a docs fix between releases.
 on:
-  push:
-    branches: [main]
-    paths: ["docs/manual/**", "mkdocs.yml", "docs/requirements.txt", ".github/workflows/docs.yml"]
+  release:
+    types: [published]
   pull_request:
     paths: ["docs/manual/**", "mkdocs.yml", "docs/requirements.txt", ".github/workflows/docs.yml"]
   workflow_dispatch:
@@ -13,13 +14,25 @@ permissions:
 
 jobs:
   build:
+    # Not for pre-releases or other tags such as embedded-v*.
+    if: >-
+      github.event_name != 'release' ||
+      (startsWith(github.event.release.tag_name, 'v') &&
+      !contains(github.event.release.tag_name, '-') &&
+      !github.event.release.prerelease)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags, for the version in the footer
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip, cache-dependency-path: docs/requirements.txt }
       - run: pip install -r docs/requirements.txt
-      - run: mkdocs build --strict
+      - name: Build the site with its version
+        run: |
+          # "v1.2.3" on a release; "v1.2.3-4-gabc1234" when commits follow it.
+          version="$(git describe --tags --always --match 'v[0-9]*')"
+          DOCS_COPYRIGHT="CompareCraft $version. Released under the MIT License." mkdocs build --strict
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with: { path: site }

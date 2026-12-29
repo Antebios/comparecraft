@@ -273,11 +273,14 @@ dark and auto themes are included.
   These commands use a project-local Python virtual environment; no activation or system-wide pip install is needed.
   Python 3 with `venv` support is required (`python3-venv` on Debian/Ubuntu).
 
-  [`.github/workflows/docs.yml`](.github/workflows/docs.yml) builds the site whenever the manual changes and publishes it to
-  GitHub Pages from `main`.
+  [`.github/workflows/docs.yml`](.github/workflows/docs.yml) publishes the site to GitHub Pages when a release is
+  published, built from the release tag with the version in the page footer. Pre-releases don't publish. Pull
+  requests only check the build. To publish a docs fix between releases, run the workflow by hand from `main`; the
+  footer then shows the last release tag plus the number of commits since it.
 
   **One-time publishing setup:** in the GitHub repository's **Settings > Pages > Build and deployment**, set
-  **Source** to **GitHub Actions**, then rerun the docs workflow. A repository administrator must enable Pages;
+  **Source** to **GitHub Actions**. In **Settings > Environments > github-pages**, allow release tags matching
+  **v*** (a tag rule) as well as the `main` branch. A repository administrator must enable Pages;
   the workflow's built-in `GITHUB_TOKEN` cannot enable it automatically.
 
 ## Download

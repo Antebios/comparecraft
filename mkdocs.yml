@@ -6,7 +6,7 @@ repo_name: Antebios/comparecraft
 edit_uri: edit/main/docs/manual/
 docs_dir: docs/manual
 site_dir: site
-copyright: CompareCraft is released under the MIT License.
+copyright: !ENV [DOCS_COPYRIGHT, "CompareCraft is released under the MIT License."]
 
 theme:
   name: material
