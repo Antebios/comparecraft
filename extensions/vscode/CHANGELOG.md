@@ -4,10 +4,17 @@ The extension is released together with the CompareCraft desktop app and uses
 the same version numbers. Earlier changes are listed in the
 [GitHub releases](https://github.com/Antebios/comparecraft/releases).
 
-## Unreleased
+## 0.7.0
 
 ### Added
 
+- Text comparisons and merges can treat chosen tokens as equivalent, or ignore
+  regex matches, matching lines or delimited blocks, for differences between
+  environments or sections. Files are never changed.
+- Save, apply and update named rule profiles. With the native helper, VS Code
+  and the desktop app can share one library of profiles.
+- **View > Line Numbers** shows or hides line numbers in text comparisons and
+  merges. The choice is saved with the session.
 - CompareCraft works in remote windows (Remote - SSH, WSL, Dev Containers):
   comparisons, folder comparisons and Git commands run on the remote computer.
 - Restricted Mode: comparisons open read-only. Saving, Git commands and the
@@ -52,6 +59,11 @@ the same version numbers. Earlier changes are listed in the
   desktop helper, configured helper or WebAssembly) and the environment.
 - Commands that aren't available in the current environment explain why, for
   example the desktop app in a remote window.
+
+### Fixed
+
+- Recent sessions, saved sessions and settings are no longer lost when they are
+  written in quick succession.
 
 ## 0.6.0
 
